@@ -2,6 +2,8 @@
 
 The WorldLens **code** is MIT-licensed. Data, text and media come from third parties under their own terms. This file records what is used, how, and what WorldLens does to respect each licence.
 
+The maintainer named in the [MIT license](LICENSE) also uses the credit “WorldLens maintainer”. Redistributed copies may use the notice `Copyright (c) 2026 WorldLens maintainer and WorldLens contributors` with the full MIT license text. Third-party data and media remain subject to the terms described below.
+
 ## News
 
 - WorldLens stores and shows **headline, publisher, canonical URL, publication time, source country, language** and at most a short (≤600 character) provider snippet. It **never** stores or republishes full articles, never bypasses paywalls and never renders publisher HTML.
