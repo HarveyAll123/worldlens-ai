@@ -10,6 +10,7 @@ import { NullAiProvider, type AiProvider } from './ai/provider';
 import type { CombinedRun, FallbackStore } from './pipeline/ingest';
 import type { FetchLike } from './lib/http';
 import { SingleFlight } from './lib/cache';
+import { RateLimiter } from './lib/ratelimit';
 import { HistoricalBordersProvider } from './providers/borders';
 import { GdeltProvider, type NewsProvider } from './providers/gdelt';
 import { GdeltFilesProvider } from './providers/gdelt-files';
@@ -25,6 +26,7 @@ import { WithPastNews } from './data/past-news';
 import { WikipediaNewsProvider } from './providers/wikipedia-news';
 import { PublisherDirectory } from './providers/publisher-directory';
 import { PlaceNameIndex } from './providers/place-names';
+import { CityBoundaryProvider } from './providers/city-boundaries';
 import { Pool as NeonPool } from '@neondatabase/serverless';
 import { createAuth, type Auth, type AuthSetup } from './auth/auth';
 import { MemoryAccountStore, PostgresAccountStore, type AccountStore } from './data/account-store';
@@ -64,6 +66,20 @@ export interface AppDeps {
   publishers: PublisherDirectory;
   /** The globe's place names, for the assistant's highlight_place. */
   places: PlaceNameIndex;
+  /** Cities of the world and their boundaries (OpenStreetMap), for a marked city. */
+  cities: CityBoundaryProvider;
+  /**
+   * How often one client may ask, by kind of request. Kept here — one set per isolate or
+   * process — because the Worker builds its app anew for every request: limiters made there
+   * would start full each time and limit nothing.
+   */
+  limits: {
+    ai: RateLimiter;
+    pay: RateLimiter;
+    read: RateLimiter;
+    pastSearch: RateLimiter;
+    city: RateLimiter;
+  };
   /** TEST-ONLY (Playwright on the Node server): account emails, readable at /api/test/mail. */
   testMailbox?: TestMailbox;
   now: () => number;
@@ -83,6 +99,8 @@ export interface DepOverrides {
   accounts?: AccountStore;
   mailer?: Mailer;
   testMailbox?: TestMailbox;
+  /** City lookups to use instead of OpenStreetMap's (tests: no waiting between requests). */
+  cities?: CityBoundaryProvider;
 }
 
 /** Signs sessions when BETTER_AUTH_SECRET is not set: development only, never production. */
@@ -119,6 +137,7 @@ export function createDeps(env: Env, o: DepOverrides = {}): AppDeps {
   health.register('wikipedia', true);
   health.register('wikimedia-commons', true);
   health.register('historical-basemaps', true);
+  health.register('openstreetmap', config.cities.enabled);
   const aiProviderName = AI_HEALTH_NAME[config.ai.provider];
   health.register(aiProviderName, !!config.ai.apiKey);
   health.register('paypal', !!(config.paypal.clientId && config.paypal.clientSecret));
@@ -278,6 +297,25 @@ export function createDeps(env: Env, o: DepOverrides = {}): AppDeps {
     mailer,
     publishers: new PublisherDirectory(config.publisherDirectoryUrl, siteFetch, now),
     places: new PlaceNameIndex(config.placeNamesUrl, siteFetch, now),
+    cities:
+      o.cities ??
+      new CityBoundaryProvider({
+        enabled: config.cities.enabled,
+        baseUrl: config.cities.baseUrl,
+        userAgent: config.cities.userAgent,
+        fetchImpl,
+        now,
+        health,
+      }),
+    limits: {
+      ai: RateLimiter.perMinute(config.ai.requestsPerMinute, now),
+      pay: RateLimiter.perMinute(10, now),
+      read: RateLimiter.perMinute(600, now),
+      // The search bar's news since 2000 asks Wikipedia: one search per pause in typing.
+      pastSearch: RateLimiter.perMinute(40, now),
+      // A marked city's boundary may ask OpenStreetMap (once per city; answers are kept).
+      city: RateLimiter.perMinute(20, now),
+    },
     ...(o.testMailbox ? { testMailbox: o.testMailbox } : {}),
     now,
   };

@@ -4,30 +4,36 @@
  * here can create or capture a payment.
  */
 import {
+  PLACE_KIND,
   TEMPORAL_CONFIG,
   clientToolSchemas,
   formatTemporal,
+  haversineKm,
   intersects,
   isBeforeNavigable,
   isClientTool,
   isServerTool,
+  normalizePlaceName,
   normalizeText,
   parseIso,
   periodAt,
+  placeNameMatch,
   precisionLabel,
   serverToolSchemas,
   temporalSpan,
   toIso,
   yearOf,
   type ActionOption,
+  type CityLookup,
   type ClientAction,
   type EventSummary,
   type PlaceGroup,
+  type PlaceName,
   type ServerToolName,
   type WorldEvent,
 } from '@worldlens/shared';
 import { CONFLICTS } from '@worldlens/shared/data';
-import { findCountry, resolvePlace } from '@worldlens/shared/geo-data';
+import { PLACES, findCountry, resolvePlace } from '@worldlens/shared/geo-data';
 import type { EventRepository } from '../data/repository';
 import type { HistoricalBordersProvider } from '../providers/borders';
 import { selectBorderSnapshot } from '../providers/borders';
@@ -35,6 +41,7 @@ import { PaymentError, type PaymentService } from '../payments/service';
 import { describePublishers } from '../data/publishers';
 import type { PublisherDirectory } from '../providers/publisher-directory';
 import { placeKindLabel, type PlaceNameIndex } from '../providers/place-names';
+import { limitsHold, type CityQuery } from '../providers/city-boundaries';
 
 export interface ToolContext {
   repo: EventRepository;
@@ -44,6 +51,15 @@ export interface ToolContext {
   publishers?: PublisherDirectory;
   /** The globe's place names (highlight_place); absent in some tests. */
   places?: PlaceNameIndex;
+  /**
+   * Cities of the world (OpenStreetMap): highlight_place finds one there that the globe's own
+   * names do not have. Absent in some tests.
+   */
+  cities?: { find(query: CityQuery): Promise<CityLookup> };
+  /** How many more cities this answer may look up there by name; absent: as many as asked. */
+  cityLookups?: { left: number };
+  /** Keeps a lookup going once the answer is sent (the Worker's waitUntil); absent in tests. */
+  defer?: (work: Promise<unknown>) => void;
   nowMs: number;
   /** The signed-in user's searches and opened events/countries; absent for guests. */
   activity?: (limit: number) => Promise<ActivityItem[]>;
@@ -51,6 +67,261 @@ export interface ToolContext {
   activityOff?: boolean;
   /** Signed in (not a guest): account settings, AI settings and history exist. */
   signedIn?: boolean;
+}
+
+const isCity = (p: PlaceName) => PLACE_KIND[p.kind].group === 'city';
+const CITY_UNAVAILABLE: CityLookup = { status: 'unavailable' };
+/**
+ * How long the assistant waits for a city to be looked up in OpenStreetMap before it says it
+ * could not (the lookup itself goes on, and is there the next time)…
+ */
+const CITY_LOOKUP_WAIT_MS = 6_000;
+/** …and for word on whether a city of the globe's own names has a boundary there. */
+const BOUNDARY_WAIT_MS = 2_500;
+/** Cities one answer may look up by name in OpenStreetMap: as many as stay marked at once. */
+export const CITY_LOOKUPS_PER_ANSWER = 6;
+/**
+ * A city of OpenStreetMap is one of the globe's own when they share a name and the globe's
+ * point lies within its limits — or, for a city OpenStreetMap has as a point, this close.
+ */
+const SAME_POINT_KM = 15;
+/** The gazetteer's entry for one of the globe's cities lies this close to it. */
+const GAZETTEER_KM = 30;
+/** A mark's id for a city of OpenStreetMap: "relation/120965" → "osm-r120965". */
+const osmMarkId = (osm: string) => `osm-${osm[0]}${osm.split('/')[1] ?? ''}`;
+/** A name that says it is no city ("Amazon River"): asked for as any place, it is not looked up as one. */
+const SAYS_NATURE =
+  /\b(river|rio|lake|lac|loch|mount|mt|mountains|mts|mountain|range|sea|ocean|gulf|bay|desert|island|islands|strait|peninsula|valley|plateau|falls|canyon|cape|glacier|forest|volcano|peak)\b/;
+
+/** `p`, or `late` if it takes longer than `ms`. */
+function withinTime<T, L>(p: Promise<T>, ms: number, late: L): Promise<T | L> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    p,
+    new Promise<L>((resolve) => {
+      timer = setTimeout(() => resolve(late), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+type Queue = (action: ClientAction, detail?: Record<string, unknown>) => ToolOutcome;
+
+/**
+ * Whether what followed the comma ("France", "Illinois") is so of one of the globe's own
+ * cities: true, false — or null when WorldLens cannot tell (its own map knows a country's
+ * extent, and the state of a big city, little more).
+ */
+function qualifierFits(place: PlaceName, qualifier: string): boolean | null {
+  let unknown = false;
+  for (const part of qualifier
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)) {
+    const country = findCountry(part);
+    if (country) {
+      const [west, south, east, north] = country.bbox;
+      // A country across the date line spans every longitude: it tells nothing.
+      if (east - west > 180) unknown = true;
+      else if (place.lat < south || place.lat > north || place.lon < west || place.lon > east)
+        return false;
+      continue;
+    }
+    const name = normalizeText(place.name);
+    const entry = PLACES.find(
+      (g) =>
+        (normalizeText(g.name) === name || normalizeText(g.ascii ?? '') === name) &&
+        haversineKm(g.lat, g.lon, place.lat, place.lon) <= GAZETTEER_KM,
+    );
+    if (!entry) {
+      unknown = true;
+      continue;
+    }
+    const q = normalizeText(part);
+    if (![entry.admin1, entry.country].some((v) => !!v && normalizeText(v) === q)) return false;
+  }
+  return unknown ? null : true;
+}
+
+/**
+ * What the assistant is told about a marked city: its boundary, a pin — or not known yet.
+ * `lookups`: boundaries are looked up at all (off, every city is a pin).
+ */
+function cityNote(limits: CityLookup | null, lookups: boolean): string {
+  if (!lookups)
+    return 'Marked on the globe with a pin, and the globe flies there: say "marked", not "outlined".';
+  if (limits?.status === 'found' && limits.city.boundary)
+    return 'Marked on the globe, which flies there: its boundary is outlined (from far out it shows as a pin).';
+  if (limits?.status === 'found' || limits?.status === 'none')
+    return 'Marked on the globe with a pin, and the globe flies there: OpenStreetMap has no verified boundary for it, so say "marked", not "outlined".';
+  return 'Marked on the globe, which flies there. Whether its boundary or a pin shows is not known yet: say "marked".';
+}
+
+/**
+ * highlight_place: the place on the globe that a name means, queued to be marked there.
+ *
+ * The globe's own place names (Natural Earth: some ten thousand, cities included) settle it
+ * when the name is a place's own. Otherwise a city is looked for among the cities of the world
+ * (OpenStreetMap, where that is switched on): asked for as a city, whenever the name is not
+ * exactly one of the globe's own ("Mount Vernon" is not the town of Vernon); asked for as any
+ * place, only when the globe has nothing by that name, or just a city whose name begins with
+ * it ("Lens" is not Lensk) — a mountain or a river the name fits ("Everest", "Amazon") stays
+ * what is meant. A city found there that is one of the globe's own after all (asked for under
+ * another spelling) is marked as that one: a city has one mark. Nothing is marked that was not
+ * found.
+ */
+async function markPlace(
+  a: { name: string; kind: PlaceGroup | 'any' },
+  ctx: ToolContext,
+  queued: Queue,
+): Promise<ToolOutcome> {
+  const failed = (error: string): ToolOutcome => ({ ok: false, result: { error }, citations: [] });
+  const found = ctx.places ? await ctx.places.find(a.name, a.kind) : null;
+  const p = found?.[0];
+  const tier = p ? placeNameMatch(p, a.name) : null;
+
+  /**
+   * One of the globe's own places, marked by its id. `known`: what OpenStreetMap has of the
+   * city, when that was just looked up. `warning`: what the assistant must tell the user
+   * about the match.
+   */
+  const own = async (place: PlaceName, known: CityLookup | null = null, warning?: string) => {
+    let limits = known;
+    if (isCity(place) && ctx.cities) {
+      // The browser fetches a marked city's boundary: have it looked up by then, and tell the
+      // assistant what it will show if that is known in time.
+      const lookup = ctx.cities
+        .find({ name: place.name, at: { lat: place.lat, lon: place.lon } })
+        .catch(() => CITY_UNAVAILABLE);
+      ctx.defer?.(lookup);
+      limits ??= await withinTime(lookup, BOUNDARY_WAIT_MS, null);
+      if (limits?.status === 'unavailable') limits = null;
+    }
+    // Only the beginning of its name was asked for, or a name several places go by: the
+    // assistant says which place this is.
+    const loose =
+      warning ??
+      (place === p && tier === 'prefix'
+        ? `No place on the map is called exactly "${a.name}": this is the closest name. Tell the user which place was marked.`
+        : place === p && shared
+          ? `Several places on the map go by "${a.name}": this is the most prominent. Tell the user which place was marked.`
+          : undefined);
+    return queued(
+      { tool: 'highlight_place', args: { name: place.name, kind: a.kind, id: place.id } },
+      {
+        resolved: `${place.name} (${placeKindLabel(place)})`,
+        lat: place.lat,
+        lon: place.lon,
+        ...(loose ? { exact: false, asked: a.name, warning: loose } : {}),
+        note: isCity(place)
+          ? cityNote(limits, !!ctx.cities)
+          : 'Marked on the globe, which flies there.',
+      },
+    );
+  };
+  // An alternative name that several places go by ("Novgorod": Nizhny and Velikiy) does not
+  // settle which one is meant.
+  const shared =
+    !!p &&
+    tier === 'exact' &&
+    normalizePlaceName(p.name) !== normalizePlaceName(a.name) &&
+    (found ?? []).filter((f) => placeNameMatch(f, a.name) === 'exact').length > 1;
+  if (p && tier === 'exact' && !shared) return own(p);
+
+  // Looked up as a city: when a city is asked for — or any place whose name the globe has
+  // nothing for, or matches only loosely, unless the name says it is a river, a mountain…
+  // (then it is no city: the globe's closest name is what is meant, or nothing is).
+  const nature = SAYS_NATURE.test(normalizeText(a.name));
+  const asCity =
+    !!ctx.cities &&
+    (a.kind === 'city' ||
+      (a.kind === 'any' && !nature && (!p || (isCity(p) && (tier === 'prefix' || shared)))));
+  let looked: CityLookup | null = null;
+  if (asCity) {
+    if (ctx.cityLookups && ctx.cityLookups.left <= 0) {
+      if (!p)
+        return failed(
+          `Only ${CITY_LOOKUPS_PER_ANSWER} cities can be looked up in one answer: "${a.name}" was not, and is not marked. Mark it in your next answer.`,
+        );
+    } else {
+      if (ctx.cityLookups) ctx.cityLookups.left--;
+      const lookup = ctx.cities!.find({ name: a.name }).catch(() => CITY_UNAVAILABLE);
+      ctx.defer?.(lookup);
+      looked = await withinTime(lookup, CITY_LOOKUP_WAIT_MS, CITY_UNAVAILABLE);
+    }
+  }
+  if (looked?.status === 'found') {
+    const c = looked.city;
+    // One of the globe's own cities after all — by name, and where it is: within its limits
+    // (a twin city across a border is not) — then it is marked as that one.
+    const here = (place: PlaceName) =>
+      c.boundary
+        ? limitsHold(c.boundary.lines, place.lat, place.lon)
+        : haversineKm(place.lat, place.lon, c.lat, c.lon) <= SAME_POINT_KM;
+    const listed = [...(found ?? []), ...((await ctx.places?.find(c.name, 'city')) ?? [])]
+      .filter(
+        (place) =>
+          isCity(place) &&
+          here(place) &&
+          (placeNameMatch(place, c.name) !== null ||
+            placeNameMatch(place, a.name.split(',')[0]!) !== null),
+      )
+      .sort(
+        (x, y) => haversineKm(x.lat, x.lon, c.lat, c.lon) - haversineKm(y.lat, y.lon, c.lat, c.lon),
+      )[0];
+    if (listed) return own(listed, looked);
+    const where = [c.region, c.country].filter(Boolean).join(', ');
+    return queued(
+      {
+        tool: 'highlight_place',
+        args: { name: c.name, kind: 'city', id: osmMarkId(c.osm), lat: c.lat, lon: c.lon },
+      },
+      {
+        resolved: `${c.name} (${c.kind}${where ? `, ${where}` : ''})`,
+        lat: c.lat,
+        lon: c.lon,
+        source: 'OpenStreetMap',
+        note: cityNote(looked, true),
+      },
+    );
+  }
+  // "Name, Where": the globe's own city of that name, if what follows the comma is so of it.
+  const [base = '', ...rest] = a.name.split(',');
+  const qualifier = rest.join(',').trim();
+  if (qualifier && ctx.places && base.trim()) {
+    const named = ((await ctx.places.find(base.trim(), a.kind)) ?? []).filter(
+      (place) => placeNameMatch(place, base.trim()) === 'exact',
+    );
+    if (named.length > 0) {
+      const judged = named.map((place) => ({ place, fits: qualifierFits(place, qualifier) }));
+      const sure = judged.find((j) => j.fits === true);
+      if (sure) return own(sure.place);
+      const maybe = judged.find((j) => j.fits === null);
+      if (maybe)
+        return own(
+          maybe.place,
+          null,
+          `WorldLens's own map does not say whether its "${base.trim()}" is in ${qualifier}: tell the user which ${base.trim()} was marked (its coordinates are given).`,
+        );
+      if (!p)
+        return failed(
+          `WorldLens's own map has no ${base.trim()} in ${qualifier} (it has ${named.length === 1 ? 'one' : named.length} elsewhere). It is not marked: say so. fly_to works if you know where it is.`,
+        );
+    }
+  }
+  // Not among the world's cities (or not looked for there): the closest name on the globe.
+  if (p) return own(p);
+  if (found === null) return failed('The map of place names is unavailable right now.');
+  if (looked?.status === 'unavailable')
+    return failed(
+      `"${a.name}" is not among WorldLens's own place names, and other cities (OpenStreetMap) cannot be looked up right now. It is not marked: say so. fly_to works if you know where it is.`,
+    );
+  return failed(
+    `No ${a.kind === 'any' ? 'place' : a.kind} named "${a.name}" on WorldLens's map${looked ? ' or among the cities of OpenStreetMap — for a city, saying where may help ("Name, Country")' : ''}. Use highlight_region for countries, or fly_to for other places.${
+      ctx.cities && a.kind === 'any' && nature
+        ? ' If it is a city, call highlight_place again with kind "city".'
+        : ''
+    }`,
+  );
 }
 
 /** Panels that belong to an account; a guest gets the sign-in window instead. */
@@ -656,31 +927,7 @@ export async function prepareClientAction(
       const a = parsed.data as { name: string; kind: PlaceGroup | 'any' };
       if (normalizeText(a.name) === 'none')
         return queued({ tool: 'highlight_place', args: { name: 'none', kind: 'any' } });
-      const found = ctx.places ? await ctx.places.find(a.name, a.kind) : null;
-      if (found === null)
-        return {
-          ok: false,
-          result: { error: 'The map of place names is unavailable right now.' },
-          citations: [],
-        };
-      const p = found[0];
-      if (!p)
-        return {
-          ok: false,
-          result: {
-            error: `No ${a.kind === 'any' ? 'place' : a.kind} named "${a.name}" on WorldLens's map. Use highlight_region for countries, or fly_to for other places.`,
-          },
-          citations: [],
-        };
-      return queued(
-        { tool: 'highlight_place', args: { name: p.name, kind: a.kind, id: p.id } },
-        {
-          resolved: `${p.name} (${placeKindLabel(p)})`,
-          lat: p.lat,
-          lon: p.lon,
-          note: 'Marked on the globe, which flies there.',
-        },
-      );
+      return markPlace(a, ctx, queued);
     }
     case 'show_events':
       return queued({

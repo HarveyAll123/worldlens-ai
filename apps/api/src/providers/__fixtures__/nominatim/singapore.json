@@ -1,0 +1,140 @@
+[
+  {
+    "osm_type": "relation",
+    "osm_id": 536780,
+    "lat": "1.3571070",
+    "lon": "103.8194992",
+    "category": "boundary",
+    "type": "administrative",
+    "place_rank": 4,
+    "addresstype": "country",
+    "name": "Singapore",
+    "display_name": "Singapore",
+    "boundingbox": ["1.1266175", "1.5143183", "103.5655797", "104.5712337"],
+    "geojson": {
+      "type": "MultiPolygon",
+      "coordinates": [
+        [
+          [
+            [103.5656, 1.1957],
+            [103.6603, 1.1873],
+            [103.7408, 1.1266],
+            [103.806, 1.1698],
+            [103.9185, 1.2182],
+            [104.0298, 1.257],
+            [104.1306, 1.2678],
+            [104.0814, 1.3576],
+            [104.0932, 1.4061],
+            [104.0714, 1.4356],
+            [104.0407, 1.4466],
+            [103.9929, 1.425],
+            [103.8982, 1.4284],
+            [103.8587, 1.4629],
+            [103.8126, 1.4788],
+            [103.7604, 1.4489],
+            [103.7138, 1.4579],
+            [103.6729, 1.4284],
+            [103.6033, 1.2829],
+            [103.5774, 1.2636],
+            [103.5656, 1.1957]
+          ]
+        ],
+        [
+          [
+            [104.3459, 1.3214],
+            [104.4113, 1.3171],
+            [104.5064, 1.4379],
+            [104.5712, 1.4441],
+            [104.5345, 1.485],
+            [104.4877, 1.5143],
+            [104.3902, 1.4241],
+            [104.3459, 1.3214]
+          ]
+        ]
+      ]
+    },
+    "extratags": {
+      "wikidata": "Q334",
+      "population": "4839400",
+      "border_type": "nation",
+      "linked_place": "country",
+      "admin_level": "2"
+    },
+    "namedetails": {
+      "name": "Singapore",
+      "name:en": "Singapore",
+      "name:fr": "Singapour",
+      "name:id": "Singapura",
+      "name:ja": "シンガポール",
+      "name:sv": "Singapore",
+      "official_name": "Republic of Singapore",
+      "official_name:en": "Republic of Singapore"
+    },
+    "address": {
+      "country": "Singapore",
+      "country_code": "sg"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 17140517,
+    "lat": "1.2899175",
+    "lon": "103.8519072",
+    "category": "place",
+    "type": "city",
+    "place_rank": 16,
+    "addresstype": "city",
+    "name": "Singapore",
+    "display_name": "Singapore",
+    "boundingbox": ["1.1266175", "1.4787511", "103.5655797", "104.1305702"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [103.5656, 1.1957],
+          [103.6603, 1.1873],
+          [103.7408, 1.1266],
+          [103.806, 1.1698],
+          [103.9185, 1.2182],
+          [104.0298, 1.257],
+          [104.1306, 1.2678],
+          [104.0814, 1.3576],
+          [104.0932, 1.4061],
+          [104.0714, 1.4356],
+          [104.0407, 1.4466],
+          [103.9929, 1.425],
+          [103.8982, 1.4284],
+          [103.8587, 1.4629],
+          [103.8126, 1.4788],
+          [103.7604, 1.4489],
+          [103.7138, 1.4579],
+          [103.6729, 1.4284],
+          [103.6033, 1.2829],
+          [103.5774, 1.2636],
+          [103.5656, 1.1957]
+        ]
+      ]
+    },
+    "extratags": {
+      "capital": "yes",
+      "wikidata": "Q334",
+      "population": "5535002",
+      "linked_place": "city"
+    },
+    "namedetails": {
+      "name": "Singapore",
+      "name:en": "Singapore",
+      "name:fr": "Singapour",
+      "name:id": "Singapura",
+      "name:ja": "シンガポール",
+      "name:sv": "Singapore",
+      "official_name": "Republic of Singapore",
+      "official_name:en": "Republic of Singapore"
+    },
+    "address": {
+      "city": "Singapore",
+      "country": "Singapore",
+      "country_code": "sg"
+    }
+  }
+]

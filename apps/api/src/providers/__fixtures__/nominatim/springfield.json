@@ -1,0 +1,195 @@
+[
+  {
+    "osm_type": "relation",
+    "osm_id": 126326,
+    "lat": "39.7990175",
+    "lon": "-89.6439575",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "city",
+    "name": "Springfield",
+    "display_name": "Springfield, Sangamon County, Illinois, United States",
+    "boundingbox": ["39.6536560", "39.8741700", "-89.7731820", "-89.5685100"],
+    "geojson": {
+      "type": "MultiPolygon",
+      "coordinates": [
+        [
+          [
+            [-89.6158, 39.6886],
+            [-89.5973, 39.773],
+            [-89.5959, 39.8327],
+            [-89.5779, 39.8352],
+            [-89.6162, 39.8742],
+            [-89.6685, 39.8187],
+            [-89.7095, 39.8232],
+            [-89.7378, 39.789],
+            [-89.7345, 39.7599],
+            [-89.6999, 39.6893],
+            [-89.6615, 39.6747],
+            [-89.6158, 39.6886]
+          ],
+          [
+            [-89.7458, 39.7954],
+            [-89.7455, 39.7958],
+            [-89.7455, 39.7954],
+            [-89.7458, 39.7954]
+          ],
+          [
+            [-89.7328, 39.8049],
+            [-89.7337, 39.8069],
+            [-89.7327, 39.8069],
+            [-89.7328, 39.8049]
+          ]
+        ],
+        [
+          [
+            [-89.66, 39.8479],
+            [-89.6584, 39.8477],
+            [-89.6585, 39.8482],
+            [-89.66, 39.8479]
+          ]
+        ],
+        [
+          [
+            [-89.6217, 39.6925],
+            [-89.6233, 39.6929],
+            [-89.6235, 39.6926],
+            [-89.6217, 39.6925]
+          ]
+        ],
+        [
+          [
+            [-89.6639, 39.7651],
+            [-89.6629, 39.7648],
+            [-89.6629, 39.7652],
+            [-89.6639, 39.7651]
+          ]
+        ]
+      ]
+    },
+    "extratags": {
+      "capital": "4",
+      "wikidata": "Q28515",
+      "population": "114394",
+      "border_type": "city",
+      "linked_place": "city",
+      "admin_level": "8"
+    },
+    "namedetails": { "name": "Springfield", "name:en": "Springfield" },
+    "address": {
+      "city": "Springfield",
+      "county": "Sangamon County",
+      "state": "Illinois",
+      "ISO3166-2-lvl4": "US-IL",
+      "country": "United States",
+      "country_code": "us"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 1181618,
+    "lat": "42.1018764",
+    "lon": "-72.5886727",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "city",
+    "name": "Springfield",
+    "display_name": "Springfield, Hampden County, Massachusetts, United States",
+    "boundingbox": ["42.0637364", "42.1622195", "-72.6221576", "-72.4710870"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-72.6222, 42.1209],
+          [-72.5878, 42.0719],
+          [-72.4711, 42.0897],
+          [-72.4893, 42.1621],
+          [-72.6222, 42.1209]
+        ]
+      ]
+    },
+    "extratags": {
+      "capital": "6",
+      "wikidata": "Q49158",
+      "population": "155929",
+      "border_type": "city",
+      "linked_place": "city",
+      "admin_level": "8"
+    },
+    "namedetails": { "name": "Springfield", "name:en": "Springfield" },
+    "address": {
+      "city": "Springfield",
+      "county": "Hampden County",
+      "state": "Massachusetts",
+      "ISO3166-2-lvl4": "US-MA",
+      "country": "United States",
+      "country_code": "us"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 141244,
+    "lat": "37.2081729",
+    "lon": "-93.2922715",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "city",
+    "name": "Springfield",
+    "display_name": "Springfield, Greene County, Missouri, United States",
+    "boundingbox": ["37.0887889", "37.2769839", "-93.4132228", "-93.1784958"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-93.4132, 37.2204],
+          [-93.3589, 37.1866],
+          [-93.3608, 37.1721],
+          [-93.3644, 37.1592],
+          [-93.4033, 37.1396],
+          [-93.3414, 37.1827],
+          [-93.3445, 37.1366],
+          [-93.295, 37.1342],
+          [-93.2634, 37.121],
+          [-93.2672, 37.1091],
+          [-93.2702, 37.0958],
+          [-93.2738, 37.0902],
+          [-93.2424, 37.1184],
+          [-93.2093, 37.098],
+          [-93.2036, 37.1641],
+          [-93.1785, 37.2546],
+          [-93.3656, 37.2458],
+          [-93.4132, 37.2204]
+        ],
+        [
+          [-93.4052, 37.2459],
+          [-93.4065, 37.2483],
+          [-93.4051, 37.2483],
+          [-93.4052, 37.2459]
+        ],
+        [
+          [-93.4029, 37.2459],
+          [-93.4034, 37.2464],
+          [-93.4029, 37.2459],
+          [-93.4029, 37.2459]
+        ]
+      ]
+    },
+    "extratags": {
+      "capital": "6",
+      "wikidata": "Q135615",
+      "population": "169176",
+      "border_type": "city",
+      "linked_place": "city",
+      "admin_level": "8"
+    },
+    "namedetails": { "name": "Springfield", "name:en": "Springfield" },
+    "address": {
+      "city": "Springfield",
+      "county": "Greene County",
+      "state": "Missouri",
+      "ISO3166-2-lvl4": "US-MO",
+      "country": "United States",
+      "country_code": "us"
+    }
+  }
+]

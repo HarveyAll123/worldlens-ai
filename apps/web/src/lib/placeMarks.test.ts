@@ -65,6 +65,72 @@ describe('marking a place', () => {
     expect(paris.view).toMatchObject({ lat: 48.87, lon: 2.33, altitudeKm: 350 });
   });
 
+  it('a city is a pin — and with its limits, drawn by them and framed by them', () => {
+    // No limits (yet, or none in OpenStreetMap): a pin, seen from a set height.
+    const pin = markDraw(mark('C1'), names, {});
+    expect(pin.draw).toMatchObject({ id: 'C1', pin: true, boundary: null });
+    expect(markDraw(mark('C1'), names, {}, null).draw.boundary).toBeNull();
+    expect(markDraw(mark('C1'), names, {}, []).draw.boundary).toBeNull();
+    // Paris proper: about 18 km across.
+    const limits = [
+      [
+        [2.22, 48.82],
+        [2.47, 48.82],
+        [2.47, 48.9],
+        [2.22, 48.9],
+        [2.22, 48.82],
+      ],
+    ];
+    const framed = markDraw(mark('C1'), names, {}, limits);
+    expect(framed.draw).toMatchObject({ pin: true, boundary: limits, lines: [] });
+    expect(framed.bounds).toEqual([2.22, 48.82, 2.47, 48.9]);
+    expect(framed.view.lat).toBeCloseTo(48.86, 2);
+    expect(framed.view.lon).toBeCloseTo(2.345, 3);
+    // Close enough for limits 18 km wide to fill the view: far below the 300 km of a sea.
+    expect(framed.view.altitudeKm).toBeGreaterThan(20);
+    expect(framed.view.altitudeKm).toBeLessThan(45);
+    // A village's limits: no closer than a few kilometres.
+    const hamlet = [
+      [
+        [2.33, 48.87],
+        [2.331, 48.87],
+        [2.331, 48.871],
+        [2.33, 48.87],
+      ],
+    ];
+    expect(markDraw(mark('C1'), names, {}, hamlet).view.altitudeKm).toBe(5);
+    // Limits are a city's: a river is drawn by its course whatever is passed.
+    expect(markDraw(mark('r9'), names, {}, limits).draw.boundary).toBeUndefined();
+  });
+
+  it('neighbouring cities are framed together from close by', () => {
+    const bogor = { id: 'osm-r1', name: 'Bogor', kind: 'c' as const, lat: -6.59, lon: 106.79 };
+    const depok = { id: 'osm-r2', name: 'Depok', kind: 'c' as const, lat: -6.4, lon: 106.82 };
+    const square = (lon: number, lat: number) => [
+      [
+        [lon - 0.08, lat - 0.08],
+        [lon + 0.08, lat - 0.08],
+        [lon + 0.08, lat + 0.08],
+        [lon - 0.08, lat + 0.08],
+        [lon - 0.08, lat - 0.08],
+      ],
+    ];
+    const view = marksView(
+      [bogor, depok],
+      [],
+      {},
+      {
+        'osm-r1': square(106.79, -6.59),
+        'osm-r2': square(106.82, -6.4),
+      },
+    )!;
+    expect(view.lat).toBeCloseTo(-6.495, 2);
+    expect(view.altitudeKm).toBeGreaterThan(50);
+    expect(view.altitudeKm).toBeLessThan(120);
+    // Without limits: both pins in one view, still closer than a sea is framed from.
+    expect(marksView([bogor, depok], [], {})!.altitudeKm).toBeLessThan(120);
+  });
+
   it('several marks in one answer are framed together', () => {
     const lake = { id: 'l1', name: 'Lake Victoria', kind: 'l' as const, lat: -1, lon: 33 };
     const desert = { id: 'd1', name: 'Sahara', kind: 'd' as const, lat: 23, lon: 13 };

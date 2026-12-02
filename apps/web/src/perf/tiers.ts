@@ -99,6 +99,12 @@ export const TIER_SETTINGS: Record<QualityTier, TierSettings> = {
 export interface DeviceHints {
   hardwareConcurrency?: number;
   deviceMemoryGb?: number;
+  /**
+   * The browser makes the two counts above up (Brave, against fingerprinting: a random number
+   * of cores from 2 to the real one, and of gigabytes, new with every session) — they say
+   * nothing about the device.
+   */
+  randomizedCounts?: boolean;
   devicePixelRatio: number;
   isTouch: boolean;
   smallScreen: boolean;
@@ -111,7 +117,11 @@ export function initialTier(h: DeviceHints): QualityTier {
   const gpu = (h.gpuRenderer ?? '').toLowerCase();
   if (/swiftshader|llvmpipe|software|basic render|mesa offscreen/.test(gpu)) return 'LOW';
   if (h.saveData) return 'LOW';
-  if ((h.hardwareConcurrency ?? 8) <= 2 || (h.deviceMemoryGb ?? 8) <= 2) return 'LOW';
-  if (h.isTouch && h.smallScreen) return (h.deviceMemoryGb ?? 4) >= 6 ? 'MEDIUM' : 'LOW';
+  // A made-up "2 cores" started a 32-core desktop on LOW in Brave now and then: the globe at
+  // 70 % of the screen's pixels, stretched back and blurred, until AUTO had worked its way up.
+  const cores = h.randomizedCounts ? undefined : h.hardwareConcurrency;
+  const memory = h.randomizedCounts ? undefined : h.deviceMemoryGb;
+  if ((cores ?? 8) <= 2 || (memory ?? 8) <= 2) return 'LOW';
+  if (h.isTouch && h.smallScreen) return (memory ?? 4) >= 6 ? 'MEDIUM' : 'LOW';
   return 'MEDIUM';
 }

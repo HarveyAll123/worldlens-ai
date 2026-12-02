@@ -6,21 +6,24 @@
 import {
   TEMPORAL_CONFIG,
   findPlaceNames,
+  normalizePlaceName,
   parseClientAction,
   parseIso,
   utcMs,
   type ClientAction,
+  type PlaceName,
   type Resolution,
 } from '@worldlens/shared';
 import { account } from '../lib/account';
 import { api } from '../lib/api';
 import { showCountryNamed } from '../lib/countries';
-import { marksView } from '../lib/placeMarks';
-import { placeNamesQuery, placeShapesQuery } from '../hooks/useData';
+import { isCityMark, marksView, type CityLimits } from '../lib/placeMarks';
+import { cityLimitsQuery, placeNamesQuery, placeShapesQuery } from '../hooks/useData';
 import { queryClient } from '../lib/queryClient';
+import { ownView } from '../lib/viewOwner';
 import type { QualityPreference } from '../perf/tiers';
 import { useAccount, type AccountSection } from '../state/account';
-import { useAppStore } from '../state/store';
+import { useAppStore, type PlaceMark } from '../state/store';
 
 export function resolutionForIso(date: string): Resolution {
   if (/T\d{2}/.test(date)) return 'hour';
@@ -149,12 +152,53 @@ export function openPanel(panel: string, section?: string): void {
   }
 }
 
-type MarkArgs = { name: string; kind?: string; id?: string };
+type MarkArgs = { name: string; kind?: string; id?: string; lat?: number; lon?: number };
 
 /**
- * Mark places (highlight_place): each city, river, lake, sea, mountain or desert — by the id the
- * server found, else by name — drawn on the globe, then the camera brought to show them all
- * (several marked in one answer are framed together). "none" clears every mark.
+ * How long a mark waits for its city's limits before the camera sets off — with them it flies
+ * once, to the view that frames them — and how long after that limits that arrive still move
+ * the camera (if nobody has touched the view; later, the user has settled into it).
+ */
+const LIMITS_WAIT_MS = 1200;
+const LATE_FIT_MS = 15_000;
+
+/**
+ * The place to mark: the one of the globe's own names the server found (its id), a city the
+ * server found in OpenStreetMap (it says where it is), or — without either — the best match of
+ * the name among the globe's own.
+ */
+function placeToMark(args: MarkArgs, names: PlaceName[]): PlaceMark | null {
+  const listed = args.id ? names.find((n) => n.id === args.id) : undefined;
+  // A city of OpenStreetMap is marked where the server found it — never by looking its name
+  // up among the globe's own (a namesake there is another place).
+  if (!listed && args.id?.startsWith('osm-') && (args.lat === undefined || args.lon === undefined))
+    return null;
+  if (!listed && args.lat !== undefined && args.lon !== undefined)
+    return {
+      id: args.id ?? `osm-${normalizePlaceName(args.name).replace(/ /g, '-')}`.slice(0, 24),
+      name: args.name,
+      kind: 'c',
+      lat: args.lat,
+      lon: args.lon,
+    };
+  const found =
+    listed ??
+    findPlaceNames(
+      names,
+      args.name,
+      (args.kind ?? 'any') as Parameters<typeof findPlaceNames>[2],
+    )[0];
+  return found
+    ? { id: found.id, name: found.name, kind: found.kind, lat: found.lat, lon: found.lon }
+    : null;
+}
+
+/**
+ * Mark places (highlight_place): each city, river, lake, sea, mountain or desert drawn on the
+ * globe, then the camera brought to show them all (several marked in one answer are framed
+ * together). A city is framed by its limits (its boundary, fetched here and by the globe
+ * alike): the camera waits a moment for them, and if they come later it frames them then —
+ * unless the view has been moved meanwhile. "none" clears every mark.
  */
 export async function markPlaces(list: MarkArgs[]): Promise<void> {
   const s = useAppStore.getState();
@@ -162,37 +206,65 @@ export async function markPlaces(list: MarkArgs[]): Promise<void> {
   const wanted = list.filter((a) => a.name !== 'none');
   if (wanted.length === 0) return;
   const names = await queryClient.ensureQueryData(placeNamesQuery);
-  const marks = [];
+  // The flight asked for last, as this begins (a fly_to of the same answer included). One asked
+  // for while this waits for a city's limits — a later mark, an event opened, a tour step —
+  // is the later word, and the camera stays with it.
+  const before = useAppStore.getState().flyRequest?.seq;
+  const marks: PlaceMark[] = [];
   for (const args of wanted) {
-    const found =
-      (args.id ? names.find((n) => n.id === args.id) : undefined) ??
-      findPlaceNames(
-        names,
-        args.name,
-        (args.kind ?? 'any') as Parameters<typeof findPlaceNames>[2],
-      )[0];
-    if (!found) {
+    const mark = placeToMark(args, names);
+    if (!mark) {
       useAppStore.getState().announce(`No place named ${args.name} on the map`);
       continue;
     }
-    const mark = {
-      id: found.id,
-      name: found.name,
-      kind: found.kind,
-      lat: found.lat,
-      lon: found.lon,
-    };
     useAppStore.getState().addPlaceMark(mark);
-    marks.push(mark);
+    // The same place twice in one answer is one mark, framed as one.
+    if (!marks.some((m) => m.id === mark.id)) marks.push(mark);
   }
   if (marks.length === 0) return;
-  const shapes = await queryClient.ensureQueryData(placeShapesQuery).catch(() => ({}));
+  const limits: CityLimits = {};
+  const asked = Promise.all(
+    marks.filter(isCityMark).map((m) =>
+      queryClient.fetchQuery(cityLimitsQuery(m)).then(
+        (rings) => {
+          limits[m.id] = rings;
+        },
+        // No answer: the city stays a pin.
+        () => undefined,
+      ),
+    ),
+  );
+  // Shapes (river courses, coasts) are one large file: only when a mark has a shape.
+  const shaped = marks.some((m) => !isCityMark(m) && m.kind !== 'p');
+  const [shapes] = await Promise.all([
+    shaped ? queryClient.ensureQueryData(placeShapesQuery).catch(() => ({})) : {},
+    Promise.race([asked, new Promise((resolve) => setTimeout(resolve, LIMITS_WAIT_MS))]),
+  ]);
   // Still marked (a clear may have come meanwhile).
-  const now = new Set(useAppStore.getState().placeMarks.map((m) => m.id));
-  const still = marks.filter((m) => now.has(m.id));
-  const view = marksView(still, names, shapes);
-  if (view) useAppStore.getState().flyTo(view);
-  useAppStore.getState().announce(`Marked ${still.map((m) => m.name).join(', ')}`);
+  const still = () => {
+    const now = new Set(useAppStore.getState().placeMarks.map((m) => m.id));
+    return marks.filter((m) => now.has(m.id));
+  };
+  const marked = still();
+  if (marked.length > 0)
+    useAppStore.getState().announce(`Marked ${marked.map((m) => m.name).join(', ')}`);
+  const overtaken = useAppStore.getState().flyRequest?.seq !== before;
+  const view = overtaken ? null : marksView(marked, names, shapes, limits);
+  if (!view) return;
+  useAppStore.getState().flyTo(view);
+  const ours = ownView();
+  const flown = Date.now();
+  void asked.then(() => {
+    if (Date.now() - flown > LATE_FIT_MS || !ours.stillOurs()) return;
+    const framed = marksView(still(), names, shapes, limits);
+    const same =
+      framed &&
+      view &&
+      framed.lat === view.lat &&
+      framed.lon === view.lon &&
+      framed.altitudeKm === view.altitudeKm;
+    if (framed && !same) useAppStore.getState().flyTo(framed);
+  });
 }
 
 /** One place (a chip done again, or a single highlight_place). */

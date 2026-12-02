@@ -14,6 +14,8 @@ import {
   EventKindSchema,
   IsoInstantSchema,
   MAX_EVENTS_PER_REQUEST,
+  OSM_ATTRIBUTION,
+  OSM_COPYRIGHT_URL,
   ResolutionSchema,
   TEMPORAL_CONFIG,
   clampToNavigable,
@@ -32,9 +34,9 @@ import {
 import { aiClusterSummary, aiFraming, heuristicFraming } from './ai/framing';
 import { runOfflineAssistant } from './ai/offline';
 import { AiUnavailableError } from './ai/provider';
-import type { ToolContext } from './ai/tools-impl';
+import { CITY_LOOKUPS_PER_ANSWER, type ToolContext } from './ai/tools-impl';
 import { AI_HEALTH_NAME, type AppDeps } from './deps';
-import { clientKey, RateLimiter } from './lib/ratelimit';
+import { clientKey } from './lib/ratelimit';
 import { describePublishers } from './data/publishers';
 import { PaymentError } from './payments/service';
 import { selectBorderSnapshot, type BorderDetail } from './providers/borders';
@@ -43,6 +45,35 @@ import { normalizeGdelt, normalizeRss } from './pipeline/normalize';
 import type { RssItem } from './providers/rss';
 
 type Defer = (p: Promise<unknown>) => void;
+
+/** A number as digits, not whatever turns into one ("" would be 0). */
+const Decimal = z
+  .string()
+  .regex(/^-?\d{1,3}(\.\d{1,8})?$/, 'Expected a number')
+  .transform(Number);
+/**
+ * What may be asked of the city lookup: a place name — letters of any script, digits, spaces
+ * and the few marks names carry, with at most two commas ("City, Region, Country") — and,
+ * together or not at all, where it is. Nothing else is passed on to OpenStreetMap.
+ */
+export const CityRouteQuery = z
+  .object({
+    name: z
+      .string()
+      // Marks that are not seen (a left-to-right mark in "Granada") are no part of a name.
+      .transform((s) => s.replace(/\p{Cf}/gu, '').trim())
+      .pipe(
+        z
+          .string()
+          .min(1)
+          .max(80)
+          .regex(/^[\p{L}\p{M}\p{N} .,'’()/-]+$/u, 'Not a place name')
+          .refine((s) => s.split(',').length <= 3, 'Not a place name'),
+      ),
+    lat: Decimal.pipe(z.number().min(-90).max(90)).optional(),
+    lon: Decimal.pipe(z.number().min(-180).max(180)).optional(),
+  })
+  .refine((q) => (q.lat === undefined) === (q.lon === undefined), 'lat and lon go together');
 type AppEnv = { Variables: { defer: Defer } };
 
 const LIVE_REFRESH_MS = 15 * 60_000;
@@ -147,11 +178,13 @@ export function refreshLiveNews(deps: AppDeps, force = false): Promise<CombinedR
 
 export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
   const app = new Hono<AppEnv>();
-  const aiLimiter = RateLimiter.perMinute(deps.config.ai.requestsPerMinute, deps.now);
-  const payLimiter = RateLimiter.perMinute(10, deps.now);
-  const readLimiter = RateLimiter.perMinute(600, deps.now);
-  // The search bar's news since 2000 asks Wikipedia: one search per pause in typing.
-  const pastSearchLimiter = RateLimiter.perMinute(40, deps.now);
+  const {
+    ai: aiLimiter,
+    pay: payLimiter,
+    read: readLimiter,
+    pastSearch: pastSearchLimiter,
+    city: cityLimiter,
+  } = deps.limits;
 
   app.use('*', async (c, next) => {
     c.set(
@@ -436,6 +469,47 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
     }
   });
 
+  /**
+   * A city and its limits, for the globe's mark of it: by name — and by where it is, when the
+   * globe's own place names know (so "Paris" at 33.7°N is the one in Texas). From
+   * OpenStreetMap, one lookup at a time (providers/city-boundaries.ts). "unavailable" when it
+   * cannot look, and a city without `boundary` when OpenStreetMap has none: a pin either way.
+   */
+  app.get('/api/geo/city', async (c) => {
+    const q = CityRouteQuery.parse(c.req.query());
+    // Switched off (the default): said so, so that the browser neither waits nor asks again.
+    if (!deps.config.cities.enabled) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({ status: 'unavailable', off: true });
+    }
+    const r = cityLimiter.take(clientKey(c.req.raw.headers));
+    if (!r.ok)
+      return c.json({ error: 'RATE_LIMITED', message: 'Too many city lookups.' }, 429, {
+        'Retry-After': String(r.retryAfterS),
+      });
+    const at = q.lat !== undefined && q.lon !== undefined ? { lat: q.lat, lon: q.lon } : null;
+    const lookup = deps.cities.find({ name: q.name, ...(at ? { at } : {}) });
+    // Looked up to the end (and kept) even if the browser has gone meanwhile.
+    c.get('defer')(lookup);
+    const answer = await lookup;
+    // A city's limits change rarely; that there is none may change sooner; a failure is not
+    // to be kept at all.
+    c.header(
+      'Cache-Control',
+      answer.status === 'found'
+        ? 'public, max-age=86400'
+        : answer.status === 'none'
+          ? 'public, max-age=3600'
+          : 'no-store',
+    );
+    return c.json({
+      ...answer,
+      attribution: OSM_ATTRIBUTION,
+      licence: 'ODbL 1.0',
+      copyright: OSM_COPYRIGHT_URL,
+    });
+  });
+
   app.get('/api/geo/frontlines', async (c) => {
     const q = z
       .object({ t: IsoInstantSchema, conflict: z.string().max(120).optional() })
@@ -493,6 +567,8 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
     payments: deps.payments,
     publishers: deps.publishers,
     places: deps.places,
+    // Switched off, the assistant marks only what the globe's own names have — as it always did.
+    ...(deps.config.cities.enabled ? { cities: deps.cities } : {}),
     nowMs: now(),
   });
 
@@ -515,6 +591,9 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
           budget: deps.budget,
           tools: {
             ...toolContext(),
+            // City lookups (OpenStreetMap): a few per answer, finished even after it is sent.
+            cityLookups: { left: CITY_LOOKUPS_PER_ANSWER },
+            defer: c.get('defer'),
             ...(personal.activity ? { activity: personal.activity } : {}),
             activityOff: personal.activityOff,
             signedIn: !!user,
@@ -529,7 +608,7 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
         if (!(err instanceof AiUnavailableError)) console.error('[ai] agent error', err);
       }
     }
-    const offline = await runOfflineAssistant(req, toolContext());
+    const offline = await runOfflineAssistant(req, { ...toolContext(), defer: c.get('defer') });
     return c.json({
       ...offline,
       // Chat mode: the offline assistant answers too, but never operates the globe.

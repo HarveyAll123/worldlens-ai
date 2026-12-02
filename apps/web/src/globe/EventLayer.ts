@@ -1,13 +1,17 @@
 /**
- * Event markers drawn with Cesium primitive collections (PointPrimitiveCollection +
- * LabelCollection) — far cheaper than Entities for hundreds of markers.
+ * Event markers drawn with a Cesium primitive collection (PointPrimitiveCollection) — far
+ * cheaper than Entities for hundreds of markers — and their text (cluster counts, event titles)
+ * on the text layer over the globe (TextOverlay), where it is sharp on any screen. The text
+ * used to be Cesium labels: soft on a screen with one pixel per CSS pixel, and softer whenever
+ * the globe's resolution went down.
  *
  * Smoothness rules (markers used to flicker while the camera moved):
  *  - Clusters are anchored to the map (clustering.ts), so panning never regroups them; they
  *    are rebuilt only when the zoom crosses a level, or the events / selection change — and
  *    then only the clusters that actually changed are replaced.
  *  - Every frame only toggles visibility for markers behind the globe; nothing is recreated.
- *  - Text labels are re-placed (without overlaps) when the camera settles, not while it moves.
+ *  - Titles are re-placed (without overlaps) when the camera settles, not while it moves; in
+ *    between each travels with its marker.
  */
 import * as Cesium from 'cesium';
 import type { EventSummary } from '@worldlens/shared';
@@ -21,6 +25,8 @@ import {
 } from './clustering';
 import type { Rect } from './placeNames';
 import { COLORS, eventColor } from './styles';
+import type { OverlayFrame } from './TextOverlay';
+import { paintSprite, textStyle, type TextSprites } from './textSprites';
 
 export type PickId =
   | { kind: 'event'; id: string }
@@ -40,19 +46,24 @@ export interface EventLayerSettings {
   labels: boolean;
 }
 
+interface Title {
+  text: string;
+  /** Which side of the marker it sits on (flips near the screen edge). */
+  side: 'left' | 'right';
+  /** Its plate, from the marker: how far its left edge is, and how wide it is (CSS px). */
+  dx: number;
+  width: number;
+}
+
 interface Drawn {
   signature: string;
   ids: string[];
   position: Cesium.Cartesian3;
   point: Cesium.PointPrimitive;
   /** Member count on clusters. */
-  count: Cesium.Label | null;
+  count: string | null;
   /** Event title on single markers (only when placed). */
-  title: Cesium.Label | null;
-  /** Which side of the marker the title sits on (flips near the screen edge). */
-  titleSide?: 'left' | 'right';
-  /** The title's box, from the marker: how far its left edge is, and how wide it is (px). */
-  titleBox?: { dx: number; width: number };
+  title: Title | null;
   visible: boolean;
 }
 
@@ -61,17 +72,26 @@ const scratchDiff = new Cesium.Cartesian3();
 const scratchWin = new Cesium.Cartesian2();
 const TITLE_CHARS = 42;
 
+/** A title: light text on a dark, see-through plate beside its marker. */
+const TITLE_STYLE = textStyle({ size: 12, fill: COLORS.label.toCssColorString() });
+const TITLE_PLATE = COLORS.labelBg.toCssColorString();
+/** The plate starts this far from the marker's centre, and pads its text by this much. */
+const TITLE_GAP = 5;
+const TITLE_PAD = 7;
+/** The plate, from the marker's centre line: its top and its height (the box kept free is 22). */
+const TITLE_TOP = -11;
+const TITLE_HEIGHT = 20;
+/** A cluster's count, dark on its light disc. */
+const COUNT_STYLE = textStyle({ size: 11.5, weight: 500, fill: '#0b1220', fit: 'cap' });
+/** Titles of markers this far outside the frame are still drawn (they may reach into it). */
+const MARGIN = 420;
+
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
 }
 
 export class EventLayer {
   private points = new Cesium.PointPrimitiveCollection();
-  // Translucent pass only: markers and labels both sit at the near plane (no depth test), so
-  // whichever drew first won — cluster counts drawn in the opaque pass vanished under their
-  // circle depending on the view. The translucent pass runs after the markers and passes at
-  // equal depth, so counts and titles are always on top.
-  private labels = new Cesium.LabelCollection({ blendOption: Cesium.BlendOption.TRANSLUCENT });
   private events: EventSummary[] = [];
   private byId = new Map<string, EventSummary>();
   private positions = new Map<string, Cesium.Cartesian3>();
@@ -87,17 +107,25 @@ export class EventLayer {
   private drawn = new Map<string, Drawn>();
   /** Called after every re-placement of titles (the place names follow). */
   onRelabel: (() => void) | null = null;
+  /**
+   * What a title keeps clear of besides the panels: the marked place's name and pin, where
+   * they are now (CSS px). A title that would cover one goes to the marker's other side, or
+   * is left out.
+   */
+  keepClearOf: (() => Rect[]) | null = null;
   stats = { visibleEvents: 0, visibleLabels: 0, clusters: 0 };
 
-  constructor(private readonly scene: Cesium.Scene) {
+  /** `sprites`: the text layer's, for the titles' widths on this screen. */
+  constructor(
+    private readonly scene: Cesium.Scene,
+    private readonly sprites: TextSprites,
+  ) {
     window.addEventListener('worldlens:chrome', () => this.relabel());
     scene.primitives.add(this.points);
-    scene.primitives.add(this.labels);
   }
 
   destroy(): void {
     this.scene.primitives.remove(this.points);
-    this.scene.primitives.remove(this.labels);
   }
 
   setEvents(events: EventSummary[]): void {
@@ -130,10 +158,13 @@ export class EventLayer {
   }
 
   setVisible(v: boolean): void {
+    if (v === this.visible) return;
     this.visible = v;
     this.points.show = v;
-    this.labels.show = v;
-    this.scene.requestRender();
+    // Nothing is clustered while hidden: without this, events switched off and on again
+    // stayed away until the zoom next changed — and place names kept (or missed) their room.
+    this.recluster();
+    this.relabel();
   }
 
   /**
@@ -223,30 +254,25 @@ export class EventLayer {
     const point = this.points.add({
       position,
       pixelSize: Math.min(34, 14 + Math.log2(ids.length) * 5),
-      // Opaque: a translucent point is drawn after (over) the count label on top of it.
       color: COLORS.cluster,
       outlineColor: eventColor(rep.kind, rep.category),
       outlineWidth: 3,
       disableDepthTestDistance: Number.POSITIVE_INFINITY,
       id,
     });
-    const count = this.labels.add({
+    return {
+      signature,
+      ids,
       position,
-      text: String(ids.length),
-      font: '500 11.5px "Inter Variable", "Inter", system-ui, sans-serif',
-      fillColor: Cesium.Color.fromCssColorString('#0b1220'),
-      horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
-      verticalOrigin: Cesium.VerticalOrigin.CENTER,
-      disableDepthTestDistance: Number.POSITIVE_INFINITY,
-      id,
-    });
-    return { signature, ids, position, point, count, title: null, visible: true };
+      point,
+      count: String(ids.length),
+      title: null,
+      visible: true,
+    };
   }
 
   private remove(d: Drawn): void {
     this.points.remove(d.point);
-    if (d.count) this.labels.remove(d.count);
-    if (d.title) this.labels.remove(d.title);
   }
 
   /** Hide markers behind the globe (they draw on top of it otherwise). */
@@ -265,8 +291,6 @@ export class EventLayer {
         changed = true;
         d.visible = facing;
         d.point.show = facing;
-        if (d.count) d.count.show = facing;
-        if (d.title) d.title.show = facing;
       }
       if (facing) {
         visibleEvents += d.ids.length;
@@ -300,6 +324,14 @@ export class EventLayer {
         top: r.top - 10,
         bottom: r.bottom + 10,
       }));
+    const frame = this.scene.canvas.getBoundingClientRect();
+    for (const r of this.keepClearOf?.() ?? [])
+      occluders.push({
+        left: frame.left + r.x - 4,
+        right: frame.left + r.x + r.width + 4,
+        top: frame.top + r.y - 4,
+        bottom: frame.top + r.y + r.height + 4,
+      });
     const obscured = (x: number, y: number, w: number, h: number) =>
       occluders.some((o) => x < o.right && x + w > o.left && y < o.bottom && y + h > o.top);
     type Candidate = {
@@ -311,10 +343,7 @@ export class EventLayer {
       weight: number;
     };
     const candidates: Candidate[] = [];
-    const wanted = new Map<
-      string,
-      { side: 'left' | 'right'; text: string; dx: number; width: number }
-    >();
+    const wanted = new Map<string, Title>();
     if (this.settings.labels) {
       // Every marker on screen — single events, battles and clusters: a title may sit beside
       // its own marker only, never across another one.
@@ -342,13 +371,24 @@ export class EventLayer {
         // The roomier side first; the other one when a neighbouring marker is in the way.
         for (const side of [first, first === 'right' ? 'left' : 'right'] as const) {
           const room = side === 'right' ? roomRight : roomLeft;
-          const maxChars = Math.floor((room - 20) / 7.2);
-          const chars = Math.min(TITLE_CHARS, e.title.length, maxChars);
+          // As many letters as the room holds: by a rule of thumb first, then by the text's
+          // real width on this screen — the plate is exactly as wide as it is drawn, so what
+          // is placed after it (other titles, place names) keeps clear of all of it.
+          let chars = Math.min(TITLE_CHARS, e.title.length, Math.floor((room - 20) / 7.2));
           if (chars < 10) continue;
-          const labelWidth = chars * 7.2 + 18;
-          const labelX = side === 'right' ? x + 10 : x - 10 - labelWidth;
-          if (labelX < safe.left || labelX + labelWidth > width - safe.left) continue;
-          const box = { x: labelX, y: y - 11, width: labelWidth, height: 22 };
+          const most =
+            side === 'right' ? width - safe.left - (x + TITLE_GAP) : x - TITLE_GAP - safe.left;
+          let text = truncate(e.title, chars);
+          let plate = this.sprites.measure(text, TITLE_STYLE) + TITLE_PAD * 2;
+          // Wide letters (capitals, other scripts) run past the rule of thumb.
+          while (plate > most && chars > 10) {
+            chars -= 2;
+            text = truncate(e.title, chars);
+            plate = this.sprites.measure(text, TITLE_STYLE) + TITLE_PAD * 2;
+          }
+          if (plate > most) continue;
+          const dx = side === 'right' ? TITLE_GAP : -TITLE_GAP - plate;
+          const box = { x: x + dx, y: y - 11, width: plate, height: 22 };
           if (obscured(box.x, box.y, box.width, box.height)) continue;
           if (!clearOfMarkers(box, key, markers)) continue;
           candidates.push({
@@ -356,52 +396,109 @@ export class EventLayer {
             ...box,
             weight: e.importance + (e.id === this.selectedId ? 100 : 0),
           });
-          wanted.set(key, {
-            side,
-            text: truncate(e.title, chars),
-            dx: labelX - x,
-            width: labelWidth,
-          });
+          wanted.set(key, { side, text, dx, width: plate });
           break;
         }
       }
     }
     const chosen = placeLabels(candidates, this.settings.maxLabels);
-    for (const [key, d] of this.drawn) {
-      const want = chosen.has(key) ? wanted.get(key) : undefined;
-      if (want) {
-        if (!d.title || d.titleSide !== want.side || d.title.text !== want.text) {
-          if (d.title) this.labels.remove(d.title);
-          const e = this.byId.get(d.ids[0]!)!;
-          d.title = this.labels.add({
-            position: d.position,
-            text: want.text,
-            font: '400 12px "Inter Variable", "Inter", system-ui, sans-serif',
-            fillColor: COLORS.label,
-            showBackground: true,
-            backgroundColor: COLORS.labelBg,
-            backgroundPadding: new Cesium.Cartesian2(7, 4),
-            pixelOffset: new Cesium.Cartesian2(want.side === 'right' ? 12 : -12, -2),
-            horizontalOrigin:
-              want.side === 'right' ? Cesium.HorizontalOrigin.LEFT : Cesium.HorizontalOrigin.RIGHT,
-            verticalOrigin: Cesium.VerticalOrigin.CENTER,
-            disableDepthTestDistance: Number.POSITIVE_INFINITY,
-            show: d.visible,
-            id: { kind: 'event', id: e.id } satisfies PickId,
-          });
-          d.titleSide = want.side;
-        }
-        d.titleBox = { dx: want.dx, width: want.width };
-      } else if (d.title) {
-        this.labels.remove(d.title);
-        d.title = null;
-        d.titleSide = undefined;
-        d.titleBox = undefined;
-      }
-    }
+    for (const [key, d] of this.drawn) d.title = (chosen.has(key) && wanted.get(key)) || null;
     this.cull();
     this.scene.requestRender();
     this.onRelabel?.();
+  }
+
+  /**
+   * The events' text, with every frame of the globe: a cluster's count on its disc, a title on
+   * its plate beside its marker — where the markers are now, on whole device pixels.
+   */
+  paint(f: OverlayFrame): void {
+    if (!this.visible) return;
+    const { ctx, dpr } = f;
+    for (const d of this.drawn.values()) {
+      if (!d.visible || (d.count === null && !d.title)) continue;
+      const w = Cesium.SceneTransforms.worldToWindowCoordinates(this.scene, d.position, scratchWin);
+      if (!w || w.x < -MARGIN || w.x > f.width + MARGIN || w.y < -40 || w.y > f.height + 40)
+        continue;
+      const x = Math.round(w.x * f.sx);
+      const y = Math.round(w.y * f.sy);
+      if (d.count !== null) {
+        const sprite = f.sprites.get(d.count, COUNT_STYLE);
+        if (sprite) paintSprite(ctx, sprite, x, y, 'center');
+      }
+      if (d.title) {
+        const left = x + Math.round(d.title.dx * dpr);
+        ctx.fillStyle = TITLE_PLATE;
+        ctx.fillRect(
+          left,
+          y + Math.round(TITLE_TOP * dpr),
+          Math.round(d.title.width * dpr),
+          Math.round(TITLE_HEIGHT * dpr),
+        );
+        const sprite = f.sprites.get(d.title.text, TITLE_STYLE);
+        if (sprite)
+          paintSprite(
+            ctx,
+            sprite,
+            left + Math.round(TITLE_PAD * dpr),
+            y + Math.round((TITLE_TOP + TITLE_HEIGHT / 2) * dpr),
+            'left',
+          );
+      }
+    }
+  }
+
+  /** The titles on screen now: whose they are, what they say and where their plates are. */
+  titles(): Array<Rect & { id: string; text: string }> {
+    const out: Array<Rect & { id: string; text: string }> = [];
+    if (!this.visible) return out;
+    for (const d of this.drawn.values()) {
+      if (!d.visible || !d.title) continue;
+      const w = Cesium.SceneTransforms.worldToWindowCoordinates(this.scene, d.position, scratchWin);
+      if (!w) continue;
+      out.push({
+        id: d.ids[0]!,
+        text: d.title.text,
+        x: w.x + d.title.dx,
+        y: w.y + TITLE_TOP,
+        width: d.title.width,
+        height: TITLE_HEIGHT,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * The event whose title is at a point of the globe's frame (CSS px): titles are not part of
+   * the 3D picture, so a click on one is found here.
+   */
+  titleAt(x: number, y: number): PickId | null {
+    const hit = this.titles().find(
+      (t) => x >= t.x && x <= t.x + t.width && y >= t.y && y <= t.y + t.height,
+    );
+    return hit ? { kind: 'event', id: hit.id } : null;
+  }
+
+  /**
+   * The marker (an event or a cluster) nearest a point on screen, if its edge is within
+   * `reach` CSS px of it: a finger is wider than a cursor, and a tap just beside a marker meant
+   * the marker, not the country under it.
+   */
+  markerNear(x: number, y: number, reach: number): PickId | null {
+    if (!this.visible) return null;
+    let best: PickId | null = null;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const d of this.drawn.values()) {
+      if (!d.visible) continue;
+      const w = Cesium.SceneTransforms.worldToWindowCoordinates(this.scene, d.position, scratchWin);
+      if (!w) continue;
+      const gap = Math.hypot(w.x - x, w.y - y) - d.point.pixelSize / 2;
+      if (gap <= reach && gap < nearest) {
+        nearest = gap;
+        best = d.point.id as PickId;
+      }
+    }
+    return best;
   }
 
   /**
@@ -418,8 +515,7 @@ export class EventLayer {
       if (!w) continue;
       const size = d.point.pixelSize + 8;
       out.push({ x: w.x - size / 2, y: w.y - size / 2, width: size, height: size });
-      if (d.title && d.titleBox)
-        out.push({ x: w.x + d.titleBox.dx, y: w.y - 11, width: d.titleBox.width, height: 22 });
+      if (d.title) out.push({ x: w.x + d.title.dx, y: w.y - 11, width: d.title.width, height: 22 });
     }
     return out;
   }

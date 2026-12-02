@@ -1,0 +1,81 @@
+[
+  {
+    "osm_type": "node",
+    "osm_id": 89381749,
+    "lat": "16.7719091",
+    "lon": "-3.0087272",
+    "category": "place",
+    "type": "city",
+    "addresstype": "city",
+    "name": "Timbuktu",
+    "display_name": "Timbuktu, Tombouctou Cercle, Timbuktu, Mali",
+    "boundingbox": ["16.6119091", "16.9319091", "-3.1687272", "-2.8487272"],
+    "geojson": { "type": "Point", "coordinates": [-3.0087, 16.7719] },
+    "extratags": { "wikidata": "Q9427", "population": "36000" },
+    "namedetails": { "name": "Tombouctou", "name:en": "Timbuktu", "name:fr": "Tombouctou" },
+    "address": {
+      "city": "Timbuktu",
+      "county": "Tombouctou Cercle",
+      "state": "Timbuktu",
+      "ISO3166-2-lvl4": "ML-6",
+      "country": "Mali",
+      "country_code": "ml"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 2096902,
+    "lat": "16.2097171",
+    "lon": "-3.0281184",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "state",
+    "name": "Timbuktu",
+    "display_name": "Timbuktu, Mali",
+    "boundingbox": ["15.0659532", "17.3580935", "-5.6334771", "-0.4559903"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-5.6335, 16.7344],
+          [-5.3333, 16.3333],
+          [-5.357, 15.553],
+          [-5.1232, 15.5858],
+          [-4.0539, 15.8199],
+          [-3.8764, 15.6696],
+          [-3.8743, 15.5076],
+          [-3.5336, 15.6255],
+          [-3.3262, 15.7808],
+          [-3.1978, 15.8625],
+          [-2.9253, 15.8475],
+          [-2.8165, 15.7739],
+          [-2.597, 15.369],
+          [-2.45, 15.304],
+          [-1.989, 15.428],
+          [-1.386, 15.322],
+          [-0.7448, 15.066],
+          [-0.694, 16.047],
+          [-0.6847, 16.8976],
+          [-1.6537, 17.2994],
+          [-3.2494, 17.083],
+          [-5.6335, 16.7344]
+        ]
+      ]
+    },
+    "extratags": { "wikidata": "Q339462", "population": "54400", "admin_level": "4" },
+    "namedetails": {
+      "name": "Tombouctou",
+      "name:en": "Timbuktu",
+      "name:fr": "Tombouctou",
+      "name:id": "Region Timbuktu",
+      "alt_name:en": "Tombouctou Region",
+      "official_name": "Région de Tombouctou"
+    },
+    "address": {
+      "state": "Timbuktu",
+      "ISO3166-2-lvl4": "ML-6",
+      "country": "Mali",
+      "country_code": "ml"
+    }
+  }
+]

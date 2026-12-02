@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { floorTo, toIso } from '@worldlens/shared';
 import { TIER_SETTINGS } from '../perf/tiers';
@@ -22,12 +22,14 @@ import {
   useOhmIndex,
   useVisibleEvents,
   type BorderLineScale,
+  cityLimitsQuery,
   placeShapesQuery,
   usePlaceNames,
 } from '../hooks/useData';
 import { useReducedMotion } from '../hooks/useMedia';
 import { identifyCountry } from '../lib/countries';
-import { markDraw } from '../lib/placeMarks';
+import { isCityMark, markDraw } from '../lib/placeMarks';
+import { noteGlobeInput } from '../lib/viewOwner';
 import { useAppStore } from '../state/store';
 import { MarkChip } from './MarkChip';
 import { PlacePicker } from './PlacePicker';
@@ -71,6 +73,9 @@ function modernScale(altitudeKm: number): BorderLineScale {
 
 let controllerRef: GlobeController | null = null;
 export const getGlobe = () => controllerRef;
+
+/** Each marked city's limits, in the cities' order; null while unknown or where there are none. */
+const limitsOf = (results: { data?: number[][][] | null }[]) => results.map((r) => r.data ?? null);
 
 /** Globe updates must never take the rest of the UI down. */
 function safely(label: string, fn: () => void): void {
@@ -150,6 +155,7 @@ export function GlobeView({
               if (s.placePicker) s.setPlacePicker(null);
             },
             onGlobeClick: (lon, lat) => void identifyCountry(queryClient, lon, lat),
+            onUserInput: noteGlobeInput,
             onCamera: (c) => useAppStore.getState().setCamera(c),
             onBaseMapNotice: onNotice,
             onQuality: (q) => {
@@ -179,6 +185,8 @@ export function GlobeView({
       (window as unknown as { __worldlens?: unknown }).__worldlens = {
         diagnostics: () => gl.diagnostics(),
         labelCheck: () => gl.labelCheck(),
+        eventTitles: () => gl.eventTitles(),
+        cityMarks: () => gl.cityMarks(),
         perf: gl.perf,
       };
 
@@ -253,6 +261,12 @@ export function GlobeView({
   const marked = placeMarks.length > 0;
   const placeNames = usePlaceNames(layers.places || marked);
   const placeShapes = useQuery({ ...placeShapesQuery, enabled: marked });
+  // A marked city's limits (OpenStreetMap, through the API): until they arrive, and where
+  // there are none, the city is a pin.
+  const cityLimits = useQueries({
+    queries: placeMarks.filter(isCityMark).map((m) => cityLimitsQuery(m)),
+    combine: limitsOf,
+  });
   useEffect(() => {
     if (globe && placeNames.data) safely('place names', () => globe.setPlaceNames(placeNames.data));
   }, [globe, placeNames.data]);
@@ -264,9 +278,12 @@ export function GlobeView({
     if (!marked) return safely('place marks', () => globe.setPlaceMarks([]));
     if (!placeNames.data) return;
     const names = placeNames.data;
-    const draws = placeMarks.map((m) => markDraw(m, names, placeShapes.data ?? {}).draw);
+    const cities = placeMarks.filter(isCityMark);
+    const draws = placeMarks.map(
+      (m) => markDraw(m, names, placeShapes.data ?? {}, cityLimits[cities.indexOf(m)]).draw,
+    );
     safely('place marks', () => globe.setPlaceMarks(draws));
-  }, [globe, marked, placeMarks, placeNames.data, placeShapes.data]);
+  }, [globe, marked, placeMarks, placeNames.data, placeShapes.data, cityLimits]);
 
   // Borders. LIVE: today's boundaries from Natural Earth. Historical: OpenHistoricalMap's dated
   // borders (they change on the exact day a state, colony or occupation regime begins or ends),
@@ -404,8 +421,9 @@ export function GlobeView({
         aria-label="Interactive 3D globe. Use the events list for a text alternative."
         data-testid="globe"
       />
-      {/* Place names: a 2D layer at the screen's full resolution, over the 3D picture and
-          under every panel (globe/PlaceLabelLayer.ts draws on it). Clicks pass through. */}
+      {/* The globe's text — place names, event titles and counts, country names: a 2D layer
+          with the screen's own pixels, over the 3D picture and under every panel
+          (globe/TextOverlay.ts draws on it). Clicks pass through. */}
       <canvas
         ref={namesRef}
         className="pointer-events-none absolute inset-0 h-full w-full"

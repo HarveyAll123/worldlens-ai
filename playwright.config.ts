@@ -52,6 +52,9 @@ export default defineConfig({
         GDELT_ENABLED: 'false',
         // No calls to Wikipedia from tests (news of the past).
         PAST_NEWS_ENABLED: 'false',
+        // Nor to OpenStreetMap (a marked city's boundary): off by default, and off here
+        // whatever the default becomes. Tests answer /api/geo/city themselves.
+        CITY_BOUNDARIES_ENABLED: 'false',
         WORLDLENS_TEST_PAYPAL_MOCK: '1',
         HISTORICAL_BASEMAPS_BASE_URL: 'http://127.0.0.1:5173/vendor/historical-basemaps/',
         ANTHROPIC_API_KEY: '',

@@ -235,6 +235,15 @@ export const api = {
     call<{ frontlines: Frontline[]; note?: string }>(
       `/api/geo/frontlines?${new URLSearchParams({ t })}`,
     ),
+  /**
+   * A city and its limits (OpenStreetMap), by its name and where it is. Unchecked: the caller
+   * parses it (CityLookupSchema) before anything is drawn from it.
+   */
+  city: (name: string, lat: number, lon: number, signal?: AbortSignal) =>
+    call<unknown>(
+      `/api/geo/city?${new URLSearchParams({ name, lat: lat.toFixed(4), lon: lon.toFixed(4) })}`,
+      { signal },
+    ),
   search: (q: string, signal?: AbortSignal) =>
     call<{ results: SearchResult[] }>(`/api/search?${new URLSearchParams({ q })}`, { signal }),
   /** News since 2000 only (asks Wikipedia: slower than search). */

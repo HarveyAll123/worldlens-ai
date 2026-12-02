@@ -1,11 +1,13 @@
 /**
  * Place names on the globe — cities, oceans and seas, lakes, rivers, mountains, deserts —
- * placed by placeNames.ts and drawn on a 2D canvas that lies over the 3D picture.
+ * placed by placeNames.ts and drawn on the text layer that lies over the 3D picture
+ * (TextOverlay).
  *
- * - Sharp: the canvas has the screen's full resolution, whatever resolution the globe itself is
+ * - Sharp: that layer has the screen's own pixels, whatever resolution the globe itself is
  *   rendered at (it drops when frames are slow), and every name is copied onto whole pixels
- *   from a bitmap drawn once (textSprites.ts). Names used to be Cesium labels, inside the 3D
- *   picture: soft at the best of times, smeared whenever the globe's resolution went down.
+ *   from a bitmap drawn once for this screen (textSprites.ts). Names used to be Cesium labels,
+ *   inside the 3D picture: soft at the best of times, smeared whenever the globe's resolution
+ *   went down.
  * - Accurate as the view moves: each name is fixed to its place on the globe (at the terrain's
  *   height when 3D terrain is on, so a mountain's name does not slide off it as the camera
  *   tilts) and redrawn with every frame of the globe; names behind the globe are left out.
@@ -32,7 +34,8 @@ import {
   type PlaceCandidate,
   type Rect,
 } from './placeNames';
-import { TextSprites } from './textSprites';
+import type { OverlayFrame } from './TextOverlay';
+import { paintSprite, type TextSprites } from './textSprites';
 
 interface Item {
   place: PlaceName;
@@ -62,8 +65,6 @@ const FADE_IN_MS = 180;
 const FADE_OUT_MS = 110;
 /** The longest step a fade takes in one frame (frames are far apart when the globe idles). */
 const MAX_STEP_MS = 50;
-/** Sharper than this is not visible, and a phone's canvas would get needlessly large. */
-const MAX_DENSITY = 3;
 /** Names this far outside the frame are still drawn (their text may reach into it). */
 const MARGIN = 260;
 /** Names put back on the terrain per frame (its detail arrives over time). */
@@ -77,11 +78,6 @@ const scratchDiff = new Cesium.Cartesian3();
 const scratchCarto = new Cesium.Cartographic();
 
 export class PlaceLabelLayer {
-  private readonly canvas: HTMLCanvasElement;
-  /** Made here (no canvas was given): removed again with the layer. */
-  private readonly ownCanvas: boolean;
-  private readonly ctx: CanvasRenderingContext2D | null;
-  private readonly sprites: TextSprites;
   private items: Item[] = [];
   private byId = new Map<string, Item>();
   private shown = new Map<string, Shown>();
@@ -94,62 +90,16 @@ export class PlaceLabelLayer {
   private placedSize = { width: 0, height: 0 };
   private lastFrame = 0;
   private heightCursor = 0;
-  private painted = false;
   private readonly instant = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  private readonly onFonts = () => {
-    this.sprites.clear();
-    this.onInvalidate?.();
-    this.scene.requestRender();
-  };
   /** What a name must keep clear of right now — event markers and titles, where they are. */
   liveObstacles: (() => Rect[]) | null = null;
-  /** The names need placing again (a font arrived, so their widths changed). */
-  onInvalidate: (() => void) | null = null;
   stats = { labels: 0 };
 
-  /**
-   * `canvas`: where to draw — an element laid exactly over the globe's own canvas, under every
-   * panel, that lets clicks and touches through (GlobeView renders it). Without one, the layer
-   * makes its own beside the globe's canvas.
-   */
+  /** `sprites`: the text layer's, for the names' widths on this screen. */
   constructor(
     private readonly scene: Cesium.Scene,
-    canvas?: HTMLCanvasElement,
-  ) {
-    this.ownCanvas = !canvas;
-    if (!canvas) {
-      canvas = document.createElement('canvas');
-      canvas.setAttribute('aria-hidden', 'true');
-      Object.assign(canvas.style, {
-        position: 'absolute',
-        left: '0',
-        top: '0',
-        width: '100%',
-        height: '100%',
-        pointerEvents: 'none',
-      });
-      scene.canvas.parentElement?.appendChild(canvas);
-    }
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.sprites = new TextSprites(this.density());
-    // A canvas draws with a web font only once it has loaded: ask for both faces now, and
-    // draw afresh whenever one arrives (names in other alphabets bring their own files).
-    const fonts = document.fonts as FontFaceSet | undefined;
-    if (fonts?.addEventListener) {
-      fonts.addEventListener('loadingdone', this.onFonts);
-      void Promise.all(
-        ['400', 'italic 400'].map((face) => fonts.load(`${face} 12px "Inter Variable"`)),
-      ).then(this.onFonts, () => undefined);
-    }
-  }
-
-  destroy(): void {
-    (document.fonts as FontFaceSet | undefined)?.removeEventListener?.('loadingdone', this.onFonts);
-    this.painted = true;
-    this.wipe();
-    if (this.ownCanvas) this.canvas.remove();
-  }
+    private readonly sprites: TextSprites,
+  ) {}
 
   /** The names (sorted by zoom, as the data file is). */
   setPlaces(places: PlaceName[]): void {
@@ -177,23 +127,11 @@ export class PlaceLabelLayer {
     this.scene.requestRender();
   }
 
-  private density(): number {
-    return Math.min(MAX_DENSITY, Math.max(1, window.devicePixelRatio || 1));
-  }
-
   private clear(): void {
     this.shown.clear();
     this.order = [];
     this.stats = { labels: 0 };
-    this.wipe();
     this.scene.requestRender();
-  }
-
-  private wipe(): void {
-    if (!this.painted) return;
-    this.ctx?.setTransform(1, 0, 0, 1, 0, 0);
-    this.ctx?.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.painted = false;
   }
 
   private metresPerPixel(): number {
@@ -328,27 +266,15 @@ export class PlaceLabelLayer {
   }
 
   /**
-   * With every frame of the globe: draw the names where their places are now, fade the new
-   * ones in and the dropped ones out, and — while the view is not the one they were placed
-   * for — let those that would touch an event step aside.
+   * With every frame of the globe, before the text layer is drawn: find where the names'
+   * places are now, fade the new ones in and the dropped ones out, and — while the view is not
+   * the one they were placed for — let those that would touch an event step aside.
    */
   update(): void {
-    const ctx = this.ctx;
-    if (!ctx) return;
+    if (this.order.length === 0) return;
     const scene = this.scene;
     const width = scene.canvas.clientWidth;
     const height = scene.canvas.clientHeight;
-    const dpr = this.density();
-    const pw = Math.max(1, Math.round(width * dpr));
-    const ph = Math.max(1, Math.round(height * dpr));
-    if (this.canvas.width !== pw || this.canvas.height !== ph) {
-      // Resizing empties a canvas.
-      this.canvas.width = pw;
-      this.canvas.height = ph;
-      this.painted = false;
-      this.sprites.setDensity(dpr);
-    }
-    if (this.order.length === 0) return this.wipe();
     const now = performance.now();
     const step = this.instant ? Infinity : Math.min(MAX_STEP_MS, now - this.lastFrame);
     this.lastFrame = now;
@@ -394,8 +320,6 @@ export class PlaceLabelLayer {
         this.settle(this.order[this.heightCursor]!);
       }
 
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, pw, ph);
     let animating = false;
     let gone = false;
     for (const s of this.order) {
@@ -407,10 +331,7 @@ export class PlaceLabelLayer {
         if (s.alpha !== s.target) animating = true;
       }
       if (s.leaving && s.alpha === 0) gone = true;
-      else if (s.inView && s.alpha > 0) this.paint(ctx, s, dpr);
     }
-    ctx.globalAlpha = 1;
-    this.painted = true;
     if (gone) {
       this.order = this.order.filter((s) => !(s.leaving && s.alpha === 0));
       for (const [id, s] of this.shown) if (s.leaving && s.alpha === 0) this.shown.delete(id);
@@ -419,39 +340,42 @@ export class PlaceLabelLayer {
     if (animating) scene.requestRender();
   }
 
-  /** One name (and its dot), on whole device pixels. */
-  private paint(ctx: CanvasRenderingContext2D, s: Shown, dpr: number): void {
-    const kind = s.item.place.kind;
-    const sprite = this.sprites.get(s.item.text, placeTextStyle(kind));
-    if (!sprite) return;
-    const x = Math.round(s.x * dpr);
-    const y = Math.round(s.y * dpr);
-    ctx.globalAlpha = s.alpha;
-    const dot = PLACE_STYLE[kind].dot;
-    if (dot === 'capital') {
-      // A capital is a ring, a city a dot — small and white, unlike event markers.
-      ctx.beginPath();
-      ctx.arc(x, y, 3.2 * dpr, 0, TAU);
-      ctx.lineWidth = 3.6 * dpr;
-      ctx.strokeStyle = EDGE;
-      ctx.stroke();
-      ctx.lineWidth = 1.6 * dpr;
-      ctx.strokeStyle = '#ffffff';
-      ctx.stroke();
-    } else if (dot === 'city') {
-      ctx.beginPath();
-      ctx.arc(x, y, 3.2 * dpr, 0, TAU);
-      ctx.fillStyle = EDGE;
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(x, y, 2.2 * dpr, 0, TAU);
-      ctx.fillStyle = '#f3f5f8';
-      ctx.fill();
-    }
-    const text = Math.round(sprite.width * dpr);
+  /** The names (and the cities' dots) where `update` found them, on whole device pixels. */
+  paint(f: OverlayFrame): void {
+    const { ctx, dpr } = f;
     const gap = Math.round(DOT_GAP * dpr);
-    const left =
-      s.side === 'right' ? x + gap : s.side === 'left' ? x - gap - text : x - Math.round(text / 2);
-    ctx.drawImage(sprite.image, left - sprite.ox, y - sprite.oy);
+    for (const s of this.order) {
+      if (!s.inView || s.alpha <= 0) continue;
+      const kind = s.item.place.kind;
+      const sprite = f.sprites.get(s.item.text, placeTextStyle(kind));
+      if (!sprite) continue;
+      const x = Math.round(s.x * f.sx);
+      const y = Math.round(s.y * f.sy);
+      ctx.globalAlpha = s.alpha;
+      const dot = PLACE_STYLE[kind].dot;
+      if (dot === 'capital') {
+        // A capital is a ring, a city a dot — small and white, unlike event markers.
+        ctx.beginPath();
+        ctx.arc(x, y, 3.2 * dpr, 0, TAU);
+        ctx.lineWidth = 3.6 * dpr;
+        ctx.strokeStyle = EDGE;
+        ctx.stroke();
+        ctx.lineWidth = 1.6 * dpr;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      } else if (dot === 'city') {
+        ctx.beginPath();
+        ctx.arc(x, y, 3.2 * dpr, 0, TAU);
+        ctx.fillStyle = EDGE;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(x, y, 2.2 * dpr, 0, TAU);
+        ctx.fillStyle = '#f3f5f8';
+        ctx.fill();
+      }
+      if (s.side === 'right') paintSprite(ctx, sprite, x + gap, y, 'left');
+      else if (s.side === 'left') paintSprite(ctx, sprite, x - gap, y, 'right');
+      else paintSprite(ctx, sprite, x, y, 'center');
+    }
   }
 }
