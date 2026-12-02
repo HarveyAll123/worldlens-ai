@@ -895,6 +895,13 @@ describe('database configuration never leaks credentials', () => {
     expect(redactSecrets(`fetch https://user:${PASSWORD}@example.org/x failed`)).not.toContain(
       PASSWORD,
     );
+    // API keys and bearer tokens, which provider errors can quote back.
+    const googleKey = 'AIzaSyA1234567890abcdefghijklmnopqrstuv';
+    expect(redactSecrets(`key ${googleKey} is invalid`)).toBe('key [redacted] is invalid');
+    expect(redactSecrets('Authorization: Bearer sometoken123')).toBe(
+      'Authorization: Bearer [redacted]',
+    );
+    expect(redactSecrets('sk-ant-api03-abcdefghijklmnopqrstuv')).toBe('[redacted]');
     expect(describeDbError(new Error(driverMessage)).message).not.toContain(PASSWORD);
     const sqlError = Object.assign(new Error('permission denied for table events'), {
       code: '42501',

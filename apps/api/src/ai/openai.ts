@@ -8,6 +8,7 @@
  */
 import type Anthropic from '@anthropic-ai/sdk';
 import type { FetchLike } from '../lib/http';
+import { redactSecrets } from '../lib/redact';
 import {
   AiUnavailableError,
   type AiProvider,
@@ -173,6 +174,26 @@ export function retryAfterMs(body: string): number {
   return Math.min(24 * 3_600_000, Math.max(COOLDOWN_MS, seconds * 1000));
 }
 
+/**
+ * The provider's own explanation of a refused request — Google sends `{"error":{"message"}}`,
+ * sometimes inside an array — cut short, on one line, with the key (or anything shaped like a
+ * key) taken out. Empty when the body says nothing usable: a raw body is never echoed.
+ */
+export function providerMessage(body: string, apiKey: string): string {
+  let message = '';
+  try {
+    const parsed = JSON.parse(body) as unknown;
+    const first = (Array.isArray(parsed) ? parsed[0] : parsed) as
+      { error?: { message?: unknown } } | undefined;
+    if (typeof first?.error?.message === 'string') message = first.error.message;
+  } catch {
+    /* not JSON */
+  }
+  // "[redacted]", not "[api key]": the placeholder must not read as a complaint about the key.
+  if (apiKey) message = message.split(apiKey).join('[redacted]');
+  return redactSecrets(message).replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
 export class OpenAiCompatibleProvider implements AiProvider {
   readonly name: string;
   readonly available = true;
@@ -243,8 +264,13 @@ export class OpenAiCompatibleProvider implements AiProvider {
       throw new RetryableError('AI provider unreachable or too slow');
     }
 
-    if (res.status === 401 || res.status === 403)
-      throw new AiUnavailableError('AI provider authentication failed');
+    if (res.status === 401 || res.status === 403) {
+      // Google's 403 says why (e.g. a key reported as leaked): worth seeing in the logs.
+      const said = providerMessage(await res.text().catch(() => ''), this.opts.apiKey);
+      throw new AiUnavailableError(
+        `AI provider authentication failed${said ? ` (${res.status}): ${said}` : ''}`,
+      );
+    }
     if (res.status === 429)
       throw new RetryableError(
         'AI provider rate limit reached',
@@ -252,7 +278,14 @@ export class OpenAiCompatibleProvider implements AiProvider {
       );
     if (res.status === 404 || res.status >= 500)
       throw new RetryableError(`AI provider busy or model unavailable (${res.status})`);
-    if (!res.ok) throw new AiUnavailableError(`AI provider error (${res.status})`);
+    if (!res.ok) {
+      const said = providerMessage(await res.text().catch(() => ''), this.opts.apiKey);
+      // Google answers a wrong, deleted or expired key with 400 "Please pass a valid API key"
+      // (not 401): say so plainly — "AI provider error (400)" sent people looking elsewhere.
+      if (/\bapi[ _-]?key\b/i.test(said))
+        throw new AiUnavailableError(`AI provider rejected the API key (${res.status}): ${said}`);
+      throw new AiUnavailableError(`AI provider error (${res.status})${said ? `: ${said}` : ''}`);
+    }
 
     let data: OpenAiResponse;
     try {
