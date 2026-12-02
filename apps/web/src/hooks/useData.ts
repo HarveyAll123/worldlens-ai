@@ -1,6 +1,7 @@
 /** TanStack Query hooks. Only what the camera/time/layers need is requested. */
 import { keepPreviousData, queryOptions, useQueries, useQuery } from '@tanstack/react-query';
 import {
+  CityLookupSchema,
   decodePlaceNames,
   floorTo,
   toIso,
@@ -269,6 +270,36 @@ export const placeShapesQuery = queryOptions({
 export function usePlaceNames(enabled: boolean) {
   return useQuery({ ...placeNamesQuery, enabled });
 }
+
+/**
+ * A marked city's limits — its boundary in OpenStreetMap, through the API — as lines of
+ * [lon, lat] (closed rings, or open where limits far out at sea were left out); null when
+ * OpenStreetMap has none for it, or the lookup is switched off there (it stays a pin). A lookup that could not
+ * be made is an error, so it is tried again the next time the city is marked rather than
+ * remembered as "no limits".
+ */
+export const cityLimitsQuery = (city: { name: string; lat: number; lon: number }) =>
+  queryOptions({
+    queryKey: ['city-limits', city.name, city.lat.toFixed(2), city.lon.toFixed(2)],
+    queryFn: async ({ signal }): Promise<number[][][] | null> => {
+      const raw = await api.city(city.name, city.lat, city.lon, signal);
+      // Switched off on the server (its default): no limits — not a failure to try again.
+      if ((raw as { off?: unknown } | null)?.off === true) return null;
+      const answer = CityLookupSchema.safeParse(raw);
+      if (!answer.success) throw new Error('The city lookup answered something else');
+      if (answer.data.status === 'unavailable')
+        throw new CityLookupUnavailable('The city lookup is unavailable');
+      return answer.data.status === 'found' ? (answer.data.city.boundary?.lines ?? null) : null;
+    },
+    staleTime: Number.POSITIVE_INFINITY,
+    // A request that failed on the way is tried once more. An answer that the lookup cannot be
+    // made just now is not asked for again at once (the camera would wait on it): the next
+    // mark of the city asks again.
+    retry: (failures, error) => failures < 1 && !(error instanceof CityLookupUnavailable),
+  });
+
+/** The server answered that it cannot look the city up just now. */
+class CityLookupUnavailable extends Error {}
 
 /** OpenHistoricalMap dated borders: polity index (names, dates, ways) — loaded once. */
 export const ohmIndexQuery = queryOptions({

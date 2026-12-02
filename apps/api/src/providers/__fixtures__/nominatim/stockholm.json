@@ -1,0 +1,181 @@
+[
+  {
+    "osm_type": "node",
+    "osm_id": 25929985,
+    "lat": "59.3251172",
+    "lon": "18.0710935",
+    "category": "place",
+    "type": "city",
+    "place_rank": 15,
+    "addresstype": "city",
+    "name": "Stockholm",
+    "display_name": "Stockholm, Stockholm Municipality, Stockholm County, 111 29, Sweden",
+    "boundingbox": ["59.1651172", "59.4851172", "17.9110935", "18.2310935"],
+    "geojson": {
+      "type": "Point",
+      "coordinates": [18.0710935, 59.3251172]
+    },
+    "extratags": {
+      "capital": "yes",
+      "wikidata": "Q1754",
+      "population": "984748"
+    },
+    "namedetails": {
+      "name": "Stockholm",
+      "name:en": "Stockholm",
+      "name:fr": "Stockholm",
+      "name:ja": "ストックホルム",
+      "name:sv": "Stockholm",
+      "short_name": "Sthlm"
+    },
+    "address": {
+      "city": "Stockholm",
+      "municipality": "Stockholm Municipality",
+      "county": "Stockholm County",
+      "ISO3166-2-lvl4": "SE-AB",
+      "postcode": "111 29",
+      "country": "Sweden",
+      "country_code": "se"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 398021,
+    "lat": "59.3336131",
+    "lon": "18.0275091",
+    "category": "boundary",
+    "type": "administrative",
+    "place_rank": 14,
+    "addresstype": "municipality",
+    "name": "Stockholm Municipality",
+    "display_name": "Stockholm Municipality, Stockholm County, Sweden",
+    "boundingbox": ["59.2272524", "59.4402839", "17.7606914", "18.2000781"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [17.7607, 59.3918],
+          [17.788, 59.3709],
+          [17.7963, 59.3551],
+          [17.8162, 59.3582],
+          [17.8394, 59.3525],
+          [17.9548, 59.3107],
+          [17.9094, 59.2993],
+          [17.8862, 59.2871],
+          [17.8653, 59.2862],
+          [17.8635, 59.2745],
+          [17.8779, 59.2681],
+          [17.907, 59.2687],
+          [17.9153, 59.279],
+          [17.948, 59.2878],
+          [17.9634, 59.2685],
+          [18.108, 59.2273],
+          [18.1337, 59.2424],
+          [18.1937, 59.2298],
+          [18.2001, 59.2475],
+          [18.1807, 59.2463],
+          [18.1707, 59.2521],
+          [18.1703, 59.2627],
+          [18.1497, 59.2658],
+          [18.1521, 59.2738],
+          [18.1193, 59.2938],
+          [18.1301, 59.3013],
+          [18.1106, 59.302],
+          [18.1131, 59.3089],
+          [18.1054, 59.3137],
+          [18.1603, 59.3208],
+          [18.1606, 59.3346],
+          [18.1262, 59.3477],
+          [18.0955, 59.3697],
+          [18.0711, 59.3748],
+          [18.0364, 59.3714],
+          [18.049, 59.3568],
+          [18.0248, 59.3394],
+          [17.9815, 59.345],
+          [17.9277, 59.3746],
+          [17.9549, 59.3979],
+          [17.9762, 59.3995],
+          [17.9242, 59.4203],
+          [17.9151, 59.4269],
+          [17.9198, 59.4339],
+          [17.9028, 59.4401],
+          [17.8884, 59.4302],
+          [17.8989, 59.4157],
+          [17.896, 59.4116],
+          [17.8397, 59.3813],
+          [17.8249, 59.3817],
+          [17.8273, 59.3915],
+          [17.8172, 59.3992],
+          [17.7987, 59.3905],
+          [17.7795, 59.3984],
+          [17.7607, 59.3918]
+        ]
+      ]
+    },
+    "extratags": {
+      "wikidata": "Q506250",
+      "population": "994298",
+      "admin_level": "7"
+    },
+    "namedetails": {
+      "name": "Stockholms kommun",
+      "name:en": "Stockholm Municipality",
+      "name:sv": "Stockholms kommun",
+      "short_name": "Stockholm",
+      "official_name": "Stockholms kommun"
+    },
+    "address": {
+      "municipality": "Stockholm Municipality",
+      "county": "Stockholm County",
+      "ISO3166-2-lvl4": "SE-AB",
+      "country": "Sweden",
+      "country_code": "se"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 12222317,
+    "lat": "47.0425220",
+    "lon": "-68.1399540",
+    "category": "boundary",
+    "type": "administrative",
+    "place_rank": 16,
+    "addresstype": "village",
+    "name": "Stockholm",
+    "display_name": "Stockholm, Aroostook County, Maine, United States",
+    "boundingbox": ["47.0205386", "47.1116506", "-68.1796778", "-68.0601375"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-68.1797, 47.0685],
+          [-68.179, 47.0205],
+          [-68.0632, 47.0228],
+          [-68.0601, 47.1117],
+          [-68.1794, 47.1109],
+          [-68.1797, 47.0685]
+        ]
+      ]
+    },
+    "extratags": {
+      "wikidata": "Q3447382",
+      "population": "250",
+      "border_type": "town",
+      "linked_place": "village",
+      "admin_level": "8"
+    },
+    "namedetails": {
+      "name": "Stockholm",
+      "name:en": "Stockholm",
+      "_place_name:en": "Stockholm"
+    },
+    "address": {
+      "village": "Stockholm",
+      "county": "Aroostook County",
+      "state": "Maine",
+      "ISO3166-2-lvl4": "US-ME",
+      "country": "United States",
+      "country_code": "us"
+    }
+  }
+]

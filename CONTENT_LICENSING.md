@@ -70,6 +70,15 @@ Historical border snapshots come from [aourednik/historical-basemaps](https://gi
 
 `pnpm data:fetch-basemaps` downloads them into the git-ignored `apps/web/public/vendor/` for offline development, with a licence notice.
 
+## OpenStreetMap (ODbL): city boundaries
+
+A marked city's boundary, and the name and position of a city the globe's own names do not have, come from OpenStreetMap through Nominatim when `CITY_BOUNDARIES_ENABLED=true` (PROVIDERS.md). © OpenStreetMap contributors, [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/); see https://www.openstreetmap.org/copyright.
+
+- Shown with "Marked city © OpenStreetMap contributors", linked to that page, in the globe's credits for as long as such a mark is on the globe; the API's answer carries the attribution, the licence and the link.
+- Fetched one city at a time, when the assistant marks it. Answers are held in the server's memory for a time (a week; a month at most) so the same city is not asked for again — a cache, not a collection: nothing is stored, and boundaries are never fetched ahead or in bulk. Keeping them for good (a database of city boundaries) would be a derivative database under the ODbL, with its duties.
+- The boundaries are simplified before they are drawn (outer limits, nearby parts, no limits far out at sea, at most 3,000 points): a produced work from OpenStreetMap data, not the data.
+- `apps/api/src/providers/__fixtures__/nominatim/` holds 15 trimmed answers of the public server, for tests: small extracts of OpenStreetMap data under the same licence (see the README there).
+
 ## Imagery and terrain
 
 - MapTiler satellite imagery and terrain: shown with “© MapTiler © OpenStreetMap contributors” attribution in the globe credits; use is governed by your MapTiler plan.

@@ -1,0 +1,131 @@
+[
+  {
+    "osm_type": "relation",
+    "osm_id": 120965,
+    "lat": "45.7578137",
+    "lon": "4.8320114",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "city",
+    "name": "Lyon",
+    "display_name": "Lyon, Métropole de Lyon, Rhône, Auvergne-Rhône-Alpes, Metropolitan France, France",
+    "boundingbox": ["45.7073666", "45.8082628", "4.7718132", "4.8984161"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [4.7718, 45.751],
+          [4.8183, 45.7491],
+          [4.8377, 45.7074],
+          [4.8984, 45.753],
+          [4.8237, 45.7843],
+          [4.8189, 45.7897],
+          [4.8393, 45.8005],
+          [4.837, 45.8083],
+          [4.7718, 45.751]
+        ]
+      ]
+    },
+    "extratags": {
+      "capital": "4",
+      "wikidata": "Q456",
+      "population": "522250",
+      "linked_place": "city",
+      "admin_level": "8"
+    },
+    "namedetails": { "name": "Lyon", "name:en": "Lyon", "name:fr": "Lyon", "alt_name": "Lion" },
+    "address": {
+      "city": "Lyon",
+      "municipality": "Lyon",
+      "county": "Métropole de Lyon",
+      "ISO3166-2-lvl6": "FR-69M",
+      "state_district": "Rhône",
+      "state": "Auvergne-Rhône-Alpes",
+      "ISO3166-2-lvl4": "FR-ARA",
+      "region": "Metropolitan France",
+      "country": "France",
+      "country_code": "fr"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 1646301,
+    "lat": "43.3747071",
+    "lon": "-96.2081917",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "county",
+    "name": "Lyon County",
+    "display_name": "Lyon County, Iowa, United States",
+    "boundingbox": ["43.2573816", "43.5004261", "-96.6031978", "-95.8604685"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-96.6032, 43.4509],
+          [-96.5219, 43.3878],
+          [-96.5303, 43.2998],
+          [-96.5889, 43.2958],
+          [-96.5643, 43.2601],
+          [-95.8619, 43.2576],
+          [-95.861, 43.5001],
+          [-96.5994, 43.5004],
+          [-96.6032, 43.4509]
+        ]
+      ]
+    },
+    "extratags": {
+      "wikidata": "Q485791",
+      "border_type": "county",
+      "linked_place": "county",
+      "admin_level": "6"
+    },
+    "namedetails": { "name": "Lyon County", "name:en": "Lyon County", "alt_name": "Lyon" },
+    "address": {
+      "county": "Lyon County",
+      "state": "Iowa",
+      "ISO3166-2-lvl4": "US-IA",
+      "country": "United States",
+      "country_code": "us"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 1795851,
+    "lat": "44.3880733",
+    "lon": "-95.8287296",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "county",
+    "name": "Lyon County",
+    "display_name": "Lyon County, Minnesota, United States",
+    "boundingbox": ["44.1955233", "44.6304850", "-96.0934714", "-95.5920001"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-96.0929, 44.6305],
+          [-96.0786, 44.1967],
+          [-95.592, 44.1955],
+          [-95.604, 44.6299],
+          [-96.0929, 44.6305]
+        ]
+      ]
+    },
+    "extratags": {
+      "wikidata": "Q491152",
+      "population": "25673",
+      "border_type": "county",
+      "linked_place": "county",
+      "admin_level": "6"
+    },
+    "namedetails": { "name": "Lyon County", "name:en": "Lyon County", "alt_name": "Lyon" },
+    "address": {
+      "county": "Lyon County",
+      "state": "Minnesota",
+      "ISO3166-2-lvl4": "US-MN",
+      "country": "United States",
+      "country_code": "us"
+    }
+  }
+]

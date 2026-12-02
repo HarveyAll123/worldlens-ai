@@ -4,7 +4,12 @@
  */
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
-import type { EventSummary, Frontline } from '@worldlens/shared';
+import {
+  OSM_ATTRIBUTION,
+  OSM_COPYRIGHT_URL,
+  type EventSummary,
+  type Frontline,
+} from '@worldlens/shared';
 import { PerformanceManager, type QualityState } from '../perf/PerformanceManager';
 import { TIER_SETTINGS, initialTier, type QualityPreference } from '../perf/tiers';
 import { EventLayer, type PickId } from './EventLayer';
@@ -22,6 +27,13 @@ import {
 import { PlaceLabelLayer } from './PlaceLabelLayer';
 import { TerritoryLayer, territoryPainting } from './TerritoryLayer';
 import type { TerritoryScene } from './territory';
+import { TextOverlay } from './TextOverlay';
+import { DOUBLE_TAP_MS, SETTLED_MS, TouchGesture } from './touchGesture';
+
+/** A tap this near a marker's edge (CSS px) is a tap on the marker: a finger is not a cursor. */
+const FINGER_REACH_PX = 16;
+/** A double tap comes no closer to the ground than this (m). */
+const DOUBLE_TAP_MIN_M = 1000;
 import type { PlaceName } from '@worldlens/shared';
 import { nightLightsAt, type NightLightsLook } from './nightLights';
 import {
@@ -39,6 +51,8 @@ export interface GlobeCallbacks {
   onCameraMoveStart?: () => void;
   /** A click on the globe surface that hit no marker. */
   onGlobeClick?: (lon: number, lat: number) => void;
+  /** The user put a hand on the globe (pressed, touched or scrolled it): the view is theirs. */
+  onUserInput?: () => void;
   onCamera: (c: { lat: number; lon: number; altitudeKm: number; bbox: string | null }) => void;
   onBaseMapNotice: (notice: string | null) => void;
   onQuality: (q: QualityState) => void;
@@ -77,22 +91,6 @@ export interface GlobeDiagnostics {
   decisions: Array<{ reason: string; tier: string; scale: number; targetFps: number }>;
 }
 
-/** Any label collection still waiting for glyphs (LabelCollection#ready is private API). */
-function labelsPending(scene: Cesium.Scene): boolean {
-  const primitives = scene.primitives;
-  for (let i = 0; i < primitives.length; i++) {
-    const p: unknown = primitives.get(i);
-    if (
-      p instanceof Cesium.LabelCollection &&
-      p.show &&
-      p.length > 0 &&
-      (p as unknown as { ready?: boolean }).ready === false
-    )
-      return true;
-  }
-  return false;
-}
-
 /** Camera altitudes for the night side: full above, fading out below, gone below the second. */
 const NIGHT_FULL_ABOVE_M = 6_000_000;
 const NIGHT_GONE_BELOW_M = 1_000_000;
@@ -114,6 +112,20 @@ function gpuRenderer(canvas: HTMLCanvasElement): string | null {
 /** Below this camera altitude, border and frontline lines are draped on 3D terrain. */
 const DRAPE_BELOW_KM = 800;
 
+/**
+ * Below this height a flight is measured from the ground under its target, not from sea level.
+ * The ground is asked of the terrain at this level of detail (tiles some tens of km across,
+ * heights good to tens of metres), waiting this long at most.
+ */
+const GROUND_RELATIVE_BELOW_KM = 50;
+const GROUND_LEVEL = 11;
+const GROUND_WAIT_MS = 1500;
+/** Places this close (degrees) share the ground's height asked of the terrain… */
+const GROUND_SAME_DEG = 0.01;
+/** …and a flight's target this close to a place asked about takes that place's. */
+const GROUND_NEAR_DEG = 0.15;
+const GROUND_KEPT = 32;
+
 export class GlobeController {
   readonly viewer: Cesium.Viewer;
   readonly perf: PerformanceManager;
@@ -125,6 +137,8 @@ export class GlobeController {
   private countryOutline: OutlineLayer;
   private places: PlaceLabelLayer;
   private placeMark: PlaceMarkLayer;
+  /** The 2D layer over the globe that all its text is drawn on. */
+  private text: TextOverlay;
   private imagery: ImageryKind | 'loading' = 'loading';
   private terrainKind: TerrainKind = 'ellipsoid';
   private terrainWanted: boolean | null = null;
@@ -143,7 +157,7 @@ export class GlobeController {
       mapTilerKey?: string;
       quality: QualityPreference;
       reducedMotion: boolean;
-      /** The 2D canvas over the globe that place names are drawn on (one is made if absent). */
+      /** The 2D canvas over the globe that its text is drawn on (one is made if absent). */
       namesCanvas?: HTMLCanvasElement;
     },
   ) {
@@ -158,6 +172,7 @@ export class GlobeController {
     const tier = initialTier({
       hardwareConcurrency: nav.hardwareConcurrency,
       deviceMemoryGb: nav.deviceMemory,
+      randomizedCounts: 'brave' in nav,
       devicePixelRatio: window.devicePixelRatio || 1,
       isTouch: matchMedia('(pointer: coarse)').matches,
       smallScreen: Math.min(window.innerWidth, window.innerHeight) < 600,
@@ -213,24 +228,44 @@ export class GlobeController {
     // Start from a calm, far view; the intro fly gives the performance manager real frames.
     this.viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(40, 18, 30_000_000) });
 
-    this.events = new EventLayer(scene);
-    this.borders = new BordersLayer(scene);
+    this.text = new TextOverlay(scene, opts.namesCanvas);
+    const sprites = this.text.sprites;
+    this.events = new EventLayer(scene, sprites);
+    this.borders = new BordersLayer(scene, sprites);
     this.highlight = new HighlightLayer(scene);
     this.frontlines = new FrontlineLayer(scene);
     this.territory = new TerritoryLayer(this.viewer);
     this.countryOutline = new OutlineLayer(scene);
-    this.places = new PlaceLabelLayer(scene, opts.namesCanvas);
-    this.placeMark = new PlaceMarkLayer(scene);
+    this.places = new PlaceLabelLayer(scene, sprites);
+    this.placeMark = new PlaceMarkLayer(scene, sprites);
+    this.placeMark.reducedMotion = opts.reducedMotion;
+    // A city's limits have come in: titles and names are placed again round its name.
+    this.placeMark.onSettled = () =>
+      setTimeout(() => {
+        if (!this.destroyed) this.events.relabel();
+      }, 0);
+    // All text, bottom to top: country names, place names, frontline names, the marked place,
+    // and the events' counts and titles.
+    this.text.add((f) => this.borders.paint(f));
+    this.text.add((f) => this.places.paint(f));
+    this.text.add((f) => this.frontlines.paint(f));
+    this.text.add((f) => this.placeMark.paint(f));
+    this.text.add((f) => this.events.paint(f));
     // Place names are placed after the event titles, around them — and while the view moves,
     // a name that would run into an event (a marker or its title), a country name or a marked
-    // place steps aside.
+    // place steps aside. Country names stay where their countries are, and give way to events.
+    this.borders.keepClearOf = () => this.events.obstacles();
+    // An event's title does not cover the marked place's name or pin.
+    this.events.keepClearOf = () => this.placeMark.rects();
     this.events.onRelabel = () => this.relabelPlaces();
     this.places.liveObstacles = () => [
       ...this.events.obstacles(),
       ...this.borders.labelRects(),
       ...this.placeMark.rects(),
     ];
-    this.places.onInvalidate = () => this.relabelPlaces();
+    // A font arrived, or the window moved to a screen with other pixels: every text's width
+    // changed, so titles and names are placed again.
+    this.text.onInvalidate = () => this.events.relabel();
 
     this.applyQuality(this.perf.quality);
     this.removeListeners.push(
@@ -239,20 +274,19 @@ export class GlobeController {
         cb.onQuality(q);
       }),
     );
-    this.removeListeners.push(
-      scene.postRender.addEventListener(() => {
-        this.perf.frame();
-        // Letters for new label text are drawn into Cesium's glyph atlas in the background; in
-        // request-render mode nothing asked for the frame that shows them, so new labels
-        // stayed with missing letters ("attle of a e has") until the camera next moved.
-        if (labelsPending(scene)) scene.requestRender();
-      }),
-    );
+    this.removeListeners.push(scene.postRender.addEventListener(() => this.perf.frame()));
     this.removeListeners.push(
       scene.preRender.addEventListener(() => {
+        this.noteCameraMove();
         this.events.update();
+        // A marked city: its limits or its pin, by how wide the limits are in this frame —
+        // before the place names, which keep clear of whichever it is.
+        this.placeMark.update();
         this.places.update();
         this.fadeNightLights();
+        // After the layers know where everything is in this frame: their text, in step with
+        // the 3D picture.
+        this.text.draw();
       }),
     );
     this.removeListeners.push(scene.camera.moveEnd.addEventListener(() => this.reportCamera()));
@@ -262,25 +296,85 @@ export class GlobeController {
 
     const handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
     handler.setInputAction((e: { position: Cesium.Cartesian2 }) => {
-      const picked = scene.pick(e.position) as { id?: PickId } | undefined;
-      const id =
-        picked?.id && typeof picked.id === 'object' && 'kind' in picked.id ? picked.id : null;
-      cb.onPick(id, { x: e.position.x, y: e.position.y });
-      if (id) return;
-      const hit = scene.camera.pickEllipsoid(e.position, scene.globe.ellipsoid);
-      if (!hit) return;
-      const carto = Cesium.Cartographic.fromCartesian(hit);
-      cb.onGlobeClick?.(
-        Cesium.Math.toDegrees(carto.longitude),
-        Cesium.Math.toDegrees(carto.latitude),
-      );
+      const at = Cesium.Cartesian2.clone(e.position);
+      // What the click was (touchGesture.ts): on a touch screen only a real tap opens anything.
+      switch (this.touch.click(performance.now(), at.x, at.y)) {
+        case 'click':
+          return this.select(at, false);
+        case 'tap': {
+          // Kept a moment: a second tap there makes it a double tap (zoom in), not two taps.
+          const run = () => this.select(at, true);
+          this.pendingTap = {
+            run,
+            timer: setTimeout(() => {
+              this.pendingTap = null;
+              run();
+            }, DOUBLE_TAP_MS),
+          };
+          return;
+        }
+        case 'double-tap':
+          return this.zoomInAt(at);
+        default:
+          // A drag, a pinch, a press held, the touch that stopped the globe: nothing opens.
+          return;
+      }
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
     handler.setInputAction((e: { endPosition: Cesium.Cartesian2 }) => {
       if (!TIER_SETTINGS[this.perf.quality.tier].hoverPicking) return;
       const picked = scene.pick(e.endPosition) as { id?: unknown } | undefined;
-      scene.canvas.style.cursor = picked?.id ? 'pointer' : 'grab';
+      const over = picked?.id ?? this.events.titleAt(e.endPosition.x, e.endPosition.y);
+      scene.canvas.style.cursor = over ? 'pointer' : 'grab';
     }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
     this.removeListeners.push(() => handler.destroy());
+    // A press, a touch or a scroll on the globe: from here the view is the user's (a view the
+    // app had flown to is no longer adjusted behind their back). Each finger is followed, to
+    // tell a tap from a drag, a pinch or a press held.
+    const canvas = scene.canvas;
+    const local = (e: PointerEvent) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const down = (e: PointerEvent) => {
+      cb.onUserInput?.();
+      const now = performance.now();
+      const p = local(e);
+      const second = this.touch.pointerDown(
+        e.pointerId,
+        e.pointerType,
+        p.x,
+        p.y,
+        now,
+        now - this.cameraMovedAt < SETTLED_MS,
+        e.isPrimary,
+      );
+      // A tap waiting to see whether a second follows: this touch is that second (it decides),
+      // or the tap stands and is acted on now.
+      const pending = this.pendingTap;
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      this.pendingTap = null;
+      if (!second) pending.run();
+    };
+    const move = (e: PointerEvent) => {
+      const p = local(e);
+      this.touch.pointerMove(e.pointerId, p.x, p.y);
+    };
+    const up = (e: PointerEvent) => this.touch.pointerUp(e.pointerId);
+    const wheel = () => cb.onUserInput?.();
+    canvas.addEventListener('pointerdown', down, { passive: true });
+    canvas.addEventListener('pointermove', move, { passive: true });
+    canvas.addEventListener('pointerup', up, { passive: true });
+    canvas.addEventListener('pointercancel', up, { passive: true });
+    canvas.addEventListener('wheel', wheel, { passive: true });
+    this.removeListeners.push(() => {
+      canvas.removeEventListener('pointerdown', down);
+      canvas.removeEventListener('pointermove', move);
+      canvas.removeEventListener('pointerup', up);
+      canvas.removeEventListener('pointercancel', up);
+      canvas.removeEventListener('wheel', wheel);
+      if (this.pendingTap) clearTimeout(this.pendingTap.timer);
+    });
 
     if (typeof PerformanceObserver !== 'undefined') {
       this.perfObserver = new PerformanceObserver((list) => {
@@ -435,6 +529,7 @@ export class GlobeController {
 
   setReducedMotion(v: boolean): void {
     this.reducedMotion = v;
+    this.placeMark.reducedMotion = v;
   }
 
   setEvents(events: EventSummary[]): void {
@@ -531,7 +626,30 @@ export class GlobeController {
   /** Marked places (the assistant's highlight_place); [] clears them. */
   setPlaceMarks(marks: PlaceMarkDraw[]): void {
     this.placeMark.set(marks, this.clampToGround);
-    this.relabelPlaces();
+    // The ground under a marked city, asked now: the flight to it may be a low one.
+    for (const m of marks) if (m.pin) void this.groundAt(m.lat, m.lon);
+    // A city's limits are OpenStreetMap's, and so is where a city found there is: credited
+    // for as long as either is on the globe.
+    const credited = marks.some((m) => (m.boundary?.length ?? 0) > 0 || m.id.startsWith('osm-'));
+    if (credited !== this.osmCredited) {
+      const credits = this.viewer.creditDisplay;
+      if (credited) credits.addStaticCredit(this.osmCredit);
+      else credits.removeStaticCredit(this.osmCredit);
+      this.osmCredited = credited;
+    }
+    // Titles and names are placed again, clear of the mark.
+    this.events.relabel();
+  }
+
+  private readonly osmCredit = new Cesium.Credit(
+    `Marked city <a href="${OSM_COPYRIGHT_URL}" target="_blank" rel="noopener noreferrer">${OSM_ATTRIBUTION}</a>`,
+    true,
+  );
+  private osmCredited = false;
+
+  /** Marked cities as drawn now: limits or pin, and how wide the limits are on screen. */
+  cityMarks(): ReturnType<PlaceMarkLayer['cityStates']> {
+    return this.placeMark.cityStates();
   }
 
   /**
@@ -587,8 +705,69 @@ export class GlobeController {
 
   private territoryState: TerritoryScene | null = null;
 
-  flyTo(lat: number, lon: number, altitudeKm: number): void {
-    const destination = Cesium.Cartesian3.fromDegrees(lon, lat, Math.max(1, altitudeKm) * 1000);
+  /** Fingers on the globe, to tell a tap from a drag, a pinch or a press held. */
+  private touch = new TouchGesture();
+  /** A tap waiting a moment to see whether it is the first of a double tap. */
+  private pendingTap: { timer: ReturnType<typeof setTimeout>; run: () => void } | null = null;
+  /** When the camera last moved (performance clock), and where it was then. */
+  private cameraMovedAt = Number.NEGATIVE_INFINITY;
+  private cameraWas = { position: new Cesium.Cartesian3(), direction: new Cesium.Cartesian3() };
+
+  /** With every frame: whether the camera moved (a touch on a moving globe stops it, no more). */
+  private noteCameraMove(): void {
+    const camera = this.viewer.camera;
+    const was = this.cameraWas;
+    if (
+      Cesium.Cartesian3.equalsEpsilon(camera.positionWC, was.position, 0, 0.05) &&
+      Cesium.Cartesian3.equalsEpsilon(camera.directionWC, was.direction, 0, 1e-7)
+    )
+      return;
+    this.cameraMovedAt = performance.now();
+    Cesium.Cartesian3.clone(camera.positionWC, was.position);
+    Cesium.Cartesian3.clone(camera.directionWC, was.direction);
+  }
+
+  /**
+   * A click, or a tap, at a point of the globe: the marker or event title there — for a
+   * finger, also a marker just beside it — or else the country under it.
+   */
+  private select(position: Cesium.Cartesian2, finger: boolean): void {
+    if (this.destroyed) return;
+    const scene = this.viewer.scene;
+    const picked = scene.pick(position) as { id?: PickId } | undefined;
+    const id =
+      (picked?.id && typeof picked.id === 'object' && 'kind' in picked.id ? picked.id : null) ??
+      this.events.titleAt(position.x, position.y) ??
+      (finger ? this.events.markerNear(position.x, position.y, FINGER_REACH_PX) : null);
+    this.cb.onPick(id, { x: position.x, y: position.y });
+    if (id) return;
+    const hit = scene.camera.pickEllipsoid(position, scene.globe.ellipsoid);
+    if (!hit) return;
+    const carto = Cesium.Cartographic.fromCartesian(hit);
+    this.cb.onGlobeClick?.(
+      Cesium.Math.toDegrees(carto.longitude),
+      Cesium.Math.toDegrees(carto.latitude),
+    );
+  }
+
+  /** A double tap: twice as close to the ground, over the point tapped (as maps do). */
+  private zoomInAt(position: Cesium.Cartesian2): void {
+    if (this.destroyed) return;
+    const scene = this.viewer.scene;
+    const hit = scene.camera.pickEllipsoid(position, scene.globe.ellipsoid);
+    if (!hit) return;
+    const at = Cesium.Cartographic.fromCartesian(hit);
+    // The ground in view is loaded in detail; a height out of all reason is not taken.
+    const measured = scene.globe.getHeight(at) ?? 0;
+    const ground = measured > -500 && measured < 9000 ? Math.max(0, measured) : 0;
+    const height = this.viewer.camera.positionCartographic.height;
+    const destination = Cesium.Cartesian3.fromRadians(
+      at.longitude,
+      at.latitude,
+      ground + Math.max(DOUBLE_TAP_MIN_M, (height - ground) / 2),
+    );
+    // This, not a flight still waiting for the ground's height.
+    this.flights++;
     const camera = this.viewer.camera;
     camera.cancelFlight();
     if (this.reducedMotion) {
@@ -597,10 +776,84 @@ export class GlobeController {
     } else {
       camera.flyTo({
         destination,
-        duration: 2.2,
-        easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+        duration: 0.6,
+        easingFunction: Cesium.EasingFunction.QUADRATIC_OUT,
       });
     }
+  }
+
+  /** Counts flights asked for: one that waited for the ground's height flies if still the last. */
+  private flights = 0;
+  /** The ground's height (m) at places asked about: marked cities, low flights' targets. */
+  private grounds: Array<{ lat: number; lon: number; height: Promise<number> }> = [];
+
+  /**
+   * The ground's height at a place, asked of the terrain (0 without terrain, at sea, or when
+   * the terrain does not answer). Kept: a place within a kilometre or so is not asked again.
+   * The globe's own loaded tiles are no guide — far from the view they are coarse, and give
+   * heights kilometres out.
+   */
+  private groundAt(lat: number, lon: number): Promise<number> {
+    if (this.terrainKind === 'ellipsoid') return Promise.resolve(0);
+    const known = this.grounds.find(
+      (g) => Math.abs(g.lat - lat) < GROUND_SAME_DEG && Math.abs(g.lon - lon) < GROUND_SAME_DEG,
+    );
+    if (known) return known.height;
+    const entry = {
+      lat,
+      lon,
+      height: Cesium.sampleTerrain(this.viewer.terrainProvider, GROUND_LEVEL, [
+        Cesium.Cartographic.fromDegrees(lon, lat),
+      ]).then(
+        ([p]) => Math.max(0, p?.height ?? 0),
+        () => {
+          // Asked again next time.
+          this.grounds = this.grounds.filter((g) => g !== entry);
+          return 0;
+        },
+      ),
+    };
+    this.grounds = [...this.grounds.slice(-(GROUND_KEPT - 1)), entry];
+    return entry.height;
+  }
+
+  /**
+   * Fly to `altitudeKm` above a place. A low view (a town's limits, a few km across) is
+   * measured from the ground there when 3D terrain is on: from sea level, a town 3 km up would
+   * be seen from barely above it, its limits running off the screen. The ground's height is
+   * asked of the terrain — ahead of time for a marked city — waiting a moment at most.
+   */
+  flyTo(lat: number, lon: number, altitudeKm: number): void {
+    const flight = ++this.flights;
+    const go = (groundM: number) => {
+      if (flight !== this.flights || this.destroyed) return;
+      const destination = Cesium.Cartesian3.fromDegrees(
+        lon,
+        lat,
+        Math.max(1, altitudeKm) * 1000 + groundM,
+      );
+      const camera = this.viewer.camera;
+      camera.cancelFlight();
+      if (this.reducedMotion) {
+        camera.setView({ destination });
+        this.reportCamera();
+      } else {
+        camera.flyTo({
+          destination,
+          duration: 2.2,
+          easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+        });
+      }
+    };
+    if (this.terrainKind === 'ellipsoid' || altitudeKm >= GROUND_RELATIVE_BELOW_KM) return go(0);
+    // A marked city asked about already, near the target (a city's view is centred on its
+    // limits, not on its point), or the target itself.
+    const near = this.grounds.find(
+      (g) => Math.abs(g.lat - lat) < GROUND_NEAR_DEG && Math.abs(g.lon - lon) < GROUND_NEAR_DEG,
+    );
+    const ground = near ? near.height : this.groundAt(lat, lon);
+    const late = new Promise<number>((resolve) => setTimeout(() => resolve(0), GROUND_WAIT_MS));
+    void Promise.race([ground, late]).then(go);
   }
 
   intro(): void {
@@ -661,6 +914,11 @@ export class GlobeController {
     return { names: names.length, obstacles: events.length + others.length, overlaps };
   }
 
+  /** The event titles on screen and where they are (CSS px), for diagnostics and tests. */
+  eventTitles(): ReturnType<EventLayer['titles']> {
+    return this.events.titles();
+  }
+
   diagnostics(): GlobeDiagnostics {
     const s = this.perf.stats();
     const q = this.perf.quality;
@@ -704,8 +962,8 @@ export class GlobeController {
     for (const r of this.removeListeners) r();
     this.perfObserver?.disconnect();
     this.events.destroy();
-    this.places.destroy();
     this.borders.destroy();
+    this.text.destroy();
     this.viewer.destroy();
   }
 }

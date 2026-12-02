@@ -11,7 +11,7 @@
  */
 import { z } from 'zod';
 import { IsoInstantSchema, ResolutionSchema } from './temporal';
-import { EventCategorySchema } from './schemas';
+import { EventCategorySchema, LatSchema, LonSchema } from './schemas';
 import { PLACE_GROUPS } from './place-names';
 
 const EventIdArg = z
@@ -168,10 +168,15 @@ export const clientToolSchemas = {
       .min(1)
       .max(120)
       .describe(
-        'A city, river, lake, sea or ocean, mountain range or peak, desert or other landform, as named on maps ("Nile", "Lake Victoria", "Sahara"); "none" clears',
+        'A city, town or village by its usual English name ("Lyon"; with where it is only to tell namesakes apart: "Springfield, Illinois") — any in the world where city lookups are on, else those on WorldLens\'s map — or a river, lake, sea or ocean, mountain range or peak, desert or other landform, as named on maps ("Nile", "Lake Victoria", "Sahara"); "none" clears',
       ),
     kind: z.enum(['any', ...PLACE_GROUPS]).default('any'),
-    id: z.string().max(24).optional().describe('Leave out: WorldLens fills it in'),
+    // Filled in by the server (toolInputJsonSchema keeps them from the model): the place's id —
+    // among the globe's own names, or "osm-…" for a city found in OpenStreetMap, which comes
+    // with where it is.
+    id: z.string().max(24).optional(),
+    lat: LatSchema.optional(),
+    lon: LonSchema.optional(),
   }),
   show_events: z.object({
     kind: z.enum(['news', 'historical', 'all']).default('all'),
@@ -298,7 +303,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   return_to_live: 'Return the navigator to LIVE (present time).',
   highlight_region: 'Highlight a modern country outline on the globe ("none" clears).',
   highlight_place:
-    'Mark a natural or urban place on the globe and fly to it: traces a river\'s course, outlines a lake, sea, ocean, desert, mountain range or other landform, rings a city or peak, with its name. "none" clears. Use highlight_region for countries.',
+    'Mark a natural or urban place on the globe and fly to it: traces a river\'s course, outlines a lake, sea, ocean, desert, mountain range or other landform, marks a city — outlined along its boundary where city boundaries are switched on and OpenStreetMap has one, else (and from far out) a pin — and rings a peak, with its name. "none" clears. Use highlight_region for countries.',
   show_events: 'Filter which events are shown on the globe.',
   open_event: 'Open an event card in the context panel and select it on the globe.',
   open_country:
@@ -338,6 +343,14 @@ export function parseClientAction(
   return { ok: true, action: { tool, args: parsed.data } as ClientAction };
 }
 
+/**
+ * What the server fills in itself in an action for the browser (which place a name means, and
+ * where it is): the model is not shown these, and what it passes for them is not used.
+ */
+const SERVER_FILLED: Partial<Record<ToolName, string[]>> = {
+  highlight_place: ['id', 'lat', 'lon'],
+};
+
 /** JSON Schema for a tool's input, for the model API. */
 export function toolInputJsonSchema(name: ToolName): Record<string, unknown> {
   const schema = isClientTool(name)
@@ -348,5 +361,7 @@ export function toolInputJsonSchema(name: ToolName): Record<string, unknown> {
     unknown
   >;
   delete json.$schema;
+  const properties = json.properties as Record<string, unknown> | undefined;
+  for (const key of SERVER_FILLED[name] ?? []) delete properties?.[key];
   return json;
 }

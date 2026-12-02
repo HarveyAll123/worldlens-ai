@@ -119,4 +119,24 @@ describe('PerformanceManager', () => {
       }),
     ).toBe('MEDIUM');
   });
+
+  it('does not judge a device by counts its browser makes up', () => {
+    const desktop = { devicePixelRatio: 1, isTouch: false, smallScreen: false };
+    // Two cores, half a gigabyte: a weak machine…
+    expect(initialTier({ ...desktop, hardwareConcurrency: 2, deviceMemoryGb: 0.5 })).toBe('LOW');
+    // …or Brave on any machine, now and then (it reports random counts against fingerprinting).
+    // LOW rendered the globe at 70 % of the screen's pixels: blurred until AUTO caught up.
+    expect(
+      initialTier({
+        ...desktop,
+        hardwareConcurrency: 2,
+        deviceMemoryGb: 0.5,
+        randomizedCounts: true,
+      }),
+    ).toBe('MEDIUM');
+    // What it cannot make up still counts.
+    expect(
+      initialTier({ ...desktop, randomizedCounts: true, gpuRenderer: 'Google SwiftShader' }),
+    ).toBe('LOW');
+  });
 });

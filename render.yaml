@@ -54,6 +54,9 @@ services:
         value: sandbox
       - key: GDELT_ENABLED
         value: 'true'
+      # City boundaries from OpenStreetMap's Nominatim are off unless you add
+      # CITY_BOUNDARIES_ENABLED=true (and NOMINATIM_USER_AGENT) in the dashboard, having read
+      # https://operations.osmfoundation.org/policies/nominatim/ — see PROVIDERS.md.
       - key: AI_DAILY_BUDGET_USD
         value: '5'
       - key: AI_REQUESTS_PER_MINUTE

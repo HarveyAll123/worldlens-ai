@@ -1,0 +1,212 @@
+[
+  {
+    "osm_type": "relation",
+    "osm_id": 913110,
+    "lat": "22.3492361",
+    "lon": "114.1857778",
+    "category": "boundary",
+    "type": "administrative",
+    "place_rank": 6,
+    "addresstype": "region",
+    "name": "Hong Kong",
+    "display_name": "Hong Kong, China",
+    "boundingbox": ["22.1367222", "22.5683333", "113.8171111", "114.5024444"],
+    "geojson": {
+      "type": "MultiPolygon",
+      "coordinates": [
+        [
+          [
+            [113.8171, 22.2171],
+            [113.8324, 22.1839],
+            [113.8966, 22.1425],
+            [113.9224, 22.1367],
+            [113.9396, 22.1485],
+            [114.236, 22.1485],
+            [114.2552, 22.1386],
+            [114.284, 22.1485],
+            [114.5024, 22.1485],
+            [114.5024, 22.3651],
+            [114.4549, 22.4687],
+            [114.4551, 22.545],
+            [114.434, 22.562],
+            [114.333, 22.5683],
+            [114.276, 22.5655],
+            [114.2336, 22.5437],
+            [114.2179, 22.556],
+            [114.1615, 22.562],
+            [114.1483, 22.5418],
+            [114.1122, 22.5296],
+            [114.089, 22.5365],
+            [114.0527, 22.5026],
+            [114.0112, 22.5007],
+            [113.9952, 22.5102],
+            [113.9478, 22.4724],
+            [113.8691, 22.4288],
+            [113.8691, 22.3333],
+            [113.8171, 22.2171]
+          ]
+        ],
+        [
+          [
+            [113.9402, 22.4947],
+            [113.9463, 22.4914],
+            [113.9463, 22.5039],
+            [113.9402, 22.4947]
+          ]
+        ],
+        [
+          [
+            [114.066, 22.5229],
+            [114.0675, 22.5222],
+            [114.0682, 22.5237],
+            [114.066, 22.5229]
+          ]
+        ]
+      ]
+    },
+    "extratags": {
+      "wikidata": "Q8646",
+      "population": "7346700",
+      "admin_level": "3"
+    },
+    "namedetails": {
+      "name": "香港 Hong Kong",
+      "name:en": "Hong Kong",
+      "name:fr": "Hong Kong",
+      "name:id": "Hong Kong",
+      "name:ja": "香港",
+      "name:sv": "Hongkong",
+      "short_name": "HK",
+      "official_name": "香港特別行政區 Hong Kong Special Administrative Region",
+      "official_name:en": "Hong Kong Special Administrative Region"
+    },
+    "address": {
+      "region": "Hong Kong",
+      "ISO3166-2-lvl3": "CN-HK",
+      "country": "China",
+      "country_code": "cn"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 20044132,
+    "lat": "22.2818333",
+    "lon": "114.1582831",
+    "category": "boundary",
+    "type": "administrative",
+    "place_rank": 8,
+    "addresstype": "city",
+    "name": "Hong Kong",
+    "display_name": "Hong Kong, China",
+    "boundingbox": ["22.1367222", "22.5683333", "113.8171111", "114.5024444"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [113.8171, 22.2171],
+          [113.8324, 22.1839],
+          [113.8966, 22.1425],
+          [113.9224, 22.1367],
+          [113.9396, 22.1485],
+          [114.236, 22.1485],
+          [114.2552, 22.1386],
+          [114.284, 22.1485],
+          [114.5024, 22.1485],
+          [114.5024, 22.3651],
+          [114.4549, 22.4687],
+          [114.4551, 22.545],
+          [114.434, 22.562],
+          [114.333, 22.5683],
+          [114.276, 22.5655],
+          [114.2336, 22.5437],
+          [114.2179, 22.556],
+          [114.1615, 22.562],
+          [114.1483, 22.5418],
+          [114.1122, 22.5296],
+          [114.089, 22.5365],
+          [114.0527, 22.5026],
+          [114.0112, 22.5007],
+          [113.9952, 22.5102],
+          [113.9478, 22.4724],
+          [113.8691, 22.4288],
+          [113.8691, 22.3333],
+          [113.8171, 22.2171]
+        ]
+      ]
+    },
+    "extratags": {
+      "wikidata": "Q8646",
+      "population": "7534200",
+      "linked_place": "city",
+      "admin_level": "4"
+    },
+    "namedetails": {
+      "name": "香港 Hong Kong",
+      "name:en": "Hong Kong",
+      "name:fr": "Hong Kong",
+      "name:id": "Hong Kong",
+      "name:ja": "香港",
+      "name:sv": "Hongkong"
+    },
+    "address": {
+      "city": "Hong Kong",
+      "region": "Hong Kong",
+      "ISO3166-2-lvl3": "CN-HK",
+      "country": "China",
+      "country_code": "cn"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 10264792,
+    "lat": "22.2534634",
+    "lon": "114.1909750",
+    "category": "boundary",
+    "type": "administrative",
+    "place_rank": 10,
+    "addresstype": "city_district",
+    "name": "Hong Kong Island",
+    "display_name": "Hong Kong Island, Hong Kong, China",
+    "boundingbox": ["22.1926504", "22.3002834", "114.1098795", "114.3090495"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [114.1099, 22.2976],
+          [114.1102, 22.2612],
+          [114.2, 22.1927],
+          [114.309, 22.1928],
+          [114.2616, 22.2457],
+          [114.2616, 22.273],
+          [114.2109, 22.3003],
+          [114.1743, 22.2881],
+          [114.1099, 22.2976]
+        ]
+      ]
+    },
+    "extratags": {
+      "wikidata": "Q19483",
+      "population": "1367900",
+      "admin_level": "5"
+    },
+    "namedetails": {
+      "name": "香港島 Hong Kong Island",
+      "name:en": "Hong Kong Island",
+      "name:fr": "Île de Hong Kong",
+      "name:id": "Pulau Hong Kong",
+      "name:ja": "香港島",
+      "name:sv": "Hongkongön",
+      "alt_name": "香港 Hong Kong",
+      "short_name": "港島 HK Island",
+      "alt_name:en": "Hong Kong"
+    },
+    "address": {
+      "city_district": "Hong Kong Island",
+      "city": "Hong Kong",
+      "region": "Hong Kong",
+      "ISO3166-2-lvl3": "CN-HK",
+      "country": "China",
+      "country_code": "cn"
+    }
+  }
+]

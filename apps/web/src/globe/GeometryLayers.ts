@@ -7,10 +7,27 @@
  *
  * With 3D terrain on, lines are draped on the ground (GroundPolylinePrimitive); lines at sea
  * level would otherwise drift away from mountain borders as the camera tilts or zooms in.
+ *
+ * Their names (countries, frontlines, a marked place) are drawn on the text layer over the
+ * globe (TextOverlay), sharp on any screen; they used to be Cesium labels in the 3D picture.
+ * So is a marked city's pin.
  */
 import * as Cesium from 'cesium';
 import type { Frontline } from '@worldlens/shared';
+import {
+  PIN,
+  PIN_HEIGHT,
+  PIN_NAME_RISE,
+  appeared,
+  limitsShare,
+  nameRise,
+  tracePin,
+  tracePinDot,
+  widthOnScreen,
+} from './cityMark';
 import { COLORS, fillColor } from './styles';
+import type { OverlayFrame } from './TextOverlay';
+import { paintSprite, textStyle, type TextSprites } from './textSprites';
 
 type Certainty = 'CERTAIN' | 'APPROXIMATE' | 'DISPUTED' | 'RECONSTRUCTED';
 type Ring = number[][];
@@ -42,6 +59,26 @@ interface Stroke {
   /** Strokes with the same key share one material (one ground primitive). */
   key: string;
   material: () => Cesium.Material;
+  /** Its key may be faded (LineSet.fade): a marked city's limits. */
+  fades?: boolean;
+}
+
+/** What draws a key's strokes: its colour (the alpha is the strength) and the switch. */
+interface Faded {
+  key: string;
+  /** The material's colour — its own copy: a fade must not touch a colour others share. */
+  color: Cesium.Color;
+  /** The colour's alpha as the material was made: a fade is a share of it. */
+  full: number;
+  target: { show: boolean };
+}
+
+/** Below this share of its strength a stroke is not drawn at all. */
+const FADED_OUT = 0.004;
+
+function applyFade(f: Faded, share: number): void {
+  f.color.alpha = f.full * share;
+  f.target.show = share > FADED_OUT;
 }
 
 function strokePositions(points: number[][]): Cesium.Cartesian3[] | null {
@@ -57,14 +94,25 @@ function strokePositions(points: number[][]): Cesium.Cartesian3[] | null {
 
 /**
  * Polylines either on the ellipsoid (cheap) or draped on terrain. Draped lines are built
- * asynchronously, so the previous lines stay on screen until the new ones are ready — moving
- * through dates then swaps borders instead of blinking them out for a few seconds.
+ * asynchronously, so the lines on screen stay until the new ones are ready — moving through
+ * dates then swaps borders instead of blinking them out for a few seconds, and a line does not
+ * vanish for a moment when the camera comes close enough for it to be draped.
+ *
+ * Strokes of one key can be faded together (`fade`): a marked city's limits give way to its pin
+ * as the view zooms out.
  */
 class LineSet {
   private collection = new Cesium.PolylineCollection();
   private ground: Cesium.GroundPolylinePrimitive[] = [];
+  /** On screen until `ground` is ready: the draped lines before it… */
   private outgoing: Cesium.GroundPolylinePrimitive[] = [];
+  /** …or the plain lines in `collection`, when the lines have just become draped. */
+  private outgoingPlain = false;
   private removeSwap: (() => void) | null = null;
+  /** What draws each key now, and what still does until the swap: both follow a fade. */
+  private drawn: Faded[] = [];
+  private leaving: Faded[] = [];
+  private fades = new Map<string, number>();
 
   constructor(private readonly scene: Cesium.Scene) {
     scene.primitives.add(this.collection);
@@ -72,16 +120,35 @@ class LineSet {
 
   set(strokes: Stroke[], clampToGround: boolean): void {
     const draped = clampToGround && Cesium.GroundPolylinePrimitive.isSupported(this.scene);
-    // Keep the current draped lines until their replacement is ready.
-    this.dropOutgoing();
-    this.outgoing = draped ? this.ground : [];
-    if (!draped) for (const p of this.ground) this.scene.groundPrimitives.remove(p);
+    if (draped && this.removeSwap) {
+      // New lines again before the last ones were all ready. Those already drawn stay on screen,
+      // with the lines before them, until these are ready; the rest were never seen, and go.
+      const seen = this.ground.filter((p) => p.ready);
+      for (const p of this.ground) if (!p.ready) this.scene.groundPrimitives.remove(p);
+      this.outgoing.push(...seen);
+      this.leaving.push(
+        ...this.drawn.filter((f) => seen.includes(f.target as Cesium.GroundPolylinePrimitive)),
+      );
+    } else {
+      // Keep the current lines until their replacement is ready.
+      this.dropOutgoing();
+      this.outgoing = draped ? this.ground : [];
+      this.outgoingPlain = draped && this.collection.length > 0;
+      this.leaving = draped ? this.drawn : [];
+      if (!draped) {
+        for (const p of this.ground) this.scene.groundPrimitives.remove(p);
+        this.collection.removeAll();
+      }
+    }
     this.ground = [];
-    this.collection.removeAll();
+    this.drawn = [];
+    const keys = new Set(strokes.map((s) => s.key));
+    for (const key of [...this.fades.keys()]) if (!keys.has(key)) this.fades.delete(key);
     if (draped) {
       const groups = new Map<string, Stroke[]>();
       for (const s of strokes) groups.set(s.key, [...(groups.get(s.key) ?? []), s]);
-      for (const group of groups.values()) {
+      for (const [key, group] of groups) {
+        const material = group[0]!.material();
         const primitive = new Cesium.GroundPolylinePrimitive({
           geometryInstances: group.map(
             (s) =>
@@ -92,24 +159,69 @@ class LineSet {
                 }),
               }),
           ),
-          appearance: new Cesium.PolylineMaterialAppearance({ material: group[0]!.material() }),
+          appearance: new Cesium.PolylineMaterialAppearance({ material }),
           asynchronous: true,
         });
         this.scene.groundPrimitives.add(primitive);
         this.ground.push(primitive);
+        if (group[0]!.fades) this.track(key, material, primitive);
       }
-      if (this.outgoing.length) {
-        const pending = this.ground;
+      if (this.ground.length === 0) {
+        // Nothing to wait for: what was on screen goes now.
+        this.dropOutgoing();
+      } else if ((this.outgoing.length || this.outgoingPlain) && !this.removeSwap) {
         this.removeSwap = this.scene.postRender.addEventListener(() => {
-          if (pending.every((p) => p.ready)) this.dropOutgoing();
-          else this.scene.requestRender();
+          if (!this.ground.every((p) => p.ready)) return this.scene.requestRender();
+          this.dropOutgoing();
+          // The frame just drawn still showed the lines that are gone now.
+          this.scene.requestRender();
         });
       }
     } else {
-      for (const s of strokes)
-        this.collection.add({ positions: s.positions, width: s.width, material: s.material() });
+      for (const s of strokes) {
+        const material = s.material();
+        const line = this.collection.add({ positions: s.positions, width: s.width, material });
+        if (s.fades) this.track(s.key, material, line as { show: boolean });
+      }
     }
     this.scene.requestRender();
+  }
+
+  private track(key: string, material: Cesium.Material, target: { show: boolean }): void {
+    const uniforms = material.uniforms as { color?: Cesium.Color };
+    if (!uniforms.color) return;
+    // Material.fromType keeps the very colour it was given (COLORS.highlight, shared by every
+    // highlight): the fade works on a copy.
+    const color = uniforms.color.clone();
+    uniforms.color = color;
+    const faded: Faded = { key, color, full: color.alpha, target };
+    this.drawn.push(faded);
+    const share = this.fades.get(key);
+    if (share !== undefined) applyFade(faded, share);
+  }
+
+  /**
+   * Draw a key's strokes (those made with `fades`) at this share of their own strength: 1 as
+   * they are, 0 not at all. Stays for the key until its strokes are gone. Cheap enough to be
+   * called with every frame.
+   */
+  fade(key: string, share: number): void {
+    if ((this.fades.get(key) ?? 1) === share) return;
+    this.fades.set(key, share);
+    for (const f of this.drawn) if (f.key === key) applyFade(f, share);
+    for (const f of this.leaving) if (f.key === key) applyFade(f, share);
+  }
+
+  /**
+   * A key's strokes (those made with `fades`) can be drawn: draped lines are built in the
+   * background first.
+   */
+  ready(key: string): boolean {
+    const mine = this.drawn.filter((f) => f.key === key);
+    return (
+      mine.length > 0 &&
+      mine.every((f) => !('ready' in f.target) || (f.target as { ready: boolean }).ready)
+    );
   }
 
   private dropOutgoing(): void {
@@ -117,6 +229,9 @@ class LineSet {
     this.removeSwap = null;
     for (const p of this.outgoing) this.scene.groundPrimitives.remove(p);
     this.outgoing = [];
+    if (this.outgoingPlain) this.collection.removeAll();
+    this.outgoingPlain = false;
+    this.leaving = [];
   }
 
   clear(): void {
@@ -124,6 +239,8 @@ class LineSet {
     this.collection.removeAll();
     for (const p of this.ground) this.scene.groundPrimitives.remove(p);
     this.ground = [];
+    this.drawn = [];
+    this.fades.clear();
   }
 
   destroy(): void {
@@ -173,26 +290,95 @@ function borderMaterial(c: Certainty): Cesium.Material {
   }
 }
 
-const rectScratch = {
+/** A name fixed to a point of the globe. */
+interface NameAt {
+  text: string;
+  position: Cesium.Cartesian3;
+}
+
+// Asked with every frame (names are drawn, and place names step aside from them): no garbage.
+const nameScratch = {
   window: new Cesium.Cartesian2(),
   normal: new Cesium.Cartesian3(),
   toCamera: new Cesium.Cartesian3(),
 };
 
+/** Where a point of the globe is on screen (CSS px) — null on the far side of the globe. */
+function onScreen(scene: Cesium.Scene, position: Cesium.Cartesian3): Cesium.Cartesian2 | null {
+  const n = scene.globe.ellipsoid.geodeticSurfaceNormal(position, nameScratch.normal);
+  const toCamera = Cesium.Cartesian3.subtract(
+    scene.camera.positionWC,
+    position,
+    nameScratch.toCamera,
+  );
+  if (Cesium.Cartesian3.dot(toCamera, n) <= 0) return null;
+  return (
+    Cesium.SceneTransforms.worldToWindowCoordinates(scene, position, nameScratch.window) ?? null
+  );
+}
+
+/** 1 up to `near` metres from the camera, falling to 0 at `far`: names thin out from orbit. */
+function nearness(
+  scene: Cesium.Scene,
+  position: Cesium.Cartesian3,
+  near: number,
+  far: number,
+): number {
+  const distance = Cesium.Cartesian3.distance(scene.camera.positionWC, position);
+  return Math.min(1, Math.max(0, (far - distance) / (far - near)));
+}
+
+/** Names this far outside the frame are still drawn (their text may reach into it), CSS px. */
+const NAME_MARGIN = 200;
+const inFrame = (w: Cesium.Cartesian2, f: OverlayFrame) =>
+  w.x > -NAME_MARGIN &&
+  w.x < f.width + NAME_MARGIN &&
+  w.y > -NAME_MARGIN &&
+  w.y < f.height + NAME_MARGIN;
+
+/** Country names: small, a little see-through, with a dark edge; gone from far out. */
+const COUNTRY_STYLE = textStyle({
+  size: 10.5,
+  fill: 'rgba(248, 250, 252, 0.85)',
+  halo: 'rgba(0, 0, 0, 0.7)',
+  haloWidth: 3,
+  grade: 200,
+});
+const COUNTRY_NEAR = 2.0e6;
+const COUNTRY_FAR = 1.4e7;
+/** A country name gives way to an event that comes this close, and returns with this much room. */
+const COUNTRY_LEAVE = 1;
+const COUNTRY_RETURN = 6;
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export class BordersLayer {
   private lines: LineSet;
-  private labels = new Cesium.LabelCollection();
+  private names: Array<NameAt & { covered: boolean }> = [];
   private fill: Cesium.Primitive | null = null;
+  /**
+   * What a country name gives way to — the events' markers and titles, where they are now. A
+   * name half under an event's plate (they are drawn over it) read as a mistake.
+   */
+  keepClearOf: (() => Box[]) | null = null;
   stats = { polygons: 0, labels: 0 };
 
-  constructor(private readonly scene: Cesium.Scene) {
+  /** `sprites`: the text layer's, for the names' widths on this screen. */
+  constructor(
+    private readonly scene: Cesium.Scene,
+    private readonly sprites: TextSprites,
+  ) {
     this.lines = new LineSet(scene);
-    scene.primitives.add(this.labels);
   }
 
   clear(): void {
     this.lines.clear();
-    this.labels.removeAll();
+    this.names = [];
     if (this.fill) {
       this.scene.primitives.remove(this.fill);
       this.fill = null;
@@ -220,7 +406,6 @@ export class BordersLayer {
   ): void {
     // Lines are not cleared here: LineSet.set keeps the current lines on screen until their
     // replacements are ready, so redraws (new date, camera move) never blank the borders.
-    this.labels.removeAll();
     if (this.fill) {
       this.scene.primitives.remove(this.fill);
       this.fill = null;
@@ -303,66 +488,88 @@ export class BordersLayer {
       this.scene.primitives.add(this.fill);
     }
     this.setLabels(opts.labels ?? labelCandidates, opts.labelBudget);
-    this.stats = { polygons: count, labels: this.labels.length };
+    this.stats = { polygons: count, labels: this.names.length };
     this.scene.requestRender();
   }
 
   /**
    * Where country names sit on screen now (for names placed after them: place names). Names
-   * on the far side of the globe take nothing.
+   * on the far side of the globe, or faded out from this far, take nothing.
    */
-  labelRects(): { x: number; y: number; width: number; height: number }[] {
-    const out: { x: number; y: number; width: number; height: number }[] = [];
-    const camera = this.scene.camera.positionWC;
-    const ellipsoid = this.scene.globe.ellipsoid;
-    // Asked with every frame while the view moves (place names step aside): no garbage.
-    const scratch = rectScratch.window;
-    for (let i = 0; i < this.labels.length; i++) {
-      const label = this.labels.get(i);
-      if (!label.show) continue;
-      const n = ellipsoid.geodeticSurfaceNormal(label.position, rectScratch.normal);
-      const toCamera = Cesium.Cartesian3.subtract(camera, label.position, rectScratch.toCamera);
-      if (Cesium.Cartesian3.dot(toCamera, n) <= 0) continue;
-      const w = Cesium.SceneTransforms.worldToWindowCoordinates(
-        this.scene,
-        label.position,
-        scratch,
-      );
-      if (!w) continue;
-      const width = label.text.length * 6.6 + 8;
-      out.push({ x: w.x - width / 2, y: w.y - 10, width, height: 18 });
+  labelRects(): Box[] {
+    const out: Box[] = [];
+    for (const n of this.names) {
+      if (nearness(this.scene, n.position, COUNTRY_NEAR, COUNTRY_FAR) < 0.05) continue;
+      const w = onScreen(this.scene, n.position);
+      if (w) out.push(this.box(n.text, w));
     }
     return out;
   }
 
-  /** Replace only the name labels (cheap; lines and fills are untouched). */
+  /** A name's box for a point on screen: centred on it, standing on it. */
+  private box(text: string, w: Cesium.Cartesian2): Box {
+    const width = this.sprites.measure(text, COUNTRY_STYLE) + 8;
+    return { x: w.x - width / 2, y: w.y - 10, width, height: 18 };
+  }
+
+  /** Replace only the names (cheap; lines and fills are untouched). */
   setLabels(candidates: BorderLabel[], budget: number): void {
-    this.labels.removeAll();
+    this.names = [];
     const seen = new Set<string>();
     for (const c of [...candidates].sort((a, b) => b.area - a.area)) {
-      if (this.labels.length >= budget) break;
+      if (this.names.length >= budget) break;
       if (seen.has(c.name) || c.area < 4) continue;
       seen.add(c.name);
-      this.labels.add({
-        position: Cesium.Cartesian3.fromDegrees(c.lon, c.lat),
+      this.names.push({
         text: c.name,
-        font: '400 10.5px "Inter Variable", "Inter", system-ui, sans-serif',
-        fillColor: Cesium.Color.fromCssColorString('#f8fafc').withAlpha(0.85),
-        outlineColor: Cesium.Color.BLACK.withAlpha(0.7),
-        outlineWidth: 3,
-        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-        horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
-        translucencyByDistance: new Cesium.NearFarScalar(2.0e6, 1.0, 1.4e7, 0.0),
+        position: Cesium.Cartesian3.fromDegrees(c.lon, c.lat),
+        covered: false,
       });
     }
-    this.stats = { ...this.stats, labels: this.labels.length };
+    this.stats = { ...this.stats, labels: this.names.length };
     this.scene.requestRender();
+  }
+
+  /**
+   * The names, with every frame of the globe: centred on their point, standing on it — except
+   * under an event (a name that gave way needs a little more room to come back than it needed
+   * to stay, so it does not flicker on the edge).
+   */
+  paint(f: OverlayFrame): void {
+    if (this.names.length === 0) return;
+    const taken = this.keepClearOf?.() ?? [];
+    for (const n of this.names) {
+      const alpha = nearness(this.scene, n.position, COUNTRY_NEAR, COUNTRY_FAR);
+      if (alpha < 0.02) continue;
+      const w = onScreen(this.scene, n.position);
+      if (!w || !inFrame(w, f)) continue;
+      const box = this.box(n.text, w);
+      const pad = n.covered ? COUNTRY_RETURN : COUNTRY_LEAVE;
+      n.covered = taken.some(
+        (o) =>
+          box.x < o.x + o.width + pad &&
+          box.x + box.width + pad > o.x &&
+          box.y < o.y + o.height + pad &&
+          box.y + box.height + pad > o.y,
+      );
+      if (n.covered) continue;
+      const sprite = f.sprites.get(n.text, COUNTRY_STYLE);
+      if (!sprite) continue;
+      f.ctx.globalAlpha = alpha;
+      paintSprite(
+        f.ctx,
+        sprite,
+        Math.round(w.x * f.sx),
+        Math.round(w.y * f.sy),
+        'center',
+        'baseline',
+      );
+    }
   }
 
   destroy(): void {
     this.clear();
     this.lines.destroy();
-    this.scene.primitives.remove(this.labels);
   }
 }
 
@@ -403,8 +610,10 @@ export class HighlightLayer {
   }
 }
 
-/** A place to mark: a point (city, peak) or a shape (river course, coast or outline). */
+/** A place to mark: a city, a point (a peak) or a shape (river course, coast or outline). */
 export interface PlaceMarkDraw {
+  /** Tells marks apart from one drawing to the next, so a city's fade carries on. */
+  id: string;
   name: string;
   /** Where its name goes. */
   lon: number;
@@ -412,36 +621,127 @@ export interface PlaceMarkDraw {
   /** River reaches (open) or outlines (closed rings), as [lon, lat] points. */
   lines: number[][][];
   closed: boolean;
-  /** A city or a peak: a ring at the place. */
+  /** A peak, or a place without a shape: a ring at the place. */
   point: boolean;
+  /**
+   * A city: a pin at the place — or, with `boundary` (its limits, as lines of [lon, lat]:
+   * closed rings, or open where limits far out at sea were left out), the limits when the view
+   * is close enough to see them and the pin from further out, one turning into the other in
+   * between (cityMark.ts).
+   */
+  pin?: boolean;
+  boundary?: number[][][] | null;
+}
+
+/** A marked place's name: white with a firm dark edge, a size above the other names. */
+const MARK_STYLE = textStyle({
+  size: 13,
+  fill: '#ffffff',
+  halo: 'rgba(5, 7, 11, 0.85)',
+  haloWidth: 3.5,
+  grade: 200,
+});
+/** The baseline of a ringed point's name, above the point (the ring is 10 px in radius). */
+const MARK_LIFT = 17;
+/** The pin: the highlight's white with the dark edge the names have. */
+const PIN_FILL = COLORS.highlight.toCssColorString();
+const PIN_EDGE = 'rgba(5, 7, 11, 0.9)';
+/** Still growing as it comes: the pin at no strength is this share of its size. */
+const PIN_SMALL = 0.8;
+/** How long the globe keeps drawing frames while a city's draped limits are being built. */
+const BUILD_WAIT_MS = 8_000;
+
+/** A marked city as it is drawn now. */
+interface CityMark {
+  id: string;
+  text: string;
+  /** The city itself: the pin's tip, and the name. */
+  position: Cesium.Cartesian3;
+  /** Round its limits — how wide they are on screen decides pin or limits. Null: no limits. */
+  sphere: Cesium.BoundingSphere | null;
+  /** Its limits have been drawable at least once (draped lines are built in the background). */
+  drawn: boolean;
+  /** When its limits came (performance clock): frames are asked for only so long after. */
+  arrived: number;
+  /** When its limits became drawable (performance clock), while they fade in; null once in. */
+  since: number | null;
+  /** In this frame: how much of the mark is its limits (0: the pin alone)… */
+  limits: number;
+  /** …and how wide they are on screen, CSS px. */
+  widthPx: number | null;
+  /** As last painted: the pin's strength (0: none) and its tip, CSS px. */
+  painted: number;
+  tip: { x: number; y: number } | null;
+}
+
+const cityKey = (id: string) => `city:${id}`;
+
+/** Something that can be drawn as a line on the globe: three different points of it at least. */
+function isLine(line: number[][]): boolean {
+  const seen = new Set<string>();
+  for (const p of line) {
+    const [lon, lat] = p;
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return false;
+    if (Math.abs(lon!) > 180 || Math.abs(lat!) > 90) return false;
+    seen.add(`${lon},${lat}`);
+  }
+  return seen.size >= 3;
+}
+
+/** The vertical field of view, also where this Cesium does not say it. */
+function verticalFov(scene: Cesium.Scene): number {
+  const frustum = scene.camera.frustum as { fovy?: number; fov?: number };
+  if (typeof frustum.fovy === 'number' && frustum.fovy > 0) return frustum.fovy;
+  const fov = typeof frustum.fov === 'number' ? frustum.fov : Cesium.Math.toRadians(60);
+  const aspect = scene.canvas.clientWidth / Math.max(1, scene.canvas.clientHeight);
+  return aspect <= 1 ? fov : 2 * Math.atan(Math.tan(fov / 2) / aspect);
 }
 
 /**
  * A marked place (the assistant's highlight_place): a river traced along its course, a lake,
- * sea, desert or range outlined, a city or peak ringed — with its name. Lines are draped on the
- * terrain when 3D terrain is on and the camera is close (as borders are), so the mark stays on
- * the real river or coast while the view moves.
+ * sea, desert or range outlined, a peak ringed, a city outlined along its limits or pinned —
+ * with its name. Lines are draped on the terrain when 3D terrain is on and the camera is close
+ * (as borders are), so the mark stays on the real river, coast or city limit while the view
+ * moves.
  */
 export class PlaceMarkLayer {
   private lines: LineSet;
   private points = new Cesium.PointPrimitiveCollection();
-  private labels = new Cesium.LabelCollection({ blendOption: Cesium.BlendOption.TRANSLUCENT });
   private marks: PlaceMarkDraw[] = [];
+  /** The marks' names: above a ringed point, or centred on a traced or outlined place. */
+  private names: Array<NameAt & { point: boolean }> = [];
+  private cities: CityMark[] = [];
   private clamp = false;
+  /** Limits that arrive are simply there (no fading in). */
+  reducedMotion = false;
+  /**
+   * A city's limits have come in fully (its name now sits on the city, its pin is gone): what
+   * was placed round the pin is placed again.
+   */
+  onSettled: (() => void) | null = null;
 
-  constructor(private readonly scene: Cesium.Scene) {
+  /** `sprites`: the text layer's, for the names' widths on this screen. */
+  constructor(
+    private readonly scene: Cesium.Scene,
+    private readonly sprites: TextSprites,
+  ) {
     this.lines = new LineSet(scene);
     scene.primitives.add(this.points);
-    scene.primitives.add(this.labels);
   }
 
   set(marks: PlaceMarkDraw[], clampToGround = this.clamp): void {
     this.marks = marks;
     this.clamp = clampToGround;
     this.points.removeAll();
-    this.labels.removeAll();
+    this.names = [];
+    const before = new Map(this.cities.map((c) => [c.id, c]));
+    this.cities = [];
     const strokes: Stroke[] = [];
-    for (const mark of marks)
+    for (const mark of marks) {
+      if (mark.pin) {
+        this.cities.push(this.city(mark, before.get(mark.id), strokes));
+        continue;
+      }
       for (const line of mark.lines) {
         const pts = mark.closed && line.length > 2 ? [...line, line[0]!] : line;
         const positions = strokePositions(pts);
@@ -453,9 +753,48 @@ export class PlaceMarkLayer {
             material: glow(mark.closed ? 0.25 : 0.3),
           });
       }
+      this.drawPointAndName(mark, mark.lines.length > 0);
+    }
     this.lines.set(strokes, clampToGround);
-    for (const mark of marks) this.drawPointAndName(mark, mark.lines.length > 0);
+    // The new lines at their strength for this view, from their first frame.
+    this.update();
     this.scene.requestRender();
+  }
+
+  /** A city's mark: its limits as strokes (drawn like a highlighted country's), and its state. */
+  private city(mark: PlaceMarkDraw, before: CityMark | undefined, strokes: Stroke[]): CityMark {
+    const points: Cesium.Cartesian3[] = [];
+    for (const line of mark.boundary ?? []) {
+      // Drawn as it comes (never closed here: an open line is open on purpose) — if it is a
+      // line at all: numbers on the globe, three different points at least.
+      if (!isLine(line)) continue;
+      const positions = strokePositions(line);
+      if (!positions) continue;
+      strokes.push({
+        positions,
+        width: 5,
+        key: cityKey(mark.id),
+        material: glow(0.25),
+        fades: true,
+      });
+      for (const p of positions) points.push(p);
+    }
+    const sphere = points.length ? Cesium.BoundingSphere.fromPoints(points) : null;
+    // Limits that were there already stay as they are; new ones fade in.
+    const had = !!sphere && !!before?.sphere;
+    return {
+      id: mark.id,
+      text: mark.name,
+      position: Cesium.Cartesian3.fromDegrees(mark.lon, mark.lat),
+      sphere,
+      drawn: had && before!.drawn,
+      arrived: had ? before!.arrived : performance.now(),
+      since: !sphere ? null : had ? before!.since : this.reducedMotion ? null : performance.now(),
+      limits: had ? before!.limits : 0,
+      widthPx: null,
+      painted: 0,
+      tip: null,
+    };
   }
 
   private drawPointAndName(mark: PlaceMarkDraw, hasLines: boolean): void {
@@ -476,19 +815,7 @@ export class PlaceMarkLayer {
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
       });
     }
-    this.labels.add({
-      position: at,
-      text: mark.name,
-      font: '400 13px "Inter Variable", "Inter", system-ui, sans-serif',
-      fillColor: Cesium.Color.fromCssColorString('#ffffff'),
-      outlineColor: Cesium.Color.fromCssColorString('#05070b').withAlpha(0.85),
-      outlineWidth: 4,
-      style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-      horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
-      verticalOrigin: mark.point ? Cesium.VerticalOrigin.BOTTOM : Cesium.VerticalOrigin.CENTER,
-      pixelOffset: new Cesium.Cartesian2(0, mark.point ? -14 : 0),
-      disableDepthTestDistance: Number.POSITIVE_INFINITY,
-    });
+    this.names.push({ text: mark.name, position: at, point: mark.point });
   }
 
   setClampToGround(v: boolean): void {
@@ -496,22 +823,161 @@ export class PlaceMarkLayer {
     this.clamp = v;
   }
 
-  /** The marks' names and rings on screen (nothing else is placed over them). */
-  rects(): { x: number; y: number; width: number; height: number }[] {
-    const out: { x: number; y: number; width: number; height: number }[] = [];
-    for (const mark of this.marks) {
-      const at = Cesium.Cartesian3.fromDegrees(mark.lon, mark.lat);
-      const w = Cesium.SceneTransforms.worldToWindowCoordinates(
-        this.scene,
-        at,
-        new Cesium.Cartesian2(),
-      );
+  /**
+   * With every frame, before anything is drawn: how much of each city's mark is its limits in
+   * this view — by their width on screen — and the limits drawn that strongly. The pin and the
+   * name (paint) take the rest.
+   */
+  update(): void {
+    if (this.cities.length === 0) return;
+    const scene = this.scene;
+    const height = scene.canvas.clientHeight;
+    const fovy = verticalFov(scene);
+    const now = performance.now();
+    let fading = false;
+    let settled = false;
+    for (const c of this.cities) {
+      if (!c.sphere) continue;
+      const wasIn = c.drawn && c.since === null;
+      const distance = Cesium.Cartesian3.distance(scene.camera.positionWC, c.sphere.center);
+      c.widthPx = widthOnScreen(c.sphere.radius, distance, fovy, height);
+      // Until the limits can be drawn the pin stays; their fade starts when they can.
+      if (!c.drawn) {
+        c.drawn = this.lines.ready(cityKey(c.id));
+        if (c.since !== null) c.since = now;
+      }
+      const there = c.drawn ? appeared(c.since, now) : 0;
+      if (there >= 1) c.since = null;
+      // Frames for the fade — and, for a while, for limits still being built (if they never
+      // come, the pin simply stays; the globe is not kept drawing for them).
+      else if (c.drawn || now - c.arrived < BUILD_WAIT_MS) fading = true;
+      c.limits = limitsShare(c.widthPx) * there;
+      this.lines.fade(cityKey(c.id), c.limits);
+      if (!wasIn && c.drawn && c.since === null) settled = true;
+    }
+    if (settled) this.onSettled?.();
+    // Limits fading in need frames of their own (the globe draws only when something changes).
+    if (fading) scene.requestRender();
+  }
+
+  /**
+   * Where a city's name is centred: above the pin — and above limits too small to hold it —
+   * or, once the limits are wide enough, on the city itself.
+   */
+  private cityNameY(c: CityMark, y: number): number {
+    return y - PIN_NAME_RISE * this.nameRiseOf(c);
+  }
+
+  private nameRiseOf(c: CityMark): number {
+    return nameRise(c.sphere ? c.widthPx : null, 1 - c.limits);
+  }
+
+  /** The marks' names, rings and pins on screen (nothing else is placed over them). */
+  rects(): Box[] {
+    const out: Box[] = [];
+    for (const n of this.names) {
+      const w = onScreen(this.scene, n.position);
       if (!w) continue;
-      const width = mark.name.length * 7.6 + 12;
-      const top = mark.point ? w.y - 34 : w.y - 11;
-      out.push({ x: w.x - width / 2, y: top, width, height: mark.point ? 46 : 22 });
+      const width = this.sprites.measure(n.text, MARK_STYLE) + 12;
+      const top = n.point ? w.y - 34 : w.y - 11;
+      out.push({ x: w.x - width / 2, y: top, width, height: n.point ? 46 : 22 });
+    }
+    for (const c of this.cities) {
+      const w = onScreen(this.scene, c.position);
+      if (!w) continue;
+      const width = this.sprites.measure(c.text, MARK_STYLE) + 12;
+      out.push({ x: w.x - width / 2, y: this.cityNameY(c, w.y) - 11, width, height: 22 });
+      // The city's own point: under the pin, or left free while the name stands above it —
+      // taken either way, so the globe's own name for the city is not put there as well.
+      if (c.limits < 0.95 || this.nameRiseOf(c) > 0.05)
+        out.push({
+          x: w.x - PIN.head - 3,
+          y: w.y - PIN_HEIGHT - 3,
+          width: (PIN.head + 3) * 2,
+          height: PIN_HEIGHT + 6,
+        });
     }
     return out;
+  }
+
+  /** The names and the cities' pins, with every frame of the globe. */
+  paint(f: OverlayFrame): void {
+    for (const n of this.names) {
+      const w = onScreen(this.scene, n.position);
+      if (!w || !inFrame(w, f)) continue;
+      const sprite = f.sprites.get(n.text, MARK_STYLE);
+      if (!sprite) continue;
+      const x = Math.round(w.x * f.sx);
+      const y = Math.round(w.y * f.sy);
+      // Over a ringed point the name stands clear above the ring.
+      if (n.point)
+        paintSprite(f.ctx, sprite, x, y - Math.round(MARK_LIFT * f.dpr), 'center', 'baseline');
+      else paintSprite(f.ctx, sprite, x, y, 'center');
+    }
+    for (const c of this.cities) {
+      c.painted = 0;
+      c.tip = null;
+      const w = onScreen(this.scene, c.position);
+      if (!w || !inFrame(w, f)) continue;
+      const x = Math.round(w.x * f.sx);
+      const y = Math.round(w.y * f.sy);
+      const pin = 1 - c.limits;
+      if (pin > FADED_OUT) {
+        this.paintPin(f, x, y, pin);
+        c.painted = pin;
+        c.tip = { x: w.x, y: w.y };
+      }
+      const sprite = f.sprites.get(c.text, MARK_STYLE);
+      if (!sprite) continue;
+      f.ctx.globalAlpha = 1;
+      paintSprite(f.ctx, sprite, x, Math.round(this.cityNameY(c, w.y) * f.sy), 'center');
+    }
+  }
+
+  /** The pin, its tip on the city: as strong as the mark is a pin, and growing as it comes. */
+  private paintPin(f: OverlayFrame, x: number, y: number, strength: number): void {
+    const { ctx, dpr } = f;
+    const unit = dpr * (PIN_SMALL + (1 - PIN_SMALL) * strength);
+    ctx.globalAlpha = strength;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1, Math.round(1.5 * dpr));
+    tracePin(ctx, x, y, unit);
+    ctx.fillStyle = PIN_FILL;
+    ctx.fill();
+    ctx.strokeStyle = PIN_EDGE;
+    ctx.stroke();
+    tracePinDot(ctx, x, y, unit);
+    ctx.fillStyle = PIN_EDGE;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  /**
+   * The marked cities as they are drawn now: how much of each is its limits (the rest is the
+   * pin) and how wide the limits are on screen. For diagnostics and tests.
+   */
+  cityStates(): Array<{
+    id: string;
+    name: string;
+    hasLimits: boolean;
+    limits: number;
+    /** The pin's strength as last painted (0: not painted at all)… */
+    pin: number;
+    /** …and where its tip was, CSS px from the globe's top-left corner. */
+    pinAt: { x: number; y: number } | null;
+    widthPx: number | null;
+    onScreen: boolean;
+  }> {
+    return this.cities.map((c) => ({
+      id: c.id,
+      name: c.text,
+      hasLimits: !!c.sphere,
+      limits: c.limits,
+      pin: c.painted,
+      pinAt: c.tip,
+      widthPx: c.widthPx,
+      onScreen: !!onScreen(this.scene, c.position),
+    }));
   }
 }
 
@@ -539,16 +1005,29 @@ export class OutlineLayer {
   }
 }
 
+/** A frontline's name: white on a plate of the line's colour, just above the line. */
+const FRONT_STYLE = textStyle({ size: 11.5, fill: '#ffffff' });
+const FRONT_PLATE = COLORS.frontline.withAlpha(0.8).toCssColorString();
+/** Names only once zoomed in: from orbit, neighbouring lines' names pile up. */
+const FRONT_NEAR = 3.0e6;
+const FRONT_FAR = 7.0e6;
+/** A war's front (reconstructed day by day) spans a continent: its name shows from further out. */
+const WAR_FRONT_NEAR = 7.0e6;
+const WAR_FRONT_FAR = 1.3e7;
+/** The plate, from the line's middle point: its top, height and the room round the text. */
+const FRONT_TOP = -28;
+const FRONT_HEIGHT = 20;
+const FRONT_PAD = 7;
+
 export class FrontlineLayer {
   private lines: LineSet;
-  private labels = new Cesium.LabelCollection();
+  private names: (NameAt & { near: number; far: number })[] = [];
   stats = { lines: 0 };
   constructor(private readonly scene: Cesium.Scene) {
     this.lines = new LineSet(scene);
-    scene.primitives.add(this.labels);
   }
   set(lines: Frontline[], clampToGround: boolean): void {
-    this.labels.removeAll();
+    this.names = [];
     const strokes: Stroke[] = [];
     for (const f of lines) {
       const parts =
@@ -570,23 +1049,36 @@ export class FrontlineLayer {
       // further out than a ceasefire line's.
       const front = f.certainty === 'RECONSTRUCTED';
       if (first)
-        this.labels.add({
-          position: Cesium.Cartesian3.fromDegrees(first[0]!, first[1]!),
+        this.names.push({
           text: f.name,
-          font: '400 11.5px "Inter Variable", "Inter", system-ui, sans-serif',
-          fillColor: Cesium.Color.WHITE,
-          showBackground: true,
-          backgroundColor: COLORS.frontline.withAlpha(0.8),
-          pixelOffset: new Cesium.Cartesian2(0, -14),
-          disableDepthTestDistance: Number.POSITIVE_INFINITY,
-          // Names only once zoomed in: from orbit, neighbouring lines' labels pile up.
-          translucencyByDistance: front
-            ? new Cesium.NearFarScalar(7.0e6, 1.0, 1.3e7, 0.0)
-            : new Cesium.NearFarScalar(3.0e6, 1.0, 7.0e6, 0.0),
+          position: Cesium.Cartesian3.fromDegrees(first[0]!, first[1]!),
+          near: front ? WAR_FRONT_NEAR : FRONT_NEAR,
+          far: front ? WAR_FRONT_FAR : FRONT_FAR,
         });
     }
     this.lines.set(strokes, clampToGround);
     this.stats = { lines: lines.length };
     this.scene.requestRender();
+  }
+
+  /** The names, with every frame of the globe. */
+  paint(f: OverlayFrame): void {
+    const { ctx, dpr } = f;
+    for (const n of this.names) {
+      const alpha = nearness(this.scene, n.position, n.near, n.far);
+      if (alpha < 0.02) continue;
+      const w = onScreen(this.scene, n.position);
+      if (!w || !inFrame(w, f)) continue;
+      const sprite = f.sprites.get(n.text, FRONT_STYLE);
+      if (!sprite) continue;
+      const x = Math.round(w.x * f.sx);
+      const top = Math.round(w.y * f.sy) + Math.round(FRONT_TOP * dpr);
+      const pad = Math.round(FRONT_PAD * dpr);
+      const height = Math.round(FRONT_HEIGHT * dpr);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = FRONT_PLATE;
+      ctx.fillRect(x - pad, top, sprite.w + pad * 2, height);
+      paintSprite(ctx, sprite, x, top + Math.round(height / 2), 'left');
+    }
   }
 }

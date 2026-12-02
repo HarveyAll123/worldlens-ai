@@ -16,6 +16,7 @@ const KEYS: Array<{ label: string; keys: string[] }> = [
 ];
 
 const TIPS = [
+  'Globe: drag to turn; scroll, pinch or double-tap to zoom. A tap on land opens that country.',
   'Drag the timeline to scrub; scroll or swipe to step; pinch or ⌘/Ctrl+scroll to zoom.',
   'Click a marker or an event row to open it. Country names in search open their borders of the day.',
   'Ask AI can fly the camera, set the date and open events — every action is validated first.',

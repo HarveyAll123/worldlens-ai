@@ -8,3 +8,4 @@ export * from './publishers';
 export * from './place-names';
 export * from './fronts';
 export * from './rings';
+export * from './city';
