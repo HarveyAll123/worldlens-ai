@@ -910,6 +910,8 @@ export async function prepareClientAction(
       return queued({ tool: 'zoom', args: parsed.data as { direction: 'in' | 'out' } });
     case 'pan':
       return queued({ tool: 'pan', args: parsed.data as { direction: 'north' } });
+    case 'set_view':
+      return queued({ tool: 'set_view', args: parsed.data as { face_north?: boolean } });
     case 'highlight_region': {
       const a = parsed.data as { country: string };
       if (normalizeText(a.country) === 'none')

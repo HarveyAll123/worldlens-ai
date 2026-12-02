@@ -38,6 +38,19 @@ describe('AI tool layer', () => {
     expect(parseClientAction('nonsense').ok).toBe(false);
   });
 
+  it('turns and tilts the view only within bounds, and only when asked something', () => {
+    expect(parseClientAction({ tool: 'set_view', args: { perspective: '3d' } }).ok).toBe(true);
+    expect(
+      parseClientAction({ tool: 'set_view', args: { face_north: true, perspective: '2d' } }).ok,
+    ).toBe(true);
+    expect(parseClientAction({ tool: 'set_view', args: { turn_degrees: -90 } }).ok).toBe(true);
+    expect(parseClientAction({ tool: 'set_display', args: { scrolling: 'move' } }).ok).toBe(true);
+    expect(parseClientAction({ tool: 'set_display', args: { scrolling: 'pan' } }).ok).toBe(false);
+    expect(parseClientAction({ tool: 'set_view', args: { turn_degrees: 720 } }).ok).toBe(false);
+    expect(parseClientAction({ tool: 'set_view', args: { perspective: 'flat' } }).ok).toBe(false);
+    expect(parseClientAction({ tool: 'set_view', args: {} }).ok).toBe(false);
+  });
+
   it('exposes no tool that can move money', () => {
     const all = [...SERVER_TOOL_NAMES, ...CLIENT_TOOL_NAMES].join(' ');
     expect(all).not.toMatch(/capture|pay_order|create_order|approve/);
