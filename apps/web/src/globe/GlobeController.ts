@@ -27,11 +27,6 @@ import {
 import { PlaceLabelLayer } from './PlaceLabelLayer';
 import { TextOverlay } from './TextOverlay';
 import { DOUBLE_TAP_MS, SETTLED_MS, TouchGesture } from './touchGesture';
-
-/** A tap this near a marker's edge (CSS px) is a tap on the marker: a finger is not a cursor. */
-const FINGER_REACH_PX = 16;
-/** A double tap comes no closer to the ground than this (m). */
-const DOUBLE_TAP_MIN_M = 1000;
 import type { PlaceName } from '@worldlens/shared';
 import { nightLightsAt, type NightLightsLook } from './nightLights';
 import {
@@ -41,6 +36,11 @@ import {
   type ImageryKind,
   type TerrainKind,
 } from './providers';
+
+/** A tap this near a marker's edge (CSS px) is a tap on the marker: a finger is not a cursor. */
+const FINGER_REACH_PX = 16;
+/** A double tap comes no closer to the ground than this (m). */
+const DOUBLE_TAP_MIN_M = 1000;
 
 export interface GlobeCallbacks {
   /** A marker click; `at` is the click in CSS pixels from the globe's top-left corner. */
