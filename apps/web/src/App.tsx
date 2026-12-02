@@ -170,10 +170,11 @@ export function App() {
       </ErrorBoundary>
       <TopBar mobile={mobile} />
 
+      {/* Notices: centred over the globe, clear of the compass at its top right (GlobeView). */}
       <div
-        className={`pointer-events-none absolute right-3 top-[68px] z-20 flex flex-col items-center gap-2 md:right-[404px] ${
-          chatAside ? 'left-[404px]' : 'left-3'
-        }`}
+        className={`pointer-events-none absolute top-[68px] z-20 flex flex-col items-center gap-2 ${
+          chatAside ? 'left-[460px]' : 'left-[68px]'
+        } ${cardOpen ? 'right-[68px] md:right-[460px]' : 'right-[68px]'}`}
       >
         {config.isError && (
           <div className="pointer-events-auto">
@@ -185,7 +186,7 @@ export function App() {
         )}
         {notice && (
           <div
-            className="glass pointer-events-auto flex w-max max-w-[min(460px,86vw)] items-start gap-2 rounded-full px-3 py-1.5 text-[11px] leading-snug text-white/60"
+            className="glass pointer-events-auto flex w-max max-w-[min(460px,100%)] items-start gap-2 rounded-full px-3 py-1.5 text-[11px] leading-snug text-white/60"
             data-testid="basemap-notice"
           >
             <span>{notice}</span>

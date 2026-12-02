@@ -13,6 +13,7 @@ import {
   type Resolution,
 } from '@worldlens/shared';
 import type { QualityPreference, QualityTier } from '../perf/tiers';
+import type { ScrollMode } from '../globe/viewGestures';
 
 export type Mode = 'live' | 'historical';
 export type SheetView = 'events' | 'detail' | 'assistant' | 'search' | 'layers';
@@ -41,6 +42,17 @@ export interface FlyRequest {
   lon: number;
   altitudeKm: number;
   label?: string;
+  seq: number;
+}
+
+/**
+ * A turn or tilt of the view asked for by the assistant (set_view): 2D (straight down) or 3D
+ * (tilted), north up, a turn in degrees. Made where a flight asked for just before arrives.
+ */
+export interface ViewRequest {
+  perspective?: '2d' | '3d';
+  north?: boolean;
+  turnDeg?: number;
   seq: number;
 }
 
@@ -115,6 +127,8 @@ interface AppState {
   takeAction: TakeActionState | null;
   tour: TourState | null;
   quality: QualityPreference;
+  /** What scrolling on the globe does (touchpad, mouse wheel): guessed, move or zoom. */
+  scrolling: ScrollMode;
   /** Tier currently in effect (from the PerformanceManager). */
   qualityTier: QualityTier;
   /** Darken the side of the globe where the sun has set (off = evenly lit). */
@@ -133,6 +147,7 @@ interface AppState {
   timelineSpeed: number;
   camera: CameraState;
   flyRequest: FlyRequest | null;
+  viewRequest: ViewRequest | null;
   announcement: string;
 
   setTime: (ms: number, resolution?: Resolution) => void;
@@ -169,6 +184,7 @@ interface AppState {
   openTakeAction: (s: TakeActionState | null) => void;
   setTour: (t: TourState | null) => void;
   setQuality: (q: QualityPreference) => void;
+  setScrolling: (m: ScrollMode) => void;
   setDayNight: (on: boolean) => void;
   setNightLights: (on: boolean) => void;
   setAiAgent: (on: boolean) => void;
@@ -177,7 +193,18 @@ interface AppState {
   setTimelineSpeed: (speed: number) => void;
   setCamera: (c: CameraState) => void;
   flyTo: (req: Omit<FlyRequest, 'seq'>) => void;
+  requestView: (req: Omit<ViewRequest, 'seq'>) => void;
   announce: (msg: string) => void;
+}
+
+function readScrolling(): ScrollMode {
+  try {
+    const v = localStorage.getItem('worldlens.scrolling');
+    if (v === 'auto' || v === 'move' || v === 'zoom') return v;
+  } catch {
+    /* storage unavailable */
+  }
+  return 'auto';
 }
 
 function readQuality(): QualityPreference {
@@ -276,6 +303,7 @@ export const useAppStore = create<AppState>()(
     takeAction: null,
     tour: null,
     quality: readQuality(),
+    scrolling: readScrolling(),
     qualityTier: 'MEDIUM',
     dayNight: readFlag('worldlens.dayNight', true),
     nightLights: readFlag('worldlens.nightLights', true),
@@ -285,6 +313,7 @@ export const useAppStore = create<AppState>()(
     timelineSpeed: 1,
     camera: { lat: 20, lon: 30, altitudeKm: 18000, bbox: null },
     flyRequest: null,
+    viewRequest: null,
     announcement: '',
 
     setTime: (ms, resolution) =>
@@ -375,6 +404,14 @@ export const useAppStore = create<AppState>()(
       }
       set({ quality });
     },
+    setScrolling: (scrolling) => {
+      try {
+        localStorage.setItem('worldlens.scrolling', scrolling);
+      } catch {
+        /* storage unavailable */
+      }
+      set({ scrolling });
+    },
     setDayNight: (dayNight) => {
       saveFlag('worldlens.dayNight', dayNight);
       set({ dayNight });
@@ -393,6 +430,7 @@ export const useAppStore = create<AppState>()(
       set({ timelineSpeed: speed >= 6 ? 8 : speed >= 3 ? 4 : speed >= 2 ? 2 : 1 }),
     setCamera: (camera) => set({ camera }),
     flyTo: (req) => set({ flyRequest: { ...req, seq: ++flySeq } }),
+    requestView: (req) => set({ viewRequest: { ...req, seq: ++flySeq } }),
     announce: (announcement) => set({ announcement }),
   })),
 );

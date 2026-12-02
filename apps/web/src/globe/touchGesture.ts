@@ -85,6 +85,11 @@ export class TouchGesture {
     this.down.delete(id);
   }
 
+  /** Whether a finger (or a pen) is on the globe now. */
+  touching(): boolean {
+    return this.down.size > 0 && this.gesture?.kind !== 'mouse';
+  }
+
   /**
    * What the click Cesium reports now, at (x, y), was: a mouse's click; a tap; the second tap
    * of a double tap; or none of these (a drag, a pinch, a press held, the touch that stopped

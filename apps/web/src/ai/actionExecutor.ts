@@ -289,6 +289,14 @@ export function applyAction(a: ClientAction): void {
     case 'pan':
       s.flyTo(pannedView(s.camera, a.args.direction, a.args.distance_km));
       break;
+    case 'set_view':
+      // Made where a flight asked for just before arrives (GlobeController.requestView).
+      s.requestView({
+        ...(a.args.perspective ? { perspective: a.args.perspective } : {}),
+        ...(a.args.face_north ? { north: true } : {}),
+        ...(a.args.turn_degrees ? { turnDeg: a.args.turn_degrees } : {}),
+      });
+      break;
     case 'set_time':
       s.setTime(parseIso(a.args.date), a.args.resolution ?? resolutionForIso(a.args.date));
       break;
@@ -319,6 +327,7 @@ export function applyAction(a: ClientAction): void {
         s.setNightLights(lights);
       }
       if (diagnostics !== undefined) s.setDiagnostics(diagnostics);
+      if (a.args.scrolling) s.setScrolling(a.args.scrolling);
       break;
     }
     case 'set_ai_settings': {

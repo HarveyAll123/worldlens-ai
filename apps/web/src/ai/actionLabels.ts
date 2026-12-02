@@ -39,6 +39,9 @@ const SECTION: Record<string, string> = {
 const onOff = (v: boolean) => (v ? 'on' : 'off');
 
 /** "1941-06-22" → "22 Jun 1941", "1941-06" → "Jun 1941", "1941" → "1941". */
+/** The Scrolling setting's names, as its buttons show them. */
+const SCROLL_LABEL = { auto: 'Auto', move: 'Move', zoom: 'Zoom' } as const;
+
 export function dateLabel(iso: string): string {
   const res = resolutionForIso(iso);
   return formatAt(parseIso(iso), res === 'hour' ? 'day' : res, { upper: false });
@@ -55,6 +58,17 @@ export function actionLabel(
       return `Zoomed ${a.args.direction}`;
     case 'pan':
       return `Moved ${a.args.direction}`;
+    case 'set_view': {
+      const turn = a.args.turn_degrees;
+      const said = [
+        a.args.perspective ? `${a.args.perspective.toUpperCase()} view` : '',
+        a.args.face_north ? 'north up' : '',
+        turn ? `turned ${Math.round(Math.abs(turn))}° ${turn > 0 ? 'right' : 'left'}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return said ? said[0]!.toUpperCase() + said.slice(1) : 'Changed the view';
+    }
     case 'set_time':
       return `Went to ${dateLabel(a.args.date)}`;
     case 'return_to_live':
@@ -90,6 +104,7 @@ export function actionLabel(
         a.args.night !== undefined && `Night time ${onOff(a.args.night)}`,
         a.args.city_lights !== undefined && `City lights ${onOff(a.args.city_lights)}`,
         a.args.diagnostics !== undefined && `Diagnostics ${onOff(a.args.diagnostics)}`,
+        a.args.scrolling && `Scrolling ${SCROLL_LABEL[a.args.scrolling]}`,
       ];
       return parts.filter(Boolean).join(' · ');
     }

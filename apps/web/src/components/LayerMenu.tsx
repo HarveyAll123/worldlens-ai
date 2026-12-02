@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { LayerId } from '@worldlens/shared';
-import { useIsMobile } from '../hooks/useMedia';
+import { useIsMobile, useMediaQuery } from '../hooks/useMedia';
+import type { ScrollMode } from '../globe/viewGestures';
 import type { QualityPreference } from '../perf/tiers';
 import { sheetTabOpen, useAppStore } from '../state/store';
 import { Icon, popoverPlacement } from './ui';
@@ -95,6 +96,20 @@ function ToggleRow({
   return divided ? <div className="border-b border-white/[0.05] last:border-0">{row}</div> : row;
 }
 
+const SCROLLING: Array<{ id: ScrollMode; label: string; hint: string }> = [
+  {
+    id: 'auto',
+    label: 'AUTO',
+    hint: 'Guessed per device: a touchpad swipe moves the globe, a mouse wheel zooms.',
+  },
+  {
+    id: 'move',
+    label: 'MOVE',
+    hint: 'Swipes and the mouse wheel move the globe; pinch or Ctrl + scroll zooms.',
+  },
+  { id: 'zoom', label: 'ZOOM', hint: 'Swipes and the mouse wheel zoom, as on Google Maps.' },
+];
+
 function Group({
   title,
   children,
@@ -129,6 +144,10 @@ function LayerSettings({ sheet = false }: { sheet?: boolean }) {
   const setNightLights = useAppStore((s) => s.setNightLights);
   const setDiagnostics = useAppStore((s) => s.setDiagnostics);
   const diagnostics = useAppStore((s) => s.diagnosticsOpen);
+  const scrolling = useAppStore((s) => s.scrolling);
+  const setScrolling = useAppStore((s) => s.setScrolling);
+  // Scrolling is a touchpad's or a mouse's: not offered on a touch screen alone.
+  const pointer = useMediaQuery('(any-hover: hover)');
   return (
     <>
       {/* The sheet's header already names the list. */}
@@ -197,6 +216,31 @@ function LayerSettings({ sheet = false }: { sheet?: boolean }) {
             : `Fixed at ${quality}.`}
         </p>
       </Group>
+      {pointer && (
+        <Group title="Scrolling">
+          <div className="grid grid-cols-3 gap-1 px-1">
+            {SCROLLING.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={scrolling === m.id}
+                onClick={() => setScrolling(m.id)}
+                className={`rounded-full py-1.5 text-[11px] transition-colors ${
+                  scrolling === m.id
+                    ? 'bg-[var(--active-bg)] text-[var(--active-fg)]'
+                    : 'text-white/55 hover:bg-white/[0.06] hover:text-white/90'
+                }`}
+                data-testid={`scrolling-${m.id}`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <p className="px-2.5 pb-1 pt-2 text-[10.5px] text-white/35">
+            {SCROLLING.find((m) => m.id === scrolling)?.hint} Shift + scroll tilts.
+          </p>
+        </Group>
+      )}
       <div className="mt-2 border-t border-white/[0.07] pt-2">
         <ToggleRow
           checked={diagnostics}

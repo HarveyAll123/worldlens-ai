@@ -36,6 +36,7 @@ import { identifyCountry } from '../lib/countries';
 import { isCityMark, markDraw } from '../lib/placeMarks';
 import { noteGlobeInput } from '../lib/viewOwner';
 import { useAppStore } from '../state/store';
+import { Compass } from './Compass';
 import { MarkChip } from './MarkChip';
 import { PlacePicker } from './PlacePicker';
 
@@ -201,12 +202,21 @@ export function GlobeView({
           (req) => req && gl.flyTo(req.lat, req.lon, req.altitudeKm),
         ),
         useAppStore.subscribe(
+          (s) => s.viewRequest,
+          (req) => req && gl.requestView(req),
+        ),
+        useAppStore.subscribe(
           (s) => s.selectedEventId,
           (id) => gl.setSelected(id),
         ),
         useAppStore.subscribe(
           (s) => s.quality,
           (q) => gl.setQualityPreference(q),
+        ),
+        useAppStore.subscribe(
+          (s) => s.scrolling,
+          (m) => gl.setScrollMode(m),
+          { fireImmediately: true },
         ),
         useAppStore.subscribe(
           (s) => s.layers.labels,
@@ -515,6 +525,7 @@ export function GlobeView({
       )}
       <PlacePicker events={events.data?.events ?? []} />
       <MarkChip />
+      {globe && <Compass globe={globe} />}
       <div
         ref={creditsRef}
         className="credits pointer-events-auto absolute bottom-[132px] left-3 max-w-[60vw] md:bottom-[118px]"

@@ -154,6 +154,23 @@ export const clientToolSchemas = {
       .optional()
       .describe('Default: about half the visible width'),
   }),
+  set_view: z
+    .object({
+      perspective: z
+        .enum(['2d', '3d'])
+        .optional()
+        .describe('2d: look straight down; 3d: tilt the view towards the horizon'),
+      face_north: z.boolean().optional().describe('true: turn the view so north is up'),
+      turn_degrees: z
+        .number()
+        .min(-180)
+        .max(180)
+        .optional()
+        .describe('Turn the view by this many degrees; positive turns it to the right'),
+    })
+    .refine((v) => Object.values(v).some((x) => x !== undefined), {
+      message: 'Give perspective, face_north or turn_degrees',
+    }),
   set_time: z.object({ date: DateArg, resolution: ResolutionSchema.optional() }),
   return_to_live: z.object({}),
   highlight_region: z.object({
@@ -214,6 +231,12 @@ export const clientToolSchemas = {
         .boolean()
         .optional()
         .describe('Developer diagnostics overlay (frame rate, graphics tier)'),
+      scrolling: z
+        .enum(['auto', 'move', 'zoom'])
+        .optional()
+        .describe(
+          'What scrolling on the globe does (a touchpad swipe, a mouse wheel): auto guesses per device (a swipe moves, a wheel zooms), move always moves, zoom always zooms as on Google Maps',
+        ),
     })
     .refine((v) => Object.values(v).some((x) => x !== undefined), {
       message: 'Change at least one display setting',
@@ -288,7 +311,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_my_activity:
     "The signed-in user's own WorldLens activity, newest first: what they searched for and which events and countries they opened (not their AI chats). Use it to understand what they are interested in or asking about, or to answer questions like 'what did I look at yesterday'. Guests have none.",
   set_display:
-    'Change display settings: graphics quality (auto, low, medium, high), night shading, city lights, developer diagnostics. Layers (news, history, battles, borders, territories, frontlines, labels, demo) are toggle_layer.',
+    'Change display settings: graphics quality (auto, low, medium, high), night shading, city lights, developer diagnostics, what scrolling on the globe does (auto, move, zoom). Layers (news, history, battles, borders, territories, frontlines, labels, demo) are toggle_layer.',
   set_ai_settings:
     'Change how the assistant works, only when the user asks: remember their earlier AI chats and read their history (searches, opened events and countries) — signed-in users only; agent_mode false switches you to Chat (you then answer without operating the app; the user switches Agent back on).',
   open_panel:
@@ -298,6 +321,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   fly_to: 'Move the globe camera to a place or coordinates.',
   zoom: 'Zoom the camera in or out from where the user is looking now (keeps the centre).',
   pan: 'Move the camera sideways from where the user is looking now (keeps the altitude).',
+  set_view:
+    'Turn or tilt the view about where the user is looking, as the compass does: 2d looks straight down, 3d tilts towards the horizon, face_north turns north up, turn_degrees turns it. Call it after fly_to, highlight_place or open_country: it is made where that flight arrives (every flight arrives looking straight down, north up).',
   set_time:
     'Move the temporal navigator to a date (enters HISTORICAL MODE). Dates before 1800 are not available yet.',
   return_to_live: 'Return the navigator to LIVE (present time).',

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mockPayPalSdk, openApp } from './helpers';
 
 test.describe('globe, time and events', () => {
@@ -1067,5 +1067,214 @@ test.describe('touch screens: a tap opens a country; moving the globe does not',
     await touch('touchEnd', []);
     await expect(country).toBeVisible({ timeout: 15_000 });
     await expect(country).not.toHaveText('');
+  });
+});
+
+test.describe('the compass and laptop touchpads', () => {
+  /** The camera as the app last reported it (when it stopped moving). */
+  const camera = (page: Page) =>
+    page.evaluate(async () => {
+      const url = performance
+        .getEntriesByType('resource')
+        .map((e) => e.name)
+        .find((n) => n.includes('/src/state/store.ts'))!;
+      const { useAppStore } = (await import(/* @vite-ignore */ url)) as {
+        useAppStore: {
+          getState: () => { camera: { lat: number; lon: number; altitudeKm: number } };
+        };
+      };
+      return useAppStore.getState().camera;
+    });
+  /** Straight above a point, north up (flights arrive so; instant with reduced motion). */
+  const above = (page: Page, lat: number, lon: number, altitudeKm: number) =>
+    page.evaluate(
+      async (view) => {
+        const url = performance
+          .getEntriesByType('resource')
+          .map((e) => e.name)
+          .find((n) => n.includes('/src/state/store.ts'))!;
+        const { useAppStore } = (await import(/* @vite-ignore */ url)) as {
+          useAppStore: { getState: () => { flyTo: (v: unknown) => void } };
+        };
+        useAppStore.getState().flyTo(view);
+      },
+      { lat, lon, altitudeKm },
+    );
+
+  test('a click faces north, then switches 2D and 3D; dragged, it turns and tilts; keys too', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    const compass = page.getByTestId('compass');
+    await expect(compass).toBeVisible();
+    // Flights arrive looking straight down, north up.
+    await expect(compass).toHaveAttribute('data-view', '2D');
+    await expect(compass).toHaveAttribute('data-action', '3d');
+    await compass.click();
+    await expect(compass).toHaveAttribute('data-view', '3D');
+    await expect(compass).toHaveAttribute('data-action', '2d');
+
+    // Dragged sideways it turns the view; then a click faces north, keeping the tilt.
+    const box = (await compass.boundingBox())!;
+    const c = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(c.x, c.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(c.x - i * 8, c.y);
+    await page.mouse.up();
+    await expect(compass).toHaveAttribute('data-action', 'north');
+    await expect(compass).toHaveAttribute('aria-label', /facing north-east/);
+    await compass.click();
+    await expect(compass).toHaveAttribute('data-action', '2d');
+    await expect(compass).toHaveAttribute('data-view', '3D');
+    await compass.click();
+    await expect(compass).toHaveAttribute('data-view', '2D');
+    // A drag is not a click: dragged down it tilts, and stays tilted.
+    await page.mouse.move(c.x, c.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) await page.mouse.move(c.x, c.y + i * 8);
+    await page.mouse.up();
+    await expect(compass).toHaveAttribute('data-view', '3D');
+    // Let go within 7° of north, and it ends facing north.
+    await page.mouse.move(c.x, c.y);
+    await page.mouse.down();
+    await page.mouse.move(c.x - 8, c.y);
+    await expect(compass).toHaveAttribute('data-action', 'north'); // turned about 5°
+    await page.mouse.up();
+    await expect(compass).toHaveAttribute('data-action', '2d');
+
+    // Keys: arrows on the compass turn and tilt; anywhere, Google Earth's N (north), U
+    // (straight down), O (2D ⇄ 3D) and R (both).
+    await compass.click();
+    await expect(compass).toHaveAttribute('data-view', '2D');
+    await compass.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(compass).toHaveAttribute('data-action', 'north');
+    await page.keyboard.press('ArrowUp');
+    await expect(compass).toHaveAttribute('data-view', '3D');
+    await page.keyboard.press('n');
+    await expect(compass).toHaveAttribute('data-action', '2d');
+    await page.keyboard.press('u');
+    await expect(compass).toHaveAttribute('data-view', '2D');
+    await page.keyboard.press('o');
+    await expect(compass).toHaveAttribute('data-view', '3D');
+    await page.keyboard.press('ArrowLeft');
+    await expect(compass).toHaveAttribute('data-action', 'north');
+    await page.keyboard.press('r');
+    await expect(compass).toHaveAttribute('data-action', '3d'); // north up, straight down
+    // Not while typing.
+    await page.keyboard.press('ArrowLeft');
+    await page.getByTestId('search-input').focus();
+    await page.keyboard.press('n');
+    await expect(compass).toHaveAttribute('data-action', 'north');
+  });
+
+  test('a two-finger swipe moves the globe, a pinch zooms, Shift + swipe tilts; a mouse wheel zooms, Shift + wheel tilts', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    // The globe is up (the compass shows with it) and has made its first flight.
+    await expect(page.getByTestId('compass')).toBeVisible();
+    await above(page, 10, 20, 6000);
+    await expect.poll(async () => (await camera(page)).altitudeKm).toBeCloseTo(6000, -2);
+    const globe = (await page.getByTestId('globe').boundingBox())!;
+    await page.mouse.move(globe.x + globe.width * 0.35, globe.y + globe.height * 0.5);
+    const gap = () => page.waitForTimeout(400); // one gesture ends, the next begins
+
+    // Two fingers to the left (and a little up): the ground follows them, east comes into view.
+    const start = await camera(page);
+    for (let i = 0; i < 8; i++) await page.mouse.wheel(12, 3);
+    await expect.poll(async () => (await camera(page)).lon).toBeGreaterThan(start.lon + 1);
+    const moved = await camera(page);
+    expect(moved.altitudeKm).toBeCloseTo(start.altitudeKm, -2);
+    await expect(page.getByTestId('compass')).toHaveAttribute('data-action', '3d');
+    await gap();
+
+    // A pinch (Chrome and Edge send it as a wheel with Ctrl): fingers apart come closer.
+    await page.keyboard.down('Control');
+    for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -20);
+    await page.keyboard.up('Control');
+    await expect
+      .poll(async () => (await camera(page)).altitudeKm)
+      .toBeLessThan(moved.altitudeKm * 0.6);
+    const pinched = await camera(page);
+    await gap();
+
+    // Shift + swipe tilts: the view is 3D. (Test input reports every event as a wheel notch;
+    // a touchpad's swipe drifts sideways a little, which tells it from a wheel.)
+    await page.keyboard.down('Shift');
+    for (let i = 0; i < 6; i++) await page.mouse.wheel(0.5, 30);
+    await page.keyboard.up('Shift');
+    await expect(page.getByTestId('compass')).toHaveAttribute('data-view', '3D');
+    await gap();
+
+    // A mouse wheel's notch still zooms, as before (out, here).
+    await page.getByTestId('compass').click(); // back to 2D first
+    await expect(page.getByTestId('compass')).toHaveAttribute('data-view', '2D');
+    await page.mouse.move(globe.x + globe.width * 0.35, globe.y + globe.height * 0.5);
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.wheel(0, 100);
+      await page.waitForTimeout(150);
+    }
+    await expect
+      .poll(async () => (await camera(page)).altitudeKm)
+      .toBeGreaterThan(pinched.altitudeKm * 1.2);
+    await gap();
+
+    // Shift + a mouse wheel tilts (Cesium alone ignores it).
+    await page.keyboard.down('Shift');
+    for (let i = 0; i < 4; i++) {
+      await page.mouse.wheel(0, 100);
+      await page.waitForTimeout(150);
+    }
+    await page.keyboard.up('Shift');
+    await expect(page.getByTestId('compass')).toHaveAttribute('data-view', '3D');
+    await page.keyboard.press('r');
+    await expect(page.getByTestId('compass')).toHaveAttribute('data-view', '2D');
+    await gap();
+
+    // The Scrolling setting: Move makes a mouse wheel move the globe too (south, scrolled down).
+    await page.getByTestId('layers-button').click();
+    await page.getByTestId('scrolling-move').click();
+    await expect(page.getByTestId('scrolling-move')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('layers-button').click();
+    await page.mouse.move(globe.x + globe.width * 0.35, globe.y + globe.height * 0.5);
+    const before = await camera(page);
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.wheel(0, 100);
+      await page.waitForTimeout(150);
+    }
+    await expect.poll(async () => (await camera(page)).lat).toBeLessThan(before.lat - 1);
+    expect((await camera(page)).altitudeKm).toBeCloseTo(before.altitudeKm, -2);
+  });
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('the compass is under the top bar, a tap tilts, a finger dragged on it turns', async ({
+      page,
+    }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await openApp(page);
+      const compass = page.getByTestId('compass');
+      const box = (await compass.boundingBox())!;
+      const header = (await page.locator('header').boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+      expect(box.width).toBeGreaterThanOrEqual(44); // a finger's size
+      await compass.tap();
+      await expect(compass).toHaveAttribute('data-view', '3D');
+      const cdp = await page.context().newCDPSession(page);
+      const c = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+      const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: { x: number; y: number }) =>
+        cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ ...p, id: 0 }] : [] });
+      await touch('touchStart', c);
+      for (let i = 1; i <= 8; i++) await touch('touchMove', { x: c.x - i * 8, y: c.y });
+      await touch('touchEnd');
+      await expect(compass).toHaveAttribute('data-action', 'north');
+      // The drag opened nothing on the globe below.
+      await expect(page.getByTestId('country-name')).toHaveCount(0);
+    });
   });
 });
