@@ -5,6 +5,8 @@
  * so sign-in cookies work. It just passes bytes through — far under the Free plan's 10 ms of
  * CPU per request (waiting for Render does not count).
  */
+import { GEMINI_RELAY_PATH, relayGemini } from '../../apps/api/src/lib/gemini-relay';
+
 interface Env {
   /** The backend, e.g. https://worldlens-api.onrender.com (wrangler.toml [vars]). */
   API_ORIGIN: string;
@@ -15,6 +17,9 @@ interface Env {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    // The backend's Gemini calls, passed on from Cloudflare's network: Google refuses some
+    // server locations ("User location is not supported"), Render's included.
+    if (url.pathname.startsWith(GEMINI_RELAY_PATH)) return relayGemini(request, env.PROXY_SECRET);
     const target = new URL(url.pathname + url.search, env.API_ORIGIN);
     const headers = new Headers(request.headers);
     headers.delete('host');

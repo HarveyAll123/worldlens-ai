@@ -1,4 +1,6 @@
 /** Dependency container — one per isolate (Worker) or process (Node dev server/tests). */
+import { viaOwnRelay } from './lib/gemini-relay';
+import { PROXY_SECRET_HEADER } from './lib/proxy';
 import { GEMINI_FALLBACKS, GEMINI_OPENAI_BASE_URL, loadConfig, type Config, type Env } from './env';
 import type { ProviderName } from './providers/health';
 import { MemoryRepository } from './data/memory-repository';
@@ -232,6 +234,10 @@ export function createDeps(env: Env, o: DepOverrides = {}): AppDeps {
             // Little thinking: answers in a few seconds; the tools carry the facts.
             reasoningEffort: { fast: 'low', strong: 'low' },
             timeoutMs: 12_000,
+            // Through the site's own Worker (AI_BASE_URL): the Worker wants the shared secret.
+            ...(viaOwnRelay(config.ai.baseUrl, config.publicAppUrl) && env.PROXY_SECRET?.trim()
+              ? { headers: { [PROXY_SECRET_HEADER]: env.PROXY_SECRET.trim() } }
+              : {}),
             ...(o.fetchImpl ? { fetchImpl: o.fetchImpl } : {}),
           })
         : config.ai.provider === 'openai'
