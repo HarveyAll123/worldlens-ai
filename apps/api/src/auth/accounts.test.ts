@@ -69,6 +69,25 @@ async function signUp(s: ReturnType<typeof setup>, email: string, password = 'co
 }
 
 describe('accounts', () => {
+  it('refuses an oversized sign-in body before reading it all into memory', async () => {
+    const s = setup();
+    const big = JSON.stringify({ email: 'a@example.com', password: 'x'.repeat(3 * 1024 * 1024) });
+    const res = await s.app.request('/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': String(big.length) },
+      body: big,
+    });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ error: 'PAYLOAD_TOO_LARGE' });
+    // An ordinary request still works.
+    const ok = await s.app.request('/api/auth/sign-in/email', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'nobody@example.com', password: 'correct-horse-1' }),
+    });
+    expect(ok.status).not.toBe(413);
+  });
+
   it('a new email account confirms a code, then gives its name and a free username', async () => {
     const s = setup();
     const b = browser(s.app);

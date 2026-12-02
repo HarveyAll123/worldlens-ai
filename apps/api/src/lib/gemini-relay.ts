@@ -18,38 +18,65 @@ export const GEMINI_ORIGIN = 'https://generativelanguage.googleapis.com';
 
 const ALLOWED = /^v1beta\/(?:openai\/chat\/completions|models)(?:\/[\w.-]+)?$/;
 const FORWARDED = ['authorization', 'x-goog-api-key', 'content-type', 'accept'];
+/** Which Cloudflare data centre ran the relay (Google judges the call by where it leaves from). */
+export const RELAY_COLO_HEADER = 'x-worldlens-relay-colo';
+/** Google's refusal of a caller's location — worth another try, on another of Cloudflare's addresses. */
+const LOCATION_REFUSED = /location is not supported/i;
+const LOCATION_RETRIES = 2;
 
 /** The Worker's side: pass an authorised Gemini call on to Google and its answer back. */
 export async function relayGemini(
   request: Request,
   secret: string | undefined,
   fetchImpl: typeof fetch = (input, init) => fetch(input, init),
+  /** The data centre running the Worker (request.cf.colo), reported back to the backend. */
+  colo?: string,
 ): Promise<Response> {
   const url = new URL(request.url);
   const rest = url.pathname.startsWith(GEMINI_RELAY_PATH)
     ? url.pathname.slice(GEMINI_RELAY_PATH.length)
     : '';
-  // Anything else looks like a page that is not there: the relay does not show itself.
-  const notFound = () =>
-    Response.json({ error: 'NOT_FOUND', message: 'Not found.' }, { status: 404 });
-  if (!secret || !sameSecret(request.headers.get(PROXY_SECRET_HEADER) ?? '', secret))
-    return notFound();
+  // A call without the shared secret header is not the backend's: nothing to see here.
+  const given = request.headers.get(PROXY_SECRET_HEADER);
+  if (given === null)
+    return Response.json({ error: 'NOT_FOUND', message: 'Not found.' }, { status: 404 });
+  // The backend's call, refused: say why (it lands in the backend's log and /api/health), so a
+  // relay problem no longer reads as "model unavailable". 403 is not tried on another model.
+  const refused = (why: string) =>
+    Response.json(
+      { error: 'RELAY_REFUSED', message: `The site's Gemini relay refused the call: ${why}` },
+      { status: 403, headers: colo ? { [RELAY_COLO_HEADER]: colo.slice(0, 8) } : {} },
+    );
+  const expected = secret?.trim();
+  if (!expected) return refused('the Worker has no PROXY_SECRET.');
+  if (!sameSecret(given.trim(), expected))
+    return refused("the shared secret does not match the Worker's PROXY_SECRET.");
   if (!ALLOWED.test(rest) || (request.method !== 'POST' && request.method !== 'GET'))
-    return notFound();
+    return refused('it passes on only chat completions and the model list.');
   const headers = new Headers();
   for (const name of FORWARDED) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  const res = await fetchImpl(`${GEMINI_ORIGIN}/${rest}${url.search}`, {
-    method: request.method,
-    headers,
-    // A chat request is a few hundred KB at most: read whole, nothing to stream.
-    body: request.method === 'POST' ? await request.arrayBuffer() : null,
-  });
+  // A chat request is a few hundred KB at most: read whole, so it can be sent again.
+  const body = request.method === 'POST' ? await request.arrayBuffer() : null;
+  const send = () =>
+    fetchImpl(`${GEMINI_ORIGIN}/${rest}${url.search}`, { method: request.method, headers, body });
+  let res = await send();
+  // Cloudflare's addresses in one city are not all judged alike: a refusal of the caller's
+  // location is tried again a couple of times before it is passed back.
+  for (let retry = 0; retry < LOCATION_RETRIES && res.status === 400; retry++) {
+    const text = await res.text();
+    if (!LOCATION_REFUSED.test(text)) {
+      res = new Response(text, res);
+      break;
+    }
+    res = await send();
+  }
   const out = new Headers({ 'cache-control': 'no-store' });
   const type = res.headers.get('content-type');
   if (type) out.set('content-type', type);
+  if (colo) out.set(RELAY_COLO_HEADER, colo.slice(0, 8));
   return new Response(res.body, { status: res.status, headers: out });
 }
 

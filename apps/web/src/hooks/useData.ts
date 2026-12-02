@@ -149,10 +149,13 @@ export function useBorders(enabled: boolean, detail: 'low' | 'medium' | 'high') 
   const mode = useAppStore((s) => s.mode);
   const timeMs = useAppStore((s) => s.timeMs);
   const year = new Date(mode === 'live' ? Date.now() : timeMs).getUTCFullYear();
-  const debouncedYear = useDebounced(year, 250);
+  const debounced = useDebounced(year, 250);
+  // LIVE asks for this year at once: through the debounce, going back to LIVE first asked for
+  // the historical year just left — a whole snapshot loaded on the server for nothing.
+  const asked = mode === 'live' ? year : debounced;
   return useQuery({
-    queryKey: ['borders', debouncedYear, detail],
-    queryFn: ({ signal }) => api.borders(String(debouncedYear).padStart(4, '0'), detail, signal),
+    queryKey: ['borders', asked, detail],
+    queryFn: ({ signal }) => api.borders(String(asked).padStart(4, '0'), detail, signal),
     enabled,
     staleTime: 24 * 3_600_000,
     placeholderData: keepPreviousData,

@@ -7,6 +7,7 @@ import { personalContext } from './ai/personal';
 import { Hono, type Context } from 'hono';
 import { redactSecrets } from './lib/redact';
 import { bodyLimit } from 'hono/body-limit';
+import { HTTPException } from 'hono/http-exception';
 import { cors } from 'hono/cors';
 import { z, ZodError } from 'zod';
 import {
@@ -224,6 +225,8 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
   });
 
   app.onError((err, c) => {
+    // e.g. a route's own body limit: its 413, not a 500 with a logged stack trace.
+    if (err instanceof HTTPException) return err.getResponse();
     if (err instanceof PaymentError)
       return c.json({ error: err.code, message: err.message }, err.status);
     if (err instanceof ZodError)
@@ -249,6 +252,18 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
     aiLogged = { reason, atMs: t };
     console.warn(`[ai] unavailable, answering offline: ${redactSecrets(reason)}`);
   };
+
+  // No request body may exceed 2 MB (routes set tighter limits of their own; a saved chat may
+  // hold 512,000 characters, up to ~1.5 MB as UTF-8). Sign-in and account routes had none: one
+  // 40 MB request held about five times its size in memory.
+  app.use(
+    '/api/*',
+    bodyLimit({
+      maxSize: 2 * 1024 * 1024,
+      onError: (c) =>
+        c.json({ error: 'PAYLOAD_TOO_LARGE', message: 'This request is too large.' }, 413),
+    }),
+  );
 
   registerAccountRoutes(app, deps);
 

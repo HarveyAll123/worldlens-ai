@@ -929,6 +929,59 @@ describe('border selection never extrapolates silently', () => {
       source: 'natural-earth',
     });
   });
+  it('loads border snapshots one at a time, and only once per year and detail', async () => {
+    let running = 0;
+    let most = 0;
+    const loads: string[] = [];
+    const fetchImpl = (async (url: string | Request) => {
+      loads.push(String(url));
+      running++;
+      most = Math.max(most, running);
+      await new Promise((r) => setTimeout(r, 5));
+      running--;
+      return new Response(
+        JSON.stringify({
+          features: [
+            {
+              properties: { NAME: 'Testland' },
+              geometry: {
+                type: 'MultiPolygon',
+                coordinates: [
+                  [
+                    [
+                      [0, 0],
+                      [1, 0],
+                      [1, 1],
+                      [0, 1],
+                      [0, 0],
+                    ],
+                  ],
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }) as typeof fetch;
+    const p = new HistoricalBordersProvider(
+      'https://example.invalid/',
+      new ProviderHealth(),
+      fetchImpl,
+    );
+    const asked = [
+      p.snapshot(1914, 'low'),
+      p.snapshot(1938, 'low'),
+      p.snapshot(1914, 'low'),
+      p.snapshot(1945, 'high'),
+    ];
+    const results = await Promise.all(asked);
+    expect(most).toBe(1);
+    expect(loads).toHaveLength(3);
+    // A MultiPolygon passes the geometry check (it is chosen by type).
+    for (const r of results) expect(r[0]?.geometry.type).toBe('MultiPolygon');
+  });
+
   it('processes and simplifies snapshot features, marking them APPROXIMATE', () => {
     const p = new HistoricalBordersProvider('https://example.invalid/', new ProviderHealth());
     const feats = p.process(
