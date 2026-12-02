@@ -240,6 +240,16 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
 
   const now = () => deps.now();
 
+  // Why the AI answered offline (a refused key, a spent quota…): logged once per reason, and
+  // again at most every 10 minutes, so the host's logs show it — they used to show nothing.
+  let aiLogged = { reason: '', atMs: -Infinity };
+  const logAiUnavailable = (reason: string) => {
+    const t = now();
+    if (reason === aiLogged.reason && t - aiLogged.atMs < 10 * 60_000) return;
+    aiLogged = { reason, atMs: t };
+    console.warn(`[ai] unavailable, answering offline: ${redactSecrets(reason)}`);
+  };
+
   registerAccountRoutes(app, deps);
 
   /* ------------------------------------------------------------- health & config */
@@ -605,7 +615,8 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
       } catch (err) {
         deps.health.fail(AI_HEALTH_NAME[deps.config.ai.provider], err);
         fallbackReason = err instanceof AiUnavailableError ? err.message : 'AI request failed.';
-        if (!(err instanceof AiUnavailableError)) console.error('[ai] agent error', err);
+        if (err instanceof AiUnavailableError) logAiUnavailable(err.message);
+        else console.error('[ai] agent error', err);
       }
     }
     const offline = await runOfflineAssistant(req, { ...toolContext(), defer: c.get('defer') });

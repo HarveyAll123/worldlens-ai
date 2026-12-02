@@ -155,6 +155,64 @@ describe('OpenAiCompatibleProvider', () => {
     await expect(provider(fetchImpl).turn(request)).rejects.toBeInstanceOf(AiUnavailableError);
     await expect(provider(fetchImpl).turn(request)).rejects.toThrow('authentication failed');
   });
+
+  it('says plainly when the key is refused — Google answers a wrong key with 400, not 401', async () => {
+    // What generativelanguage.googleapis.com/v1beta/openai returned for a made-up key (2026-12-02).
+    const body = JSON.stringify([
+      { error: { code: 400, message: 'Please pass a valid API key', status: 'INVALID_ARGUMENT' } },
+    ]);
+    const fetchImpl = vi.fn(
+      async () => new Response(body, { status: 400 }),
+    ) as unknown as typeof fetch;
+    const err = await provider(fetchImpl)
+      .turn(request)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AiUnavailableError);
+    expect((err as Error).message).toBe(
+      'AI provider rejected the API key (400): Please pass a valid API key',
+    );
+    // A 400 is not the model's fault: no other model is tried with the same key.
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes on the provider’s reason for other refusals, never the key or a raw body', async () => {
+    const leaky = JSON.stringify({
+      error: {
+        message: 'Invalid value for key test-key and AIzaSyA1234567890abcdefghijklmnopq\n x',
+      },
+    });
+    const fetchImpl = vi.fn(
+      async () => new Response(leaky, { status: 400 }),
+    ) as unknown as typeof fetch;
+    const message = String(
+      (
+        (await provider(fetchImpl)
+          .turn(request)
+          .catch((e: unknown) => e)) as Error
+      ).message,
+    );
+    expect(message).toMatch(/^AI provider error \(400\): Invalid value for key/);
+    expect(message).not.toContain('test-key');
+    expect(message).not.toContain('AIzaSyA1234567890');
+    // Not JSON: nothing from the body is repeated.
+    const raw = vi.fn(
+      async () => new Response('<html>secret stuff</html>', { status: 400 }),
+    ) as unknown as typeof fetch;
+    await expect(provider(raw).turn(request)).rejects.toThrow(/^AI provider error \(400\)$/);
+    // A 403 keeps its reason too (Google: "Your API key was reported as leaked…").
+    const leaked = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ error: { message: 'Your API key was reported as leaked.' } }),
+          {
+            status: 403,
+          },
+        ),
+    ) as unknown as typeof fetch;
+    await expect(provider(leaked).turn(request)).rejects.toThrow(
+      'AI provider authentication failed (403): Your API key was reported as leaked.',
+    );
+  });
 });
 
 describe('Gemini through the OpenAI-compatible endpoint', () => {
