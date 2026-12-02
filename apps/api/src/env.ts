@@ -47,6 +47,20 @@ export interface Env {
   /** The globe's place names (cities, rivers…); default: the web app's copy. */
   PLACE_NAMES_URL?: string;
   WIKIPEDIA_USER_AGENT?: string;
+  /**
+   * A marked city's boundary, and cities the globe's own names do not have, from OpenStreetMap
+   * (Nominatim). OFF unless "true": the public server's usage policy
+   * (https://operations.osmfoundation.org/policies/nominatim/) allows its use only by the
+   * deliberate decision of whoever runs the app. Off, every marked city is a pin.
+   */
+  CITY_BOUNDARIES_ENABLED?: string;
+  /** Another Nominatim than the public one (self-hosted, or a provider's), without "/search". */
+  NOMINATIM_BASE_URL?: string;
+  /**
+   * Who is asking, as the policy requires: the app's name and how to reach who runs it.
+   * Default: WIKIPEDIA_USER_AGENT.
+   */
+  NOMINATIM_USER_AGENT?: string;
   ALLOWED_ORIGINS?: string;
   PUBLIC_APP_URL?: string;
   INGEST_TOKEN?: string;
@@ -114,6 +128,7 @@ const ConfigSchema = z.object({
   publisherDirectoryUrl: z.string(),
   placeNamesUrl: z.string(),
   wikipediaUserAgent: z.string(),
+  cities: z.object({ enabled: z.boolean(), baseUrl: z.string(), userAgent: z.string() }),
   allowedOrigins: z.array(z.string()),
   publicAppUrl: z.string(),
   ingestToken: z.string().nullable(),
@@ -121,6 +136,19 @@ const ConfigSchema = z.object({
 export type Config = z.infer<typeof ConfigSchema>;
 
 const blank = (v: string | undefined) => (v && v.trim() ? v.trim() : null);
+
+/** OpenStreetMap's own Nominatim: a donated server with a strict usage policy. */
+export const NOMINATIM_PUBLIC_URL = 'https://nominatim.openstreetmap.org';
+
+/** An http(s) address, or null for anything else. */
+function httpUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 export const DEFAULT_GDELT_QUERIES = [
   '(earthquake OR flood OR wildfire OR cyclone OR typhoon OR hurricane OR tsunami) sourcelang:english',
@@ -203,6 +231,10 @@ export function loadConfig(env: Env): Config {
     return v && !foreign ? v : fallback;
   };
   const defaults = DEFAULT_MODELS[provider];
+  const userAgent =
+    blank(env.WIKIPEDIA_USER_AGENT) ??
+    'WorldLens/0.1 (https://github.com/HarveyAll123/worldlens-ai; hackathon project)';
+  const nominatim = httpUrl(blank(env.NOMINATIM_BASE_URL) ?? NOMINATIM_PUBLIC_URL);
   return ConfigSchema.parse({
     paypal: {
       clientId: blank(env.PAYPAL_CLIENT_ID),
@@ -256,9 +288,13 @@ export function loadConfig(env: Env): Config {
     basemapsBaseUrl:
       blank(env.HISTORICAL_BASEMAPS_BASE_URL) ??
       `https://cdn.jsdelivr.net/gh/aourednik/historical-basemaps@${HISTORICAL_BASEMAPS_COMMIT}/geojson/`,
-    wikipediaUserAgent:
-      blank(env.WIKIPEDIA_USER_AGENT) ??
-      'WorldLens/0.1 (https://github.com/HarveyAll123/worldlens-ai; hackathon project)',
+    wikipediaUserAgent: userAgent,
+    cities: {
+      // Opt-in, and only with an address to ask: a base URL that is none switches it off.
+      enabled: blank(env.CITY_BOUNDARIES_ENABLED)?.toLowerCase() === 'true' && !!nominatim,
+      baseUrl: nominatim ?? NOMINATIM_PUBLIC_URL,
+      userAgent: blank(env.NOMINATIM_USER_AGENT) ?? userAgent,
+    },
     allowedOrigins: (blank(env.ALLOWED_ORIGINS) ?? 'http://localhost:5173,http://127.0.0.1:5173')
       .split(',')
       .map((s) => s.trim())

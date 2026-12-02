@@ -7,6 +7,7 @@ export type ProviderName =
   | 'wikipedia'
   | 'wikimedia-commons'
   | 'historical-basemaps'
+  | 'openstreetmap'
   | 'anthropic'
   | 'opencode'
   | 'gemini'

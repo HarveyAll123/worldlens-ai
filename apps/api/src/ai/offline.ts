@@ -71,6 +71,9 @@ class Session {
   }
 }
 
+/** The globe's own city of a name is the one a search found when it lies this close to it. */
+const SAME_CITY_OFFLINE_KM = 50;
+
 const demoTag = (e: { isDemo?: boolean; demo?: boolean }) => (e.isDemo || e.demo ? ' [DEMO]' : '');
 
 function placeAfter(text: string, words: string[]): string | null {
@@ -320,12 +323,22 @@ export async function runOfflineAssistant(
       await s.client('return_to_live', {});
     }
     if (top.lat !== undefined && top.lon !== undefined) {
-      await s.client('fly_to', {
-        lat: top.lat,
-        lon: top.lon,
-        altitude_km: (top.altitude ?? 800_000) / 1000,
-        label: top.title,
-      });
+      // A city is marked — outlined along its boundary, or pinned — and the mark flies there
+      // itself: if the globe's own city of that name is the one found (not a namesake
+      // elsewhere). Anything else, and a city that cannot be marked just now, is flown to.
+      const own =
+        top.type === 'PLACE' && !years.length && resolvePlace(top.title)?.kind === 'place'
+          ? (await ctx.places?.find(top.title, 'city'))?.[0]
+          : undefined;
+      const city = !!own && haversineKm(own.lat, own.lon, top.lat, top.lon) <= SAME_CITY_OFFLINE_KM;
+      const marked = city && (await s.client('highlight_place', { name: top.title, kind: 'city' }));
+      if (!marked)
+        await s.client('fly_to', {
+          lat: top.lat,
+          lon: top.lon,
+          altitude_km: (top.altitude ?? 800_000) / 1000,
+          label: top.title,
+        });
     }
     const eventHit = results.find((r) => r.eventId);
     if (eventHit?.eventId) await s.client('open_event', { event_id: eventHit.eventId });

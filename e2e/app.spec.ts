@@ -286,6 +286,59 @@ test.describe('place names and clusters', () => {
     expect(c.globe).toBeLessThan(c.names);
   });
 
+  test('event titles are on the sharp text layer too, and a click on one opens its event', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    type Title = { id: string; text: string; x: number; y: number; width: number; height: number };
+    const titles = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { __worldlens?: { eventTitles?: () => Title[] } }
+          ).__worldlens?.eventTitles?.() ?? [],
+      );
+    await expect.poll(async () => (await titles()).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    // Let the first view settle: titles are placed again when it has.
+    await page.waitForTimeout(1500);
+    const title = (await titles())[0]!;
+    const globe = (await page.getByTestId('globe').boundingBox())!;
+    const at = {
+      x: globe.x + title.x + title.width / 2,
+      y: globe.y + title.y + title.height / 2,
+    };
+    // Its plate is drawn there, on the canvas over the globe (it used to be a label inside the
+    // 3D picture — soft on a screen with one pixel per CSS pixel): dark and see-through under
+    // the letters, which are opaque.
+    const pixels = await page.evaluate(({ x, y, width, height }) => {
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="place-names"]')!;
+      const k = canvas.width / canvas.clientWidth;
+      const data = canvas
+        .getContext('2d')!
+        .getImageData(
+          Math.round(x * k),
+          Math.round(y * k),
+          Math.round(width * k),
+          Math.round(height * k),
+        ).data;
+      let plate = 0;
+      let letters = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3]! > 250 && data[i]! > 200) letters++;
+        else if (data[i + 3]! > 100 && data[i]! < 60) plate++;
+      }
+      return { plate, letters, total: data.length / 4 };
+    }, title);
+    expect(pixels.plate).toBeGreaterThan(pixels.total * 0.4);
+    expect(pixels.letters).toBeGreaterThan(40);
+    // A click on it opens the event, as a click on its marker does.
+    await page.mouse.click(at.x, at.y);
+    await expect(page.getByTestId('event-title')).toContainText(
+      title.text.replace(/…$/, '').slice(0, 16),
+    );
+  });
+
   test('marking a place: shown, named under the top bar, cleared with ×', async ({ page }) => {
     await openApp(page);
     await page.evaluate(async () => {
@@ -303,6 +356,156 @@ test.describe('place names and clusters', () => {
     await expect(chip).toContainText('river');
     await page.getByTestId('mark-chip-clear').click();
     await expect(chip).toHaveCount(0);
+  });
+
+  test('a marked city: its boundary close up, a pin from far out, gone with ×', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    // The city lookup is answered here — the tests never ask OpenStreetMap. Lyon has limits
+    // (some 10 km across); Depok, a city the globe's own names do not have, comes without.
+    const city = (name: string, lat: number, lon: number, lines: number[][][] | null) => ({
+      status: 'found',
+      city: {
+        name,
+        kind: 'city',
+        lat,
+        lon,
+        region: null,
+        country: null,
+        countryCode: null,
+        osm: 'relation/1',
+        wikidata: null,
+        boundary: lines ? { osm: 'relation/1', lines } : null,
+      },
+      attribution: '© OpenStreetMap contributors',
+    });
+    const asked: string[] = [];
+    await page.route('**/api/geo/city*', (route) => {
+      const name = new URL(route.request().url()).searchParams.get('name') ?? '';
+      asked.push(name);
+      const lyon = [
+        [
+          [4.77, 45.71],
+          [4.9, 45.71],
+          [4.9, 45.81],
+          [4.77, 45.81],
+          [4.77, 45.71],
+        ],
+      ];
+      return route.fulfill({
+        json: name === 'Lyon' ? city('Lyon', 45.76, 4.83, lyon) : city(name, -6.4, 106.82, null),
+      });
+    });
+    await openApp(page);
+    const run = (actions: unknown[]) =>
+      page.evaluate(async (list) => {
+        const url = performance
+          .getEntriesByType('resource')
+          .map((e) => e.name)
+          .find((n) => n.includes('/src/ai/actionExecutor.ts'))!;
+        const ex = (await import(/* @vite-ignore */ url)) as {
+          runActions: (raw: unknown[]) => unknown;
+        };
+        ex.runActions(list);
+      }, actions);
+    /** The camera straight above the marked city, this high. */
+    const above = (lat: number, lon: number, altitudeKm: number) =>
+      page.evaluate(
+        new Function(
+          'view',
+          `return (async () => { ${store} useAppStore.getState().flyTo(view); })()`,
+        ) as (view: unknown) => Promise<void>,
+        { lat, lon, altitudeKm },
+      );
+    type Mark = {
+      name: string;
+      hasLimits: boolean;
+      limits: number;
+      pin: number;
+      pinAt: { x: number; y: number } | null;
+    };
+    /** Opaque white pixels in the pin's head, on the canvas the pin is painted on. */
+    const pinPixels = (at: { x: number; y: number }) =>
+      page.evaluate(({ x, y }) => {
+        const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="place-names"]')!;
+        const k = canvas.width / canvas.clientWidth;
+        // The head's centre is 17 px above the tip, 8 px in radius.
+        const data = canvas
+          .getContext('2d')!
+          .getImageData(
+            Math.round((x - 6) * k),
+            Math.round((y - 23) * k),
+            Math.round(12 * k),
+            Math.round(12 * k),
+          ).data;
+        let white = 0;
+        for (let i = 0; i < data.length; i += 4)
+          if (data[i + 3]! > 200 && data[i]! > 200 && data[i + 1]! > 200) white++;
+        return white;
+      }, at);
+    const mark = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { __worldlens?: { cityMarks?: () => Mark[] } }
+          ).__worldlens?.cityMarks?.()[0] ?? null,
+      );
+
+    // The globe loads after the page: a flight asked for before it is there goes nowhere.
+    await page.waitForFunction(
+      () =>
+        ((
+          window as unknown as {
+            __worldlens?: { diagnostics?: () => { framesRendered: number } };
+          }
+        ).__worldlens?.diagnostics?.().framesRendered ?? 0) > 0,
+      null,
+      { timeout: 60_000 },
+    );
+    await run([{ tool: 'highlight_place', args: { name: 'Lyon', kind: 'city' } }]);
+    const chip = page.getByTestId('mark-chip');
+    await expect(chip).toContainText('Lyon');
+    // The camera frames the limits: they are what is drawn, and OpenStreetMap is credited.
+    await expect
+      .poll(mark, { timeout: 30_000 })
+      .toMatchObject({ name: 'Lyon', hasLimits: true, limits: 1, pin: 0 });
+    expect(asked).toEqual(['Lyon']);
+    await expect(page.locator('.credits')).toContainText('Marked city © OpenStreetMap');
+    // Zoomed out, the limits are a speck: a pin stands there instead…
+    await above(45.76, 4.83, 3000);
+    await expect.poll(mark).toMatchObject({ limits: 0, pin: 1 });
+    // …painted where the city is.
+    expect(await pinPixels((await mark())!.pinAt!)).toBeGreaterThan(20);
+    // …and on the way, some of each: one turns into the other.
+    await above(45.76, 4.83, 390);
+    await expect.poll(async () => (await mark())?.limits ?? 0).toBeGreaterThan(0.05);
+    const mixed = (await mark())!;
+    expect(mixed.limits).toBeLessThan(0.95);
+    expect(mixed.pin).toBeCloseTo(1 - mixed.limits, 5);
+    // Back in: the limits again.
+    await above(45.76, 4.83, 30);
+    await expect.poll(mark).toMatchObject({ limits: 1, pin: 0 });
+
+    // A city without limits is a pin however close — also one found only in OpenStreetMap,
+    // marked where the server says it is.
+    await run([
+      { tool: 'highlight_place', args: { name: 'none', kind: 'any' } },
+      {
+        tool: 'highlight_place',
+        args: { name: 'Depok', kind: 'city', id: 'osm-r14525364', lat: -6.4, lon: 106.82 },
+      },
+    ]);
+    await expect(chip).toContainText('Depok');
+    await expect(chip).toContainText('city');
+    await above(-6.4, 106.82, 20);
+    await expect.poll(mark).toMatchObject({ name: 'Depok', hasLimits: false, limits: 0, pin: 1 });
+    expect(await pinPixels((await mark())!.pinAt!)).toBeGreaterThan(20);
+    // The × on its pill takes the pin away, and the credit with it.
+    await page.getByTestId('mark-chip-clear').click();
+    await expect(chip).toHaveCount(0);
+    await expect.poll(mark).toBeNull();
+    await expect(page.locator('.credits')).not.toContainText('Marked city');
   });
 
   test('a clicked cluster lists its events (news, history, battles) with Zoom in', async ({
@@ -663,5 +866,154 @@ test.describe('provider failures', () => {
     await openApp(page);
     await expect(page.getByTestId('event-list')).toContainText('could not be loaded');
     await expect(page.getByTestId('globe').locator('canvas')).toBeVisible();
+  });
+});
+
+test.describe('touch screens: a tap opens a country; moving the globe does not', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('drags, holds, pinches, the touch that stops a spin and double taps open nothing; a tap does', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    await page.waitForFunction(
+      () =>
+        ((
+          window as unknown as {
+            __worldlens?: { diagnostics?: () => { framesRendered: number } };
+          }
+        ).__worldlens?.diagnostics?.().framesRendered ?? 0) > 0,
+      null,
+      { timeout: 60_000 },
+    );
+    /** The camera straight above a point of the globe, this high (instant: reduced motion). */
+    const above = (lat: number, lon: number, altitudeKm: number) =>
+      page.evaluate(
+        async (view) => {
+          const url = performance
+            .getEntriesByType('resource')
+            .map((e) => e.name)
+            .find((n) => n.includes('/src/state/store.ts'))!;
+          const { useAppStore } = (await import(/* @vite-ignore */ url)) as {
+            useAppStore: { getState: () => { flyTo: (v: unknown) => void } };
+          };
+          useAppStore.getState().flyTo(view);
+        },
+        { lat, lon, altitudeKm },
+      );
+    const altitude = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __worldlens: { diagnostics: () => { cameraAltitudeKm: number } };
+            }
+          ).__worldlens.diagnostics().cameraAltitudeKm,
+      );
+    // Real touches, as a phone sends them.
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd',
+      points: { x: number; y: number }[],
+    ) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map((p, i) => ({ x: p.x, y: p.y, id: i })),
+      });
+    const globe = (await page.getByTestId('globe').boundingBox())!;
+    // Over central Africa: land all round the middle of the screen.
+    const c = {
+      x: Math.round(globe.x + globe.width / 2),
+      y: Math.round(globe.y + globe.height * 0.42),
+    };
+    const country = page.getByTestId('country-name');
+    const reset = async () => {
+      // Let the globe come to rest (a drag leaves it spinning), then put it back.
+      await page.waitForTimeout(1200);
+      await above(2, 22, 6000);
+      await page.waitForTimeout(400);
+    };
+    const nothingOpened = async () => {
+      await page.waitForTimeout(900);
+      await expect(country).toHaveCount(0);
+    };
+    await reset();
+
+    // A drag.
+    await touch('touchStart', [c]);
+    for (let i = 1; i <= 8; i++) {
+      await touch('touchMove', [{ x: c.x + i * 8, y: c.y }]);
+      await page.waitForTimeout(16);
+    }
+    await touch('touchEnd', []);
+    await nothingOpened();
+    await reset();
+
+    // A drag that came back to where it began.
+    await touch('touchStart', [c]);
+    for (const dx of [8, 16, 24, 16, 8, 2]) {
+      await touch('touchMove', [{ x: c.x + dx, y: c.y }]);
+      await page.waitForTimeout(16);
+    }
+    await touch('touchEnd', []);
+    await nothingOpened();
+    await reset();
+
+    // A press held.
+    await touch('touchStart', [c]);
+    await page.waitForTimeout(800);
+    await touch('touchEnd', []);
+    await nothingOpened();
+    await reset();
+
+    // A pinch.
+    await touch('touchStart', [
+      { x: c.x - 30, y: c.y },
+      { x: c.x + 30, y: c.y },
+    ]);
+    for (let i = 1; i <= 6; i++) {
+      await touch('touchMove', [
+        { x: c.x - 30 - i * 6, y: c.y },
+        { x: c.x + 30 + i * 6, y: c.y },
+      ]);
+      await page.waitForTimeout(16);
+    }
+    await touch('touchEnd', []);
+    await nothingOpened();
+    await reset();
+
+    // A flick, then the touch that stops the spinning globe.
+    await touch('touchStart', [c]);
+    for (let i = 1; i <= 4; i++) {
+      await touch('touchMove', [{ x: c.x + i * 30, y: c.y }]);
+      await page.waitForTimeout(8);
+    }
+    await touch('touchEnd', []);
+    await touch('touchStart', [c]);
+    await page.waitForTimeout(40);
+    await touch('touchEnd', []);
+    await nothingOpened();
+    await reset();
+
+    // A double tap zooms in.
+    const before = await altitude();
+    await touch('touchStart', [c]);
+    await page.waitForTimeout(50);
+    await touch('touchEnd', []);
+    await page.waitForTimeout(80);
+    await touch('touchStart', [c]);
+    await page.waitForTimeout(50);
+    await touch('touchEnd', []);
+    await expect.poll(altitude).toBeLessThan(before * 0.6);
+    await nothingOpened();
+    await reset();
+
+    // A tap: the country there, as it was.
+    await touch('touchStart', [c]);
+    await page.waitForTimeout(60);
+    await touch('touchEnd', []);
+    await expect(country).toBeVisible({ timeout: 15_000 });
+    await expect(country).not.toHaveText('');
   });
 });

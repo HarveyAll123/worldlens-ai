@@ -25,6 +25,12 @@ PAYPAL_ENVIRONMENT = "sandbox"
 AI_DAILY_BUDGET_USD = "5"
 AI_REQUESTS_PER_MINUTE = "8"
 GDELT_ENABLED = "true"
+# City boundaries from OpenStreetMap's Nominatim: off unless "true" — your decision, after
+# reading https://operations.osmfoundation.org/policies/nominatim/ (PROVIDERS.md). A Worker
+# runs several isolates, each with its own request limit: with real traffic, point
+# NOMINATIM_BASE_URL at your own Nominatim or a provider's rather than the public server.
+# CITY_BOUNDARIES_ENABLED = "true"
+# NOMINATIM_USER_AGENT = "WorldLens/0.1 (https://your-domain.example; contact@your-domain.example)"
 # Account emails through Brevo (BREVO_API_KEY and MAIL_FROM are secrets).
 MAIL_PROVIDER = "brevo"
 MAIL_FROM_NAME = "WorldLens"

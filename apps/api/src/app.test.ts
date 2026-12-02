@@ -1,7 +1,14 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
-import { MAX_EVENTS_PER_REQUEST, utcMs, type ClientAction } from '@worldlens/shared';
-import { createApp } from './app';
+import {
+  CityLookupSchema,
+  MAX_EVENTS_PER_REQUEST,
+  utcMs,
+  type ClientAction,
+} from '@worldlens/shared';
+import { CityRouteQuery, createApp } from './app';
 import { createDeps } from './deps';
 import type { Env } from './env';
 import {
@@ -16,6 +23,7 @@ import { redactSecrets } from './lib/redact';
 import { classifyDatabaseUrl } from './data/sql';
 import { describeDbError } from './data/postgres';
 import { selectBorderSnapshot, HistoricalBordersProvider } from './providers/borders';
+import { CityBoundaryProvider } from './providers/city-boundaries';
 import { ProviderHealth } from './providers/health';
 import { commonsFileFromUrl } from './providers/wikipedia';
 
@@ -322,6 +330,40 @@ describe('search bar: news since 2000', () => {
 
 describe('offline assistant (no AI key)', () => {
   const tools = (actions: ClientAction[]) => actions.map((a) => a.tool);
+
+  it('a city asked for is marked (its boundary, or a pin) — the mark flies there itself', async () => {
+    // The globe's own place names, as the web app serves them.
+    const names = { v: 1, places: [['c5cv', 'Lyon', 45.77, 4.83, 3, 'c']] };
+    const fetchImpl = (async (input: string | Request) =>
+      String(typeof input === 'string' ? input : input.url).endsWith('/data/places/names.json')
+        ? Response.json(names)
+        : new Response('offline', { status: 503 })) as typeof fetch;
+    const { post } = setup({ fetchImpl });
+    const r = (await post('/api/ai/chat', chat('Lyon'))).body as { actions: ClientAction[] };
+    expect(r.actions).toEqual([
+      { tool: 'highlight_place', args: { name: 'Lyon', kind: 'city', id: 'c5cv' } },
+    ]);
+    // The names cannot be read: it flies there, as it always did.
+    const plain = (await setup().post('/api/ai/chat', chat('Lyon'))).body as {
+      actions: ClientAction[];
+    };
+    expect(tools(plain.actions)).toEqual(['fly_to']);
+  });
+
+  it('a city its search found is marked only if the globe’s own city of that name is that one', async () => {
+    // The globe's only Douglas is in Arizona; the search finds Douglas on the Isle of Man.
+    const names = { v: 1, places: [['c45d', 'Douglas', 31.359, -109.548, 6, 'c']] };
+    const fetchImpl = (async (input: string | Request) =>
+      String(typeof input === 'string' ? input : input.url).endsWith('/data/places/names.json')
+        ? Response.json(names)
+        : new Response('offline', { status: 503 })) as typeof fetch;
+    const { post } = setup({ fetchImpl });
+    const r = (await post('/api/ai/chat', chat('Douglas'))).body as { actions: ClientAction[] };
+    // Nothing is marked in Arizona: the globe flies to the one the search found.
+    expect(tools(r.actions)).not.toContain('highlight_place');
+    const fly = r.actions.find((x) => x.tool === 'fly_to')!;
+    expect((fly.args as { lat: number }).lat).toBeCloseTo(54.15, 1);
+  });
 
   it('"What is happening near Taiwan?" returns to live, flies there and opens a nearby event', async () => {
     const { post } = setup();
@@ -971,5 +1013,202 @@ describe('reading live news on demand (/api/ingest/run)', () => {
     expect(r.status).toBe(202);
     expect(r.body).toMatchObject({ ok: true, started: true });
     expect((await run('/api/ingest/run', 'secret-token')).status).toBe(200);
+  });
+});
+
+describe('a marked city’s limits (/api/geo/city)', () => {
+  const nominatim = (city: string) =>
+    readFileSync(
+      path.join(import.meta.dirname, 'providers', '__fixtures__', 'nominatim', `${city}.json`),
+      'utf8',
+    );
+  /** OpenStreetMap's search, answering from saved replies; anything else is not found. */
+  const world = (o: { down?: boolean } = {}) => {
+    const asked: URL[] = [];
+    const fetchImpl = (async (input: string | Request) => {
+      const url = new URL(typeof input === 'string' ? input : input.url);
+      asked.push(url);
+      if (o.down) return new Response('busy', { status: 503 });
+      const q = (url.searchParams.get('q') ?? '').toLowerCase();
+      const known = ['lyon', 'timbuktu', 'paris'].includes(q);
+      return new Response(known ? nominatim(q) : '[]', { status: 200 });
+    }) as typeof fetch;
+    const cities = new CityBoundaryProvider({
+      enabled: true,
+      baseUrl: 'https://nominatim.test',
+      userAgent: 'WorldLens-test/1.0',
+      fetchImpl,
+      now: () => NOW,
+      minGapMs: 0,
+    });
+    return { asked, cities };
+  };
+  type Answer = {
+    status: string;
+    attribution: string;
+    licence?: string;
+    copyright?: string;
+    city?: { name: string; osm: string; boundary: { osm: string; lines: number[][][] } | null };
+  };
+  const app = (cities: CityBoundaryProvider) => {
+    const deps = createDeps(
+      { GDELT_ENABLED: 'false', CITY_BOUNDARIES_ENABLED: 'true' },
+      { now: () => NOW, cities, fetchImpl: offlineFetch },
+    );
+    const a = createApp(deps);
+    return async (query: string) => {
+      const r = await a.request(`/api/geo/city?${query}`);
+      return { status: r.status, body: (await r.json()) as Answer, headers: r.headers };
+    };
+  };
+
+  it('a city with its boundary, kept for a day; OpenStreetMap is credited', async () => {
+    const { asked, cities } = world();
+    const get = app(cities);
+    const lyon = await get('name=Lyon&lat=45.76&lon=4.83');
+    expect(lyon.status).toBe(200);
+    expect(lyon.body).toMatchObject({
+      status: 'found',
+      attribution: '© OpenStreetMap contributors',
+      licence: 'ODbL 1.0',
+      copyright: 'https://www.openstreetmap.org/copyright',
+      city: { name: 'Lyon', osm: 'relation/120965', boundary: { osm: 'relation/120965' } },
+    });
+    expect(lyon.body.city!.boundary!.lines[0]!.length).toBeGreaterThanOrEqual(4);
+    expect(lyon.headers.get('cache-control')).toBe('public, max-age=86400');
+    // What crosses the network is what the browser checks it against.
+    expect(CityLookupSchema.safeParse(lyon.body).success).toBe(true);
+    // The known place went along, so the right "Paris" comes back: the one in Texas.
+    const paris = await get('name=Paris&lat=33.66&lon=-95.56');
+    expect(paris.body.city).toMatchObject({ osm: 'relation/115357' });
+    expect(asked[1]!.searchParams.get('viewbox')).toBe('-97.56,35.66,-93.56,31.66');
+    // Asked again: answered from memory.
+    await get('name=Lyon&lat=45.76&lon=4.83');
+    expect(asked).toHaveLength(2);
+  });
+
+  it('a city OpenStreetMap has as a point only has no boundary; no such city is "none"', async () => {
+    const get = app(world().cities);
+    const timbuktu = await get('name=Timbuktu');
+    expect(timbuktu.body).toMatchObject({ status: 'found', city: { boundary: null } });
+    const none = await get('name=Atlantis');
+    expect(none.body.status).toBe('none');
+    expect(none.headers.get('cache-control')).toBe('public, max-age=3600');
+  });
+
+  it('cannot look: "unavailable", never cached — and never a guess', async () => {
+    const down = await app(world({ down: true }).cities)('name=Lyon');
+    expect(down.status).toBe(200);
+    expect(down.body.status).toBe('unavailable');
+    expect(down.body.city).toBeUndefined();
+    expect(down.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('is off until whoever runs the app turns it on: then nothing is asked of OpenStreetMap', async () => {
+    const asked: string[] = [];
+    const fetchImpl = (async (input: string | Request) => {
+      asked.push(typeof input === 'string' ? input : input.url);
+      return new Response(nominatim('lyon'), { status: 200 });
+    }) as typeof fetch;
+    // Not set, set to anything but "true", or set with an address that is none: off.
+    for (const env of [
+      {},
+      { CITY_BOUNDARIES_ENABLED: 'false' },
+      { CITY_BOUNDARIES_ENABLED: 'yes' },
+      { CITY_BOUNDARIES_ENABLED: 'true', NOMINATIM_BASE_URL: 'not a url' },
+    ]) {
+      const off = setup({ env, fetchImpl });
+      const r = await off.json<Answer>('/api/geo/city?name=Lyon');
+      expect(r.status).toBe(200);
+      // Said to be off, so the browser neither waits for limits nor asks again.
+      expect(r.body).toMatchObject({ status: 'unavailable', off: true });
+      expect(r.headers.get('cache-control')).toBe('no-store');
+      expect(off.deps.health.get('openstreetmap').state).toBe('unconfigured');
+    }
+    expect(asked).toEqual([]);
+    // Turned on: asked of the server named, as the app named.
+    const on = setup({
+      env: {
+        CITY_BOUNDARIES_ENABLED: 'true',
+        NOMINATIM_BASE_URL: 'https://nominatim.example.org',
+        NOMINATIM_USER_AGENT: 'Example/1.0 (ops@example.org)',
+      },
+      fetchImpl,
+    });
+    expect((await on.json<Answer>('/api/geo/city?name=Lyon')).body.status).toBe('found');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatch(/^https:\/\/nominatim\.example\.org\/search\?q=Lyon&/);
+    expect(on.deps.config.cities.userAgent).toBe('Example/1.0 (ops@example.org)');
+  });
+
+  it('refuses a missing or oversized name and bad coordinates, and limits how often it is asked', async () => {
+    const get = app(world().cities);
+    expect((await get('')).status).toBe(400);
+    expect((await get('name=%20%20')).status).toBe(400);
+    expect((await get(`name=${'x'.repeat(81)}`)).status).toBe(400);
+    expect((await get('name=Lyon&lat=95&lon=4')).status).toBe(400);
+    expect((await get('name=Lyon&lat=abc&lon=4')).status).toBe(400);
+    // A number is digits ("" is not 0), and a place is both of them or neither.
+    expect((await get('name=Lyon&lat=&lon=')).status).toBe(400);
+    expect((await get('name=Lyon&lat=45.76')).status).toBe(400);
+    // Only what can be a place's name goes on to OpenStreetMap: no addresses of the web, no
+    // mark-up, no lists.
+    const { asked, cities } = world();
+    const strict = app(cities);
+    for (const name of [
+      'https://example.org/x',
+      'Lyon<script>',
+      'a@b.c',
+      'Lyon; DROP',
+      'one, two, three, four',
+      'Lyon?x=1',
+    ])
+      expect((await strict(`name=${encodeURIComponent(name)}`)).status, name).toBe(400);
+    expect(asked).toEqual([]);
+    // Names as the world writes them are names.
+    for (const name of [
+      "Saint-Jean-d'Angély",
+      'Washington, D.C.',
+      '東京',
+      'Ürümqi',
+      '6th of October',
+    ])
+      expect((await strict(`name=${encodeURIComponent(name)}`)).status, name).toBe(200);
+    // Twenty a minute from one client (time stands still in this test).
+    const limited = app(world().cities);
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i++) statuses.push((await limited('name=Lyon')).status);
+    expect(statuses.slice(0, 20).every((s) => s === 200)).toBe(true);
+    expect(statuses[20]).toBe(429);
+  });
+
+  it('takes every name a mark can carry: unseen marks dropped, a slash allowed', async () => {
+    const get = app(world().cities);
+    for (const name of ['Granada\u200e', 'Londonderry/Derry'])
+      expect((await get(`name=${encodeURIComponent(name)}`)).status, name).toBe(200);
+    // Every city of the globe's own names (the browser asks by them).
+    const { places } = JSON.parse(
+      readFileSync(
+        path.join(import.meta.dirname, '..', '..', 'web', 'public', 'data', 'places', 'names.json'),
+        'utf8',
+      ),
+    ) as { places: [string, string, number, number, number, string][] };
+    const refused = places
+      .filter((p) => p[5] === 'C' || p[5] === 'c')
+      .map((p) => p[1])
+      .filter((name) => !CityRouteQuery.safeParse({ name }).success);
+    expect(refused).toEqual([]);
+  });
+
+  it('limits one client across requests — also where the app is built anew for each (the Worker)', async () => {
+    const deps = createDeps(
+      { GDELT_ENABLED: 'false', CITY_BOUNDARIES_ENABLED: 'true' },
+      { now: () => NOW, fetchImpl: offlineFetch },
+    );
+    const statuses: number[] = [];
+    // As the Worker does: createApp for every request, with the isolate's dependencies.
+    for (let i = 0; i < 21; i++)
+      statuses.push((await createApp(deps).request('/api/geo/city?name=Lyon')).status);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(1);
   });
 });

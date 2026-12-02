@@ -127,7 +127,7 @@ Without a usable `DATABASE_URL` the API runs from memory; ingested live news and
 ## 4. After deploying
 
 - Update `ALLOWED_ORIGINS`, `PUBLIC_APP_URL` (§1), Google OAuth redirect URI, MapTiler allowed origins, PayPal webhook URL.
-- Add WAF rate limits for `/api/ai/*`, `/api/payments/*`.
+- Add WAF rate limits for `/api/ai/*`, `/api/payments/*` and — with `CITY_BOUNDARIES_ENABLED=true` — `/api/geo/city` (each call for a new city asks OpenStreetMap's Nominatim; PROVIDERS.md).
 - Run through the HACKATHON.md checklist with real sandbox credentials.
 
 ## CI suggestion

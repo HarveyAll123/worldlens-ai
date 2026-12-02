@@ -69,7 +69,7 @@ Local check of the migrations without Neon: `pnpm test:db` (needs PostgreSQL + P
 3. Set secrets: `cd apps/api && npx wrangler secret put PAYPAL_CLIENT_SECRET` (repeat for `PAYPAL_CLIENT_ID`, `PAYPAL_WEBHOOK_ID`, `ANTHROPIC_API_KEY`, `DATABASE_URL`, `INGEST_TOKEN`).
 4. Edit `[vars]` in `wrangler.toml`: `ALLOWED_ORIGINS`, `PUBLIC_APP_URL`.
 5. `npx wrangler deploy`. The cron trigger (`*/15 * * * *`) runs GDELT and RSS in one ingestion.
-6. Recommended: add a Cloudflare WAF rate-limiting rule for `/api/ai/*` and `/api/payments/*` (the in-Worker limiter is per isolate).
+6. Recommended: add a Cloudflare WAF rate-limiting rule for `/api/ai/*` and `/api/payments/*` — and for `/api/geo/city` if you turn city boundaries on (the in-Worker limiter is per isolate).
 
 ## Accounts (sign-in)
 

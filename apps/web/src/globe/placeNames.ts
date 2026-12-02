@@ -11,7 +11,7 @@
  *   marker or title, or a more important name, steps aside until it is clear (namesInTheClear).
  */
 import type { PlaceKindCode, PlaceName } from '@worldlens/shared';
-import type { TextStyle } from './textSprites';
+import { TEXT_FAMILY, textStyle, type TextStyle } from './textSprites';
 
 export interface Rect {
   x: number;
@@ -168,23 +168,31 @@ export function placeText(p: Pick<PlaceName, 'name' | 'kind'>): string {
 
 export function placeFont(kind: PlaceKindCode): string {
   const s = PLACE_STYLE[kind];
-  return `${s.italic ? 'italic ' : ''}400 ${s.size}px "Inter Variable", "Inter", system-ui, sans-serif`;
+  return `${s.italic ? 'italic ' : ''}400 ${s.size}px ${TEXT_FAMILY}`;
 }
 
 const textStyles = new Map<PlaceKindCode, TextStyle>();
-/** How a kind of name is drawn (one object per kind, so drawn names can be cached by it). */
+/**
+ * How a kind of name is drawn (one object per kind, so drawn names can be cached by it). Under
+ * the dark edge, letters need more weight on a screen with few pixels than other text does
+ * (`grade`) — cities most, the quieter names of waters and landforms a little less; names in
+ * capitals — and capital cities, to stay a size above the other cities there — have their
+ * capitals' height on whole pixels, the rest their lowercase letters'.
+ */
 export function placeTextStyle(kind: PlaceKindCode): TextStyle {
   let style = textStyles.get(kind);
   if (!style) {
     const s = PLACE_STYLE[kind];
-    style = {
-      font: placeFont(kind),
+    style = textStyle({
       size: s.size,
+      italic: s.italic,
       fill: s.color,
       halo: HALO,
       haloWidth: 3,
       tracking: s.tracking * s.size,
-    };
+      fit: s.upper || s.dot === 'capital' ? 'cap' : 'x',
+      grade: s.dot ? 200 : 150,
+    });
     textStyles.set(kind, style);
   }
   return style;

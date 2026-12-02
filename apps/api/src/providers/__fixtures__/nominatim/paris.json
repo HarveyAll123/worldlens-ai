@@ -1,0 +1,159 @@
+[
+  {
+    "osm_type": "relation",
+    "osm_id": 7444,
+    "lat": "48.8588897",
+    "lon": "2.3200410",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "suburb",
+    "name": "Paris",
+    "display_name": "Paris, Ile-de-France, Metropolitan France, France",
+    "boundingbox": ["48.8155755", "48.9021560", "2.2241220", "2.4697602"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [2.2241, 48.8542],
+          [2.3445, 48.8156],
+          [2.4697, 48.8356],
+          [2.4112, 48.8339],
+          [2.3844, 48.9022],
+          [2.2241, 48.8542]
+        ]
+      ]
+    },
+    "extratags": {
+      "capital": "yes",
+      "wikidata": "Q90",
+      "population": "2133111",
+      "admin_level": "8"
+    },
+    "namedetails": { "name": "Paris", "name:fr": "Paris" },
+    "address": {
+      "suburb": "Paris",
+      "city_district": "Paris",
+      "city": "Paris",
+      "ISO3166-2-lvl6": "FR-75C",
+      "state": "Ile-de-France",
+      "ISO3166-2-lvl4": "FR-IDF",
+      "region": "Metropolitan France",
+      "country": "France",
+      "country_code": "fr"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 71525,
+    "lat": "48.8534951",
+    "lon": "2.3483915",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "city",
+    "name": "Paris",
+    "display_name": "Paris, Ile-de-France, Metropolitan France, France",
+    "boundingbox": ["48.8155755", "48.9021560", "2.2241220", "2.4697602"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [2.2241, 48.8542],
+          [2.3445, 48.8156],
+          [2.4697, 48.8356],
+          [2.4112, 48.8339],
+          [2.3844, 48.9022],
+          [2.2241, 48.8542]
+        ]
+      ]
+    },
+    "extratags": {
+      "capital": "yes",
+      "wikidata": "Q90",
+      "population": "2165423",
+      "linked_place": "city",
+      "admin_level": "6"
+    },
+    "namedetails": {
+      "name": "Paris",
+      "name:fr": "Paris",
+      "name:en": "Paris",
+      "loc_name": "Paname",
+      "old_name": "Lutèce"
+    },
+    "address": {
+      "city": "Paris",
+      "ISO3166-2-lvl6": "FR-75C",
+      "state": "Ile-de-France",
+      "ISO3166-2-lvl4": "FR-IDF",
+      "region": "Metropolitan France",
+      "country": "France",
+      "country_code": "fr"
+    }
+  },
+  {
+    "osm_type": "relation",
+    "osm_id": 115357,
+    "lat": "33.6617962",
+    "lon": "-95.5555130",
+    "category": "boundary",
+    "type": "administrative",
+    "addresstype": "town",
+    "name": "Paris",
+    "display_name": "Paris, Lamar County, Texas, United States",
+    "boundingbox": ["33.6206314", "33.7383126", "-95.6279045", "-95.4354005"],
+    "geojson": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [-95.6279, 33.6601],
+          [-95.5651, 33.6206],
+          [-95.4354, 33.6383],
+          [-95.4885, 33.6485],
+          [-95.5102, 33.6867],
+          [-95.488, 33.7063],
+          [-95.5391, 33.6827],
+          [-95.5452, 33.738],
+          [-95.5949, 33.7336],
+          [-95.5892, 33.6858],
+          [-95.6279, 33.6601]
+        ],
+        [
+          [-95.5897, 33.7283],
+          [-95.592, 33.7304],
+          [-95.5897, 33.7303],
+          [-95.5897, 33.7283]
+        ],
+        [
+          [-95.5699, 33.6867],
+          [-95.5677, 33.7223],
+          [-95.5568, 33.6943],
+          [-95.5699, 33.6867]
+        ],
+        [
+          [-95.5154, 33.6877],
+          [-95.515, 33.6889],
+          [-95.5111, 33.6915],
+          [-95.5109, 33.6912],
+          [-95.5154, 33.6877]
+        ]
+      ]
+    },
+    "extratags": {
+      "capital": "6",
+      "wikidata": "Q830149",
+      "population": "24476",
+      "border_type": "city",
+      "linked_place": "town",
+      "admin_level": "8"
+    },
+    "namedetails": { "name": "Paris", "name:en": "Paris" },
+    "address": {
+      "town": "Paris",
+      "county": "Lamar County",
+      "state": "Texas",
+      "ISO3166-2-lvl4": "US-TX",
+      "country": "United States",
+      "country_code": "us"
+    }
+  }
+]

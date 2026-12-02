@@ -275,6 +275,23 @@ const names = (...candidates: (string | null)[]): [string, string | undefined] |
 };
 const withAlt = (e: Entry, alt: string | undefined): Entry => (alt ? [...e, alt] : e);
 
+/**
+ * Former names Natural Earth gives a city that now mean another place first, so that a search
+ * for them finds that place, not the city: Vila Bela da Santíssima Trindade was called Mato
+ * Grosso from 1835 to 1978, but "Mato Grosso" is the state (on this map, the Mato Grosso Plateau).
+ */
+const NOW_ANOTHER_PLACE: Record<string, string[]> = { 'Santissima Trindade': ['Mato Grosso'] };
+const cityAlt = (name: string | null, alt: string | null): string | null => {
+  const dropped = name ? NOW_ANOTHER_PLACE[name] : undefined;
+  if (!alt || !dropped) return alt;
+  return (
+    alt
+      .split('|')
+      .filter((a) => !dropped.includes(a))
+      .join('|') || null
+  );
+};
+
 interface River {
   name: string;
   alt: string | undefined;
@@ -298,7 +315,8 @@ async function main() {
   // Cities: capitals and populated places (no scientific or meteorological stations).
   for (const f of await load('ne_10m_populated_places_simple.geojson')) {
     const cls = str(prop(f, 'featurecla')) ?? '';
-    const named = names(str(prop(f, 'name')), str(prop(f, 'namealt')));
+    const name = str(prop(f, 'name'));
+    const named = names(name, cityAlt(name, str(prop(f, 'namealt'))));
     const zoom = num(prop(f, 'min_zoom'));
     const lat = num(prop(f, 'latitude'));
     const lon = num(prop(f, 'longitude'));

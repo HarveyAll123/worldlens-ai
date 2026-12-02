@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { utcMs } from '@worldlens/shared';
 import type { AccountUser } from '../lib/account';
 import { useAccount } from '../state/account';
 import { useAppStore } from '../state/store';
 import { actionLabel } from './actionLabels';
-import { placeNamesQuery, placeShapesQuery } from '../hooks/useData';
+import { cityLimitsQuery, placeNamesQuery, placeShapesQuery } from '../hooks/useData';
+import { noteGlobeInput } from '../lib/viewOwner';
 import { queryClient } from '../lib/queryClient';
 import {
   goToTourStep,
@@ -279,10 +280,229 @@ describe('marking a place (highlight_place)', () => {
     ]);
     expect(useAppStore.getState().flyRequest).toMatchObject({ lat: 15, lon: 32 });
     // By name when no id came (the browser finds it the same way).
+    queryClient.setQueryData(PARIS.queryKey, null);
     await markPlace({ name: 'Paris' });
     // Several stay marked, each with its own × (the newest last).
     expect(useAppStore.getState().placeMarks.map((m) => m.id)).toEqual(['r1', 'C1']);
     runActions([{ tool: 'highlight_place', args: { name: 'none', kind: 'any' } }]);
     expect(useAppStore.getState().placeMarks).toEqual([]);
+  });
+});
+
+const PARIS = cityLimitsQuery({ name: 'Paris', lat: 48.87, lon: 2.33 });
+/** Paris proper, roughly: 18 km by 9 km. */
+const PARIS_LIMITS = [
+  [
+    [2.22, 48.82],
+    [2.47, 48.82],
+    [2.47, 48.9],
+    [2.22, 48.9],
+    [2.22, 48.82],
+  ],
+];
+
+describe('marking a city (highlight_place)', () => {
+  beforeEach(() => {
+    queryClient.clear();
+    queryClient.setQueryData(placeNamesQuery.queryKey, [
+      { id: 'C1', name: 'Paris', lat: 48.87, lon: 2.33, minZoom: 1.7, kind: 'C' as const },
+    ]);
+    useAppStore.getState().clearPlaceMarks(null);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  /** The API's answer for a city's limits, given once "release" is called. */
+  const answerLater = (rings: number[][][] | null) => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fetchMock = vi.fn(async (_url: string) => {
+      await gate;
+      const body = rings
+        ? {
+            status: 'found',
+            city: {
+              name: 'Paris',
+              kind: 'city',
+              lat: 48.85,
+              lon: 2.35,
+              region: 'Ile-de-France',
+              country: 'France',
+              countryCode: 'fr',
+              osm: 'relation/71525',
+              wikidata: 'Q90',
+              boundary: { osm: 'relation/71525', lines: rings },
+            },
+          }
+        : { status: 'none' };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return { release: () => release(), fetchMock };
+  };
+
+  it('with its limits known, the camera flies once, to the view that frames them', async () => {
+    queryClient.setQueryData(PARIS.queryKey, PARIS_LIMITS);
+    await markPlace({ name: 'Paris', kind: 'city', id: 'C1' });
+    expect(useAppStore.getState().placeMarks).toMatchObject([{ id: 'C1', kind: 'C' }]);
+    const fly = useAppStore.getState().flyRequest!;
+    expect(fly.lat).toBeCloseTo(48.86, 2);
+    expect(fly.lon).toBeCloseTo(2.345, 3);
+    expect(fly.altitudeKm).toBeLessThan(45);
+  });
+
+  it('without limits it is a pin, seen from the height a city is seen from', async () => {
+    queryClient.setQueryData(PARIS.queryKey, null);
+    await markPlace({ name: 'Paris', kind: 'city', id: 'C1' });
+    expect(useAppStore.getState().flyRequest).toMatchObject({
+      lat: 48.87,
+      lon: 2.33,
+      altitudeKm: 350,
+    });
+  });
+
+  it('a city that is not among the globe’s own names is marked where the server found it', async () => {
+    const bogor = { name: 'Bogor', kind: 'city', id: 'osm-r14745927', lat: -6.59, lon: 106.79 };
+    queryClient.setQueryData(cityLimitsQuery(bogor).queryKey, null);
+    const { applied, rejected } = runActions([{ tool: 'highlight_place', args: bogor }]);
+    expect({ applied, rejected }).toEqual({ applied: 1, rejected: [] });
+    await vi.waitFor(() => expect(useAppStore.getState().flyRequest?.lat).toBe(-6.59));
+    expect(useAppStore.getState().placeMarks).toEqual([
+      { id: 'osm-r14745927', name: 'Bogor', kind: 'c', lat: -6.59, lon: 106.79 },
+    ]);
+    // Without coordinates a name the globe does not have marks nothing.
+    await markPlace({ name: 'Depok', kind: 'city' });
+    expect(useAppStore.getState().placeMarks).toHaveLength(1);
+    expect(useAppStore.getState().announcement).toBe('No place named Depok on the map');
+    // Nor is a city of OpenStreetMap that came without its place looked up by its name among
+    // the globe's own: "Paris" there is another city.
+    await markPlace({ name: 'Paris', kind: 'city', id: 'osm-r115357' });
+    expect(useAppStore.getState().placeMarks).toHaveLength(1);
+    expect(useAppStore.getState().announcement).toBe('No place named Paris on the map');
+    // Coordinates outside the globe are refused before anything is marked.
+    expect(
+      runActions([{ tool: 'highlight_place', args: { name: 'X', lat: 123, lon: 0 } }]).rejected,
+    ).toHaveLength(1);
+  });
+
+  it('limits that come after the camera set off are framed then — if the view was left alone', async () => {
+    vi.useFakeTimers();
+    const api = answerLater(PARIS_LIMITS);
+    const marking = markPlace({ name: 'Paris', kind: 'city', id: 'C1' });
+    // The camera waits a moment for them, then goes to the city as a pin.
+    await vi.advanceTimersByTimeAsync(1300);
+    await marking;
+    expect(api.fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(api.fetchMock.mock.calls[0]![0])).toContain(
+      '/api/geo/city?name=Paris&lat=48.8700',
+    );
+    const first = useAppStore.getState().flyRequest!;
+    expect(first.altitudeKm).toBe(350);
+    api.release();
+    await vi.advanceTimersByTimeAsync(50);
+    const second = useAppStore.getState().flyRequest!;
+    expect(second.seq).toBeGreaterThan(first.seq);
+    expect(second.altitudeKm).toBeLessThan(45);
+  });
+
+  it('…and never behind the user’s back: not once they touched the globe, flew elsewhere or cleared the mark', async () => {
+    for (const takeOver of [
+      () => noteGlobeInput(),
+      () => useAppStore.getState().flyTo({ lat: 0, lon: 0, altitudeKm: 5000 }),
+      () => useAppStore.getState().clearPlaceMarks('C1'),
+    ]) {
+      vi.useFakeTimers();
+      queryClient.removeQueries({ queryKey: PARIS.queryKey });
+      useAppStore.getState().clearPlaceMarks(null);
+      const api = answerLater(PARIS_LIMITS);
+      const marking = markPlace({ name: 'Paris', kind: 'city', id: 'C1' });
+      await vi.advanceTimersByTimeAsync(1300);
+      await marking;
+      takeOver();
+      const before = useAppStore.getState().flyRequest;
+      api.release();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(useAppStore.getState().flyRequest).toBe(before);
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('with the lookup switched off on the server, a city is a pin at once: no wait, no second try', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      async () => new Response('{"status":"unavailable","off":true}', { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const marking = markPlace({ name: 'Paris', kind: 'city', id: 'C1' });
+    // No timer has to run out: the answer is "no limits", straight away.
+    await vi.advanceTimersByTimeAsync(20);
+    await marking;
+    expect(useAppStore.getState().flyRequest).toMatchObject({ lat: 48.87, altitudeKm: 350 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(queryClient.getQueryState(PARIS.queryKey)).toMatchObject({
+      status: 'success',
+      data: null,
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a lookup that could not be made leaves the pin, and is not remembered as "no limits"', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => new Response('{"status":"unavailable"}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const marking = markPlace({ name: 'Paris', kind: 'city', id: 'C1' });
+    // The answer is an answer: the camera sets off at once, and it is not asked again now…
+    await vi.advanceTimersByTimeAsync(20);
+    await marking;
+    expect(useAppStore.getState().flyRequest!.altitudeKm).toBe(350);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // …but it is not "no limits" either: the next mark of the city asks again.
+    expect(queryClient.getQueryData(PARIS.queryKey)).toBeUndefined();
+    expect(queryClient.getQueryState(PARIS.queryKey)?.status).toBe('error');
+    // A request that failed on the way is tried once more.
+    queryClient.removeQueries({ queryKey: PARIS.queryKey });
+    const broken = vi.fn(async () => {
+      throw new TypeError('network');
+    });
+    vi.stubGlobal('fetch', broken);
+    const again = markPlace({ name: 'Paris', kind: 'city', id: 'C1' });
+    await vi.advanceTimersByTimeAsync(3000);
+    await again;
+    expect(broken).toHaveBeenCalledTimes(2);
+  });
+
+  it('the same place twice in one answer is one mark, seen as one', async () => {
+    queryClient.setQueryData(PARIS.queryKey, null);
+    runActions([
+      { tool: 'highlight_place', args: { name: 'Paris', kind: 'city', id: 'C1' } },
+      { tool: 'highlight_place', args: { name: 'Paris', kind: 'city', id: 'C1' } },
+    ]);
+    await vi.waitFor(() => expect(useAppStore.getState().flyRequest?.lat).toBe(48.87));
+    expect(useAppStore.getState().placeMarks).toHaveLength(1);
+    // From the height a city is seen from — not "several cities", framed from 30 km.
+    expect(useAppStore.getState().flyRequest!.altitudeKm).toBe(350);
+    expect(useAppStore.getState().announcement).toBe('Marked Paris');
+  });
+
+  it('a flight asked for while the camera waits for the limits is the later word', async () => {
+    vi.useFakeTimers();
+    const api = answerLater(PARIS_LIMITS);
+    const marking = markPlace({ name: 'Paris', kind: 'city', id: 'C1' });
+    await vi.advanceTimersByTimeAsync(300);
+    // Meanwhile the user opens an event elsewhere (or a later mark flies).
+    useAppStore.getState().flyTo({ lat: 10, lon: 20, altitudeKm: 800 });
+    const theirs = useAppStore.getState().flyRequest;
+    await vi.advanceTimersByTimeAsync(1000);
+    await marking;
+    api.release();
+    await vi.advanceTimersByTimeAsync(50);
+    // Paris is marked; the camera stays where the user sent it, now and when the limits come.
+    expect(useAppStore.getState().placeMarks.map((m) => m.id)).toEqual(['C1']);
+    expect(useAppStore.getState().flyRequest).toBe(theirs);
+    expect(useAppStore.getState().announcement).toBe('Marked Paris');
   });
 });

@@ -33,6 +33,11 @@ describe('place names', () => {
     expect(top('Mississippi', 'river')).toMatchObject({ kind: 'r' });
     expect(findPlaceNames(places, 'Atlantis')).toEqual([]);
     expect(findPlaceNames(places, 'Paris', 'river')).toEqual([]);
+    // Another name a place goes by finds it ("Gor'kiy" was Nizhny Novgorod), but not a former name
+    // that now means another place first: Mato Grosso is the state, not the town it once named.
+    expect(top("Gor'kiy")).toMatchObject({ name: 'Nizhny Novgorod' });
+    expect(top('Mato Grosso')).toMatchObject({ name: 'Mato Grosso Plateau' });
+    expect(top('Vila Bela da Santissima Trindade')).toMatchObject({ name: 'Santissima Trindade' });
   });
 
   it('labels sit where the place is', () => {
