@@ -26,6 +26,17 @@ for (const [name, width, height] of WIDTHS) {
     await expect(page.getByTestId('temporal-navigator')).toBeVisible();
     await expect(page.getByTestId('live-status')).toBeVisible();
     await expect(page.getByTestId('open-assistant')).toBeVisible();
+    // The compass: under the top bar on the right, clear of it, of the card and of the timeline.
+    const compass = (await page.getByTestId('compass').boundingBox())!;
+    const header = (await page.locator('header').boundingBox())!;
+    const dock = (await page.getByTestId('temporal-navigator').boundingBox())!;
+    expect(compass.x + compass.width).toBeLessThanOrEqual(width);
+    expect(compass.y).toBeGreaterThanOrEqual(header.y + header.height);
+    expect(compass.y + compass.height).toBeLessThanOrEqual(dock.y);
+    if (!mobile) {
+      const card = (await page.getByTestId('context-panel').boundingBox())!;
+      expect(compass.x + compass.width).toBeLessThanOrEqual(card.x);
+    }
     // Hour then Day: Day zooms in while LIVE (it used to fall back to the 1800–now overview), and
     // tick labels neither overlap nor run off the track (they piled up on phones).
     const zoom = page.getByRole('group', { name: 'Time resolution' });

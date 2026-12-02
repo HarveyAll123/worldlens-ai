@@ -1,0 +1,26 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "worldlens-test-api",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "WORLDLENS_E2E=1", "GDELT_ENABLED=false", "PAST_NEWS_ENABLED=false", "WORLDLENS_TEST_PAYPAL_MOCK=1",
+        "ANTHROPIC_API_KEY=", "GEMINI_API_KEY=", "DATABASE_URL=", "API_PORT=8797",
+        "PUBLIC_APP_URL=http://127.0.0.1:5183", "ALLOWED_ORIGINS=http://127.0.0.1:5183,http://localhost:5183",
+        "HISTORICAL_BASEMAPS_BASE_URL=http://127.0.0.1:5183/vendor/historical-basemaps/",
+        "pnpm", "--dir", "/Users/harvey/Documents/3D_Globe", "--filter", "@worldlens/api", "start:node"
+      ],
+      "port": 8797
+    },
+    {
+      "name": "worldlens-test-web",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "VITE_API_PROXY=http://127.0.0.1:8797",
+        "pnpm", "--dir", "/Users/harvey/Documents/3D_Globe", "--filter", "@worldlens/web", "exec", "vite", "--port", "5183", "--strictPort", "--host", "127.0.0.1"
+      ],
+      "port": 5183
+    }
+  ]
+}

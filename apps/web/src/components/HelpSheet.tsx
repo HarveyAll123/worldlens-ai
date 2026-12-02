@@ -11,12 +11,20 @@ const KEYS: Array<{ label: string; keys: string[] }> = [
   { label: 'Coarser / finer resolution', keys: ['PgUp', 'PgDn'] },
   { label: 'Jump to 1800 / Live', keys: ['Home', 'End'] },
   { label: 'Zoom resolution', keys: ['+', '−'] },
+  { label: 'Face north', keys: ['N'] },
+  { label: 'Switch 2D / 3D', keys: ['O'] },
+  { label: 'Look straight down (2D)', keys: ['U'] },
+  { label: 'North up and straight down', keys: ['R'] },
+  { label: 'Turn / tilt (compass focused)', keys: ['←/→', '↑/↓'] },
   { label: 'Developer diagnostics', keys: ['Shift', 'D'] },
   { label: 'Close a panel or popover', keys: ['Esc'] },
 ];
 
 const TIPS = [
   'Globe: drag to turn; scroll, pinch or double-tap to zoom. A tap on land opens that country.',
+  'Mouse: Ctrl + drag or the middle button tilts and turns; Shift + wheel tilts.',
+  'Touchpad: swipe with two fingers to move, pinch to zoom, Shift + swipe to tilt and turn. Settings › Scrolling can make a swipe zoom instead.',
+  'Compass (top right): click to face north, then to switch 2D / 3D; drag it to turn and tilt. Touch screens: two fingers up or down tilt, a twist turns.',
   'Drag the timeline to scrub; scroll or swipe to step; pinch or ⌘/Ctrl+scroll to zoom.',
   'Click a marker or an event row to open it. Country names in search open their borders of the day.',
   'Ask AI can fly the camera, set the date and open events — every action is validated first.',

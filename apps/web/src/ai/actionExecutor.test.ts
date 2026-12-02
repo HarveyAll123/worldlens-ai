@@ -142,6 +142,32 @@ describe('relative camera moves (zoom, pan)', () => {
       altitudeKm: 300,
     });
   });
+
+  it('turns and tilts the view as the compass does, after a flight asked for with it', () => {
+    useAppStore.setState({ camera: { ...here, bbox: null }, viewRequest: null });
+    runActions([
+      { tool: 'fly_to', args: { lat: 46.5, lon: 10, altitude_km: 400 } },
+      { tool: 'set_view', args: { perspective: '3d', face_north: true } },
+    ]);
+    const s = useAppStore.getState();
+    expect(s.flyRequest).toMatchObject({ lat: 46.5, lon: 10, altitudeKm: 400 });
+    // Asked for after the flight: the globe makes it where the flight arrives.
+    expect(s.viewRequest).toMatchObject({ perspective: '3d', north: true });
+    expect(s.viewRequest!.seq).toBeGreaterThan(s.flyRequest!.seq);
+    runActions([{ tool: 'set_view', args: { turn_degrees: -45 } }]);
+    expect(useAppStore.getState().viewRequest).toEqual({
+      turnDeg: -45,
+      seq: expect.any(Number),
+    });
+  });
+
+  it('says what it did to the view', () => {
+    expect(actionLabel({ tool: 'set_view', args: { perspective: '3d' } })).toBe('3D view');
+    expect(actionLabel({ tool: 'set_view', args: { perspective: '2d', face_north: true } })).toBe(
+      '2D view, north up',
+    );
+    expect(actionLabel({ tool: 'set_view', args: { turn_degrees: -90 } })).toBe('Turned 90° left');
+  });
 });
 
 describe('the assistant changes settings and opens panels — the account only to point', () => {
@@ -171,6 +197,7 @@ describe('the assistant changes settings and opens panels — the account only t
       dayNight: false,
       nightLights: false,
       diagnosticsOpen: false,
+      scrolling: 'auto',
       aiAgent: true,
       timelinePlaying: false,
       timelineSpeed: 1,
@@ -187,6 +214,8 @@ describe('the assistant changes settings and opens panels — the account only t
     s = useAppStore.getState();
     expect(s.dayNight).toBe(false);
     expect(s.diagnosticsOpen).toBe(true);
+    runActions([{ tool: 'set_display', args: { scrolling: 'zoom' } }]);
+    expect(useAppStore.getState().scrolling).toBe('zoom');
   });
 
   it('account panels: a guest gets sign-in; an account opens at the section, marked', () => {
@@ -246,6 +275,7 @@ describe('the assistant changes settings and opens panels — the account only t
     expect(label({ tool: 'set_display', args: { quality: 'high', night: false } })).toBe(
       'Graphics HIGH · Night time off',
     );
+    expect(label({ tool: 'set_display', args: { scrolling: 'move' } })).toBe('Scrolling Move');
     expect(
       label({ tool: 'open_panel', args: { panel: 'account', section: 'delete_account' } }),
     ).toBe('Opened Account settings · Delete account');

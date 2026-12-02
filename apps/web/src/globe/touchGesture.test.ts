@@ -101,3 +101,18 @@ describe('a tap on the globe, and everything else a finger does', () => {
     expect(new TouchGesture().click(0, 0, 0)).toBe('click');
   });
 });
+
+describe('fingers on the globe (Safari reports their pinch as gesture events too)', () => {
+  it('fingers down are touching; a mouse button is not; lifted, nothing is', () => {
+    const g = new TouchGesture();
+    expect(g.touching()).toBe(false);
+    g.pointerDown(1, 'touch', 0, 0, 0, false, true);
+    g.pointerDown(2, 'touch', 50, 0, 5, false, false);
+    expect(g.touching()).toBe(true);
+    g.pointerUp(1);
+    g.pointerUp(2);
+    expect(g.touching()).toBe(false);
+    g.pointerDown(3, 'mouse', 0, 0, 100, false, true);
+    expect(g.touching()).toBe(false);
+  });
+});
