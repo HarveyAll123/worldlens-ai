@@ -9,7 +9,9 @@ services:
     region: singapore
     # NODE_ENV=development: the dev tools the server runs with (tsx) are installed too.
     buildCommand: NODE_ENV=development npx --yes pnpm@10.28.0 install --frozen-lockfile
-    startCommand: node_modules/.bin/tsx apps/api/src/node-server.ts
+    # Node loads tsx itself: one process instead of the tsx launcher plus the server (about 50 MB
+    # less of the free plan's 512 MB).
+    startCommand: node --import tsx apps/api/src/node-server.ts
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:

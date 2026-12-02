@@ -9,6 +9,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { FetchLike } from '../lib/http';
 import { redactSecrets } from '../lib/redact';
+import { RELAY_COLO_HEADER } from '../lib/gemini-relay';
 import {
   AiUnavailableError,
   type AiProvider,
@@ -186,8 +187,12 @@ export function providerMessage(body: string, apiKey: string): string {
   try {
     const parsed = JSON.parse(body) as unknown;
     const first = (Array.isArray(parsed) ? parsed[0] : parsed) as
-      { error?: { message?: unknown } } | undefined;
-    if (typeof first?.error?.message === 'string') message = first.error.message;
+      { error?: { message?: unknown } | string; message?: unknown } | undefined;
+    // Google: {"error":{"message"}}; the site's own relay and API: {"error":"CODE","message"}.
+    if (typeof first?.error === 'object' && typeof first.error?.message === 'string')
+      message = first.error.message;
+    else if (typeof first?.error === 'string' && typeof first.message === 'string')
+      message = first.message;
   } catch {
     /* not JSON */
   }
@@ -279,15 +284,35 @@ export class OpenAiCompatibleProvider implements AiProvider {
         'AI provider rate limit reached',
         retryAfterMs(await res.text().catch(() => '')),
       );
-    if (res.status === 404 || res.status >= 500)
+    if (res.status === 404) {
+      // WorldLens's own "No such endpoint": AI_BASE_URL points at the site, but its Worker has
+      // no Gemini relay (not deployed yet) — no model will fix that, so say what will.
+      if (/"No such endpoint"/.test(await res.text().catch(() => '')))
+        throw new AiUnavailableError(
+          "AI relay not found: the site's Worker does not relay Gemini yet (deploy it: pnpm deploy:free), or AI_BASE_URL is wrong",
+        );
+      throw new RetryableError(`AI provider busy or model unavailable (${res.status})`);
+    }
+    if (res.status >= 500)
       throw new RetryableError(`AI provider busy or model unavailable (${res.status})`);
     if (!res.ok) {
       const said = providerMessage(await res.text().catch(() => ''), this.opts.apiKey);
+      // Through the site's relay: which Cloudflare data centre the call left from (Google
+      // judges the caller's location by it).
+      const colo = res.headers
+        .get(RELAY_COLO_HEADER)
+        ?.replace(/[^A-Za-z0-9]/g, '')
+        .slice(0, 8);
+      const via = colo ? ` [relayed via Cloudflare ${colo}]` : '';
       // Google answers a wrong, deleted or expired key with 400 "Please pass a valid API key"
       // (not 401): say so plainly — "AI provider error (400)" sent people looking elsewhere.
       if (/\bapi[ _-]?key\b/i.test(said))
-        throw new AiUnavailableError(`AI provider rejected the API key (${res.status}): ${said}`);
-      throw new AiUnavailableError(`AI provider error (${res.status})${said ? `: ${said}` : ''}`);
+        throw new AiUnavailableError(
+          `AI provider rejected the API key (${res.status}): ${said}${via}`,
+        );
+      throw new AiUnavailableError(
+        `AI provider error (${res.status})${said ? `: ${said}` : ''}${via}`,
+      );
     }
 
     let data: OpenAiResponse;

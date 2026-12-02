@@ -205,7 +205,10 @@ export class GdeltFilesProvider {
     private readonly fetchImpl: FetchLike = fetch,
     private readonly opts: { windowHours: number; maxNewFilesPerRun: number } = {
       windowHours: GDELT_FILES_WINDOW_HOURS,
-      maxNewFilesPerRun: 6,
+      // Each file is read whole (a 4–7 MB zip, a 10–22 MB CSV, its decoded text): three a run
+      // keeps a refresh's passing peak well inside a 512 MB server; the newest come first, so
+      // only the backfill of older hours after a restart is slower.
+      maxNewFilesPerRun: 3,
     },
   ) {}
 
@@ -258,6 +261,10 @@ export class GdeltFilesProvider {
     if (res.status === 404) return []; // GDELT occasionally skips a slot
     if (!res.ok) throw new UpstreamError(`gdelt: ${stamp} HTTP ${res.status}`, 'gdelt', res.status);
     const csv = await unzipFirst(new Uint8Array(await res.arrayBuffer()));
-    return parseGkg(new TextDecoder('utf-8').decode(csv), match);
+    // structuredClone: the parsed fields are slices of the whole decoded file (19–46 MB as a
+    // two-byte string), and a slice keeps its parent alive — every article kept from a slot
+    // used to keep that slot's entire file in memory for up to three days (the live window).
+    // Copies own their characters, so the file is freed as soon as this returns.
+    return structuredClone(parseGkg(new TextDecoder('utf-8').decode(csv), match));
   }
 }
