@@ -19,7 +19,13 @@ export default {
     const url = new URL(request.url);
     // The backend's Gemini calls, passed on from Cloudflare's network: Google refuses some
     // server locations ("User location is not supported"), Render's included.
-    if (url.pathname.startsWith(GEMINI_RELAY_PATH)) return relayGemini(request, env.PROXY_SECRET);
+    if (url.pathname.startsWith(GEMINI_RELAY_PATH))
+      return relayGemini(
+        request,
+        env.PROXY_SECRET,
+        undefined,
+        request.cf?.colo as string | undefined,
+      );
     const target = new URL(url.pathname + url.search, env.API_ORIGIN);
     const headers = new Headers(request.headers);
     headers.delete('host');

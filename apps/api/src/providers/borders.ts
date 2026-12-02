@@ -36,7 +36,9 @@ export const SNAPSHOT_TOLERANCE_YEARS = 5;
 
 const FeatureSchema = z.object({
   properties: z.record(z.string(), z.unknown()).nullable(),
-  geometry: z.union([PolygonSchema, MultiPolygonSchema]).nullable(),
+  // By `type`: a plain union tried Polygon first over every MultiPolygon's whole coordinate
+  // tree (nearly all features are MultiPolygons), roughly doubling a snapshot's parse memory.
+  geometry: z.discriminatedUnion('type', [PolygonSchema, MultiPolygonSchema]).nullable(),
 });
 const CollectionSchema = z.object({ features: z.array(z.unknown()) });
 
@@ -113,6 +115,12 @@ export type BorderDetail = keyof typeof TOLERANCES;
 export class HistoricalBordersProvider {
   private cache = new TtlCache<BorderFeature[]>(40);
   private flight = new SingleFlight<BorderFeature[]>();
+  /**
+   * Snapshots load one at a time: each is a 1–2 MB GeoJSON parsed in full (tens of MB while it
+   * is being simplified), and a burst of different years or details at once — the AI comparing
+   * dates, a visitor's timeline — took a 512 MB server past its limit.
+   */
+  private gate: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly baseUrl: string,
@@ -126,35 +134,53 @@ export class HistoricalBordersProvider {
     const key = `basemap:${year}:${detail}`;
     const hit = this.cache.get(key);
     if (hit) return hit;
-    return this.flight.run(key, async () => {
-      const r2Key = `historical-basemaps/${year}-${detail}.json`;
-      if (this.r2) {
-        const obj = await this.r2.get(r2Key).catch(() => null);
-        if (obj) {
-          const features = (await obj.json()) as BorderFeature[];
-          this.cache.set(key, features, 24 * 3_600_000);
-          return features;
-        }
-      }
-      try {
-        const raw = await fetchJson(`${this.baseUrl}world_${year}.geojson`, {
-          provider: 'historical-basemaps',
-          timeoutMs: 15000,
-          retries: 1,
-          fetchImpl: this.fetchImpl,
-        });
-        const features = this.process(raw, TOLERANCES[detail]);
-        this.health.ok('historical-basemaps');
-        this.cache.set(key, features, 24 * 3_600_000);
-        if (this.r2) await this.r2.put(r2Key, JSON.stringify(features)).catch(() => undefined);
-        return features;
-      } catch (err) {
-        this.health.fail('historical-basemaps', err);
-        const stale = this.cache.getStale(key);
-        if (stale) return stale;
-        throw err;
-      }
+    return this.flight.run(key, () => {
+      const run = this.gate.then(() => this.load(key, year, detail));
+      // A download that stalls after its headers (the body read has no deadline) holds the
+      // queue for a minute at most; the next load then goes ahead.
+      const minute = new Promise((resolve) => {
+        const t = setTimeout(resolve, 60_000) as unknown as { unref?: () => void };
+        t.unref?.();
+      });
+      this.gate = Promise.race([run, minute]).then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
     });
+  }
+
+  private async load(key: string, year: number, detail: BorderDetail): Promise<BorderFeature[]> {
+    // Another request may have loaded it while this one waited its turn.
+    const ready = this.cache.get(key);
+    if (ready) return ready;
+    const r2Key = `historical-basemaps/${year}-${detail}.json`;
+    if (this.r2) {
+      const obj = await this.r2.get(r2Key).catch(() => null);
+      if (obj) {
+        const features = (await obj.json()) as BorderFeature[];
+        this.cache.set(key, features, 24 * 3_600_000);
+        return features;
+      }
+    }
+    try {
+      const raw = await fetchJson(`${this.baseUrl}world_${year}.geojson`, {
+        provider: 'historical-basemaps',
+        timeoutMs: 15000,
+        retries: 1,
+        fetchImpl: this.fetchImpl,
+      });
+      const features = this.process(raw, TOLERANCES[detail]);
+      this.health.ok('historical-basemaps');
+      this.cache.set(key, features, 24 * 3_600_000);
+      if (this.r2) await this.r2.put(r2Key, JSON.stringify(features)).catch(() => undefined);
+      return features;
+    } catch (err) {
+      this.health.fail('historical-basemaps', err);
+      const stale = this.cache.getStale(key);
+      if (stale) return stale;
+      throw err;
+    }
   }
 
   process(raw: unknown, tolerance: number): BorderFeature[] {

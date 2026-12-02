@@ -131,4 +131,38 @@ describe('past news from Wikipedia', () => {
     ).toEqual([]);
     expect(requested.length).toBe(before);
   });
+
+  it('keeps at most a few hundred pages: moving across the years does not grow it without end', async () => {
+    const fetchImpl = (async (url: string | Request) => {
+      const u = new URL(typeof url === 'string' ? url : url.url);
+      const pages = u.searchParams
+        .get('titles')!
+        .split('|')
+        .map((title) =>
+          title.startsWith('Portal:')
+            ? { title, revisions: [{ slots: { main: { content: DAY_PAGE } } }] }
+            : { title, missing: true },
+        );
+      return new Response(JSON.stringify({ query: { pages } }), { status: 200 });
+    }) as typeof fetch;
+    const provider = new WikipediaNewsProvider('test', fetchImpl, () =>
+      Date.parse('2026-11-10T00:00:00Z'),
+    );
+    // Thirty months of days, one month at a time, as the timeline asks for them.
+    for (let m = 0; m < 30; m++) {
+      const start = Date.UTC(2010, m, 1);
+      await provider.eventsIn(
+        { startMs: start, endMs: Date.UTC(2010, m + 1, 1) },
+        Date.UTC(2026, 10, 7),
+      );
+    }
+    expect(provider.cachedPages).toBeLessThanOrEqual(400);
+    expect(provider.cachedPages).toBeGreaterThan(300);
+    // The month just viewed is still there: opening one of its events fetches nothing.
+    const last = await provider.eventsIn(
+      { startMs: Date.UTC(2012, 5, 1), endMs: Date.UTC(2012, 6, 1) },
+      Date.UTC(2026, 10, 7),
+    );
+    expect(last.length).toBeGreaterThan(0);
+  });
 });

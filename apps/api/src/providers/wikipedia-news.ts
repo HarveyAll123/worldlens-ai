@@ -32,6 +32,13 @@ export const PAST_NEWS_FROM_MS = Date.UTC(2000, 0, 1);
 export const PORTAL_DAYS_FROM_YEAR = 2003;
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
+/**
+ * Loaded day and year pages kept at once (the least recently used go first). A day holds about
+ * 40 KB of built events (up to ~90 KB), a year article ~0.5 MB: this keeps the cache near 20 MB.
+ * It used to keep every page ever viewed — about 1 MB per month of the timeline, ~300 MB for
+ * 2000–2026 — and with Render's 512 MB that alone could restart the server.
+ */
+const MAX_CACHED_PAGES = 400;
 const PORTAL_PREFIX = 'Portal:Current events/';
 const MONTHS = [
   'January',
@@ -400,8 +407,9 @@ interface Cached {
 }
 
 export class WikipediaNewsProvider {
+  /** Day and year pages, least recently used first (see MAX_CACHED_PAGES). */
   private cache = new Map<string, Cached>();
-  private inflight = new Map<string, Promise<void>>();
+  private inflight = new Map<string, Promise<Map<string, Cached>>>();
   /** Wikipedia search answers (query → days), kept an hour. */
   private searches = new Map<string, { days: string[]; atMs: number }>();
 
@@ -410,6 +418,31 @@ export class WikipediaNewsProvider {
     private readonly fetchImpl: FetchLike = fetch,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** A cached page, marked as just used. */
+  private entry(key: string): Cached | undefined {
+    const c = this.cache.get(key);
+    if (c) {
+      this.cache.delete(key);
+      this.cache.set(key, c);
+    }
+    return c;
+  }
+
+  /** Keeps a page; the least recently used go once there are more than MAX_CACHED_PAGES. */
+  private remember(key: string, c: Cached): void {
+    this.cache.delete(key);
+    this.cache.set(key, c);
+    for (const oldest of this.cache.keys()) {
+      if (this.cache.size <= MAX_CACHED_PAGES) break;
+      this.cache.delete(oldest);
+    }
+  }
+
+  /** How many pages are cached (tests). */
+  get cachedPages(): number {
+    return this.cache.size;
+  }
 
   /** Past days keep a week; the last few days are rechecked hourly (editors still add news). */
   private fresh(key: string, c: Cached): boolean {
@@ -452,39 +485,50 @@ export class WikipediaNewsProvider {
   }
 
   /** Loads the given days and years that are not cached (one request per 50 pages). */
-  private async load(days: string[], years: number[]): Promise<void> {
+  /**
+   * Makes sure these days' and years' pages are loaded, and hands them back: callers read the
+   * pages they asked for from here, not from the shared cache, which other requests may have
+   * moved on from (MAX_CACHED_PAGES) while this one waited for Wikipedia.
+   */
+  private async load(days: string[], years: number[]): Promise<Map<string, Cached>> {
+    const got = new Map<string, Cached>();
     const want: { key: string; title: string; parse: (w: string) => PastItem[] }[] = [];
     for (const d of days) {
       const key = `day:${d}`;
-      const c = this.cache.get(key);
-      if (!c || !this.fresh(key, c))
-        want.push({ key, title: portalTitle(d), parse: (w) => parseCurrentEventsDay(w, d) });
+      const c = this.entry(key);
+      if (c && this.fresh(key, c)) got.set(key, c);
+      else want.push({ key, title: portalTitle(d), parse: (w) => parseCurrentEventsDay(w, d) });
     }
     for (const y of years) {
       const key = `year:${y}`;
-      const c = this.cache.get(key);
-      if (!c || !this.fresh(key, c))
-        want.push({ key, title: String(y), parse: (w) => parseYearEvents(w, y) });
+      const c = this.entry(key);
+      if (c && this.fresh(key, c)) got.set(key, c);
+      else want.push({ key, title: String(y), parse: (w) => parseYearEvents(w, y) });
     }
-    if (want.length === 0) return;
+    if (want.length === 0) return got;
     const flightKey = want.map((w) => w.key).join(',');
     let flight = this.inflight.get(flightKey);
     if (!flight) {
       flight = (async () => {
         const pages = await this.fetchPages(want.map((w) => w.title));
         const at = this.now();
+        const built = new Map<string, Cached>();
         for (const w of want) {
           const text = pages.get(w.title);
           const events =
             text === undefined || text === null
               ? []
               : w.parse(text).flatMap((item) => buildPastEvent(item, at) ?? []);
-          this.cache.set(w.key, { events, missing: text === undefined || text === null, atMs: at });
+          const c = { events, missing: text === undefined || text === null, atMs: at };
+          this.remember(w.key, c);
+          built.set(w.key, c);
         }
+        return built;
       })().finally(() => this.inflight.delete(flightKey));
       this.inflight.set(flightKey, flight);
     }
-    await flight;
+    for (const [key, c] of await flight) got.set(key, c);
+    return got;
   }
 
   /**
@@ -512,21 +556,21 @@ export class WikipediaNewsProvider {
     if (to - startDay <= 62 * DAY) {
       const days: string[] = [];
       for (let t = startDay; t < to; t += DAY) days.push(toIso(t).slice(0, 10));
-      await this.load(days, []);
-      const covered = new Set(days.filter((d) => !this.cache.get(`day:${d}`)?.missing));
-      const fromPortal = days.flatMap((d) => this.cache.get(`day:${d}`)?.events ?? []);
+      const dayPages = await this.load(days, []);
+      const covered = new Set(days.filter((d) => !dayPages.get(`day:${d}`)?.missing));
+      const fromPortal = days.flatMap((d) => dayPages.get(`day:${d}`)?.events ?? []);
       if (covered.size === days.length) return fromPortal;
       // Days the portal has no page for (before its daily pages): the year article's events.
       const years = yearsOf(startDay, to);
-      await this.load([], years);
+      const yearPages = await this.load([], years);
       const fromYears = years
-        .flatMap((y) => this.cache.get(`year:${y}`)?.events ?? [])
+        .flatMap((y) => yearPages.get(`year:${y}`)?.events ?? [])
         .filter((e) => inWindow(e) && !covered.has(e.event.time.start.slice(0, 10)));
       return [...fromPortal, ...fromYears];
     }
     const years = yearsOf(startDay, to).slice(-30);
-    await this.load([], years);
-    return years.flatMap((y) => this.cache.get(`year:${y}`)?.events ?? []).filter(inWindow);
+    const yearPages = await this.load([], years);
+    return years.flatMap((y) => yearPages.get(`year:${y}`)?.events ?? []).filter(inWindow);
   }
 
   /** Days whose Current events page mentions the words (Wikipedia's own search), best first. */
@@ -595,14 +639,14 @@ export class WikipediaNewsProvider {
             });
       const early: number[] = [];
       for (let y = y0; y <= Math.min(y1, PORTAL_DAYS_FROM_YEAR - 1); y++) early.push(y);
-      await this.load(days, early);
+      const pages = await this.load(days, early);
       const inSpan = (e: PastEvent) => {
         const t = Date.parse(e.event.time.start);
         return t >= from && t < to;
       };
       return [
-        ...days.flatMap((d) => this.cache.get(`day:${d}`)?.events ?? []),
-        ...early.flatMap((y) => this.cache.get(`year:${y}`)?.events ?? []).filter(inSpan),
+        ...days.flatMap((d) => pages.get(`day:${d}`)?.events ?? []),
+        ...early.flatMap((y) => pages.get(`year:${y}`)?.events ?? []).filter(inSpan),
       ];
     }
   }
@@ -611,14 +655,12 @@ export class WikipediaNewsProvider {
   async find(id: string): Promise<PastEvent | null> {
     const date = /^wnews-(\d{4}-\d{2}-\d{2})-/.exec(id)?.[1];
     if (!date) return null;
-    const look = () =>
-      [this.cache.get(`day:${date}`), this.cache.get(`year:${date.slice(0, 4)}`)]
-        .flatMap((c) => c?.events ?? [])
-        .find((e) => e.event.id === id) ?? null;
-    const hit = look();
+    const look = (day: Cached | undefined, year: Cached | undefined) =>
+      [day, year].flatMap((c) => c?.events ?? []).find((e) => e.event.id === id) ?? null;
+    const hit = look(this.entry(`day:${date}`), this.entry(`year:${date.slice(0, 4)}`));
     if (hit) return hit;
-    await this.load([date], [Number(date.slice(0, 4))]);
-    return look();
+    const pages = await this.load([date], [Number(date.slice(0, 4))]);
+    return look(pages.get(`day:${date}`), pages.get(`year:${date.slice(0, 4)}`));
   }
 
   /** Sources of loaded past news (their outlets), by id. */

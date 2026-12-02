@@ -79,6 +79,8 @@ Measured 2026-11-09 with this key (free tier) and the agent's real tools and pro
 - A failing model sits out 60 s, or until the `retryDelay` Google sends with a 429 (e.g. ~19 h when a daily quota is spent). Per-attempt timeout 12 s. `reasoning_effort: low` keeps thinking short.
 - Gemini 3 returns a thought signature on tool calls (`extra_content.google.thought_signature`); the adapter keeps it and sends it back with the tool results, without which multi-step tool use is rejected.
 - Free-tier requests are not billed (over-quota requests are refused), so they cost $0 in the budget.
+- A refused key is reported as such (Google answers a wrong key with 400 "Please pass a valid API key", not 401), and every reason the assistant answers offline is logged once (`[ai] unavailable, answering offline: …`), keys redacted.
+- Google refuses callers it places outside its available regions (400 "User location is not supported for the API use"), by the server's outbound IP — including, from 2026-12-02, Render's Singapore addresses. `AI_BASE_URL` can point at the site's Worker relay instead (DEPLOYMENT.md → Gemini and the server's location).
 
 ## Anthropic details
 
