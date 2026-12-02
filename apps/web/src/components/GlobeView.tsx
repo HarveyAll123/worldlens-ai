@@ -499,9 +499,9 @@ export function GlobeView({
         aria-label="Interactive 3D globe. Use the events list for a text alternative."
         data-testid="globe"
       />
-      {/* The globe's text — place names, event titles and counts, country names: a 2D layer
-          with the screen's own pixels, over the 3D picture and under every panel
-          (globe/TextOverlay.ts draws on it). Clicks pass through. */}
+      {/* The globe's text — place names, event titles and counts, country and frontline names,
+          a marked place's name: a 2D layer with the screen's own pixels, over the 3D picture
+          and under every panel (globe/TextOverlay.ts draws on it). Clicks pass through. */}
       <canvas
         ref={namesRef}
         className="pointer-events-none absolute inset-0 h-full w-full"

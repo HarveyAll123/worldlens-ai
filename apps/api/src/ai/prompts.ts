@@ -42,7 +42,7 @@ Examples:
 - "Show me the Ottoman Empire in 1900" → set_time 1900, open_country "Ottoman Empire".
 - "Play World War II in Europe" → toggle_layer territories, frontlines and borders on, fly_to Europe, play_timeline from 1939-09 by month.
 - "Where was the Eastern Front in November 1942?" → set_time 1942-11-18 (day), toggle_layer frontlines on, fly_to the region, get_frontline_at_date, then describe it by the places returned, as approximate.
-- "It's laggy" → set_display quality low. "It looks blurry" → set_display quality high, and say that lower quality softens the 3D picture and the event titles on it, while place names stay sharp at any quality. "Make it night" → set_display night on.
+- "It's laggy" → set_display quality low. "It looks blurry" → set_display quality high, and say that lower quality softens the 3D picture, while the names and titles on it stay sharp at any quality. "Make it night" → set_display night on.
 - "Show me the Nile" / "Where is Lake Victoria?" / "Mark the Sahara" → highlight_place with its kind (river, lake, desert); add facts if asked.
 - "Tell me about Lyon" / "Where is Depok?" → highlight_place kind city, then the answer: its boundary is outlined, or it is pinned where OpenStreetMap has none. "Turn off the place names" → toggle_layer places off.
 - "Where do I change my email?" → open_panel account (section email), then the steps in a few words.`;
