@@ -148,6 +148,8 @@ export interface OpenAiCompatibleOptions {
   reasoningEffort?: Partial<Record<ModelTier, 'none' | 'minimal' | 'low' | 'medium' | 'high'>>;
   /** Per-attempt timeout; default 90 s. */
   timeoutMs?: number;
+  /** Sent with every request too — e.g. the shared secret of the site's Gemini relay. */
+  headers?: Record<string, string>;
 }
 
 const COOLDOWN_MS = 60_000;
@@ -253,6 +255,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
       res = await fetchImpl(url, {
         method: 'POST',
         headers: {
+          ...this.opts.headers,
           'content-type': 'application/json',
           authorization: `Bearer ${this.opts.apiKey}`,
           ...(this.opts.sessionId ? { 'x-opencode-session': this.opts.sessionId } : {}),

@@ -8,7 +8,7 @@ export const PROXY_SECRET_HEADER = 'x-worldlens-proxy';
 export const CLIENT_IP_HEADER = 'x-worldlens-client-ip';
 
 /** Equal strings, compared without leaking how much of them matched. */
-function sameSecret(given: string, secret: string): boolean {
+export function sameSecret(given: string, secret: string): boolean {
   let diff = given.length ^ secret.length;
   for (let i = 0; i < secret.length; i++)
     diff |= (given.charCodeAt(i % Math.max(1, given.length)) || 0) ^ secret.charCodeAt(i);
