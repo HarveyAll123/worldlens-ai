@@ -37,7 +37,6 @@ import { isCityMark, markDraw } from '../lib/placeMarks';
 import { noteGlobeInput } from '../lib/viewOwner';
 import { useAppStore } from '../state/store';
 import { Compass } from './Compass';
-import { MarkChip } from './MarkChip';
 import { PlacePicker } from './PlacePicker';
 
 /** A cluster click flies three times closer, but no lower than this (km). */
@@ -524,7 +523,6 @@ export function GlobeView({
         </div>
       )}
       <PlacePicker events={events.data?.events ?? []} />
-      <MarkChip />
       {globe && <Compass globe={globe} />}
       <div
         ref={creditsRef}

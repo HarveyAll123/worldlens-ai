@@ -137,16 +137,24 @@ export const clientToolSchemas = {
       .describe('How much closer/farther; default 2.5 ("a lot" ≈ 6)'),
   }),
   pan: z.object({
-    direction: z.enum([
-      'north',
-      'south',
-      'east',
-      'west',
-      'northeast',
-      'northwest',
-      'southeast',
-      'southwest',
-    ]),
+    direction: z
+      .enum([
+        'north',
+        'south',
+        'east',
+        'west',
+        'northeast',
+        'northwest',
+        'southeast',
+        'southwest',
+        'left',
+        'right',
+        'up',
+        'down',
+      ])
+      .describe(
+        'A compass direction, or left, right, up or down on the screen as the user sees it (the view may be turned; up is the way it faces)',
+      ),
     distance_km: z
       .number()
       .min(1)
@@ -319,8 +327,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   play_timeline:
     'Play the timeline forward one step at a time (a decade, year, month or day), optionally from a date and at a speed, or pause it. It stops at LIVE or when the user takes over.',
   fly_to: 'Move the globe camera to a place or coordinates.',
-  zoom: 'Zoom the camera in or out from where the user is looking now (keeps the centre).',
-  pan: 'Move the camera sideways from where the user is looking now (keeps the altitude).',
+  zoom: 'Zoom in or out on what the user is looking at now: the middle of the view stays, and so do its tilt and the way it faces. After fly_to, highlight_place or open_country, it is made where that flight arrives.',
+  pan: 'Move the view along the ground from what the user is looking at now, keeping its height, tilt and the way it faces: towards a compass direction, or left, right, up or down on the screen. After fly_to, highlight_place or open_country, it is made where that flight arrives.',
   set_view:
     'Turn or tilt the view about where the user is looking, as the compass does: 2d looks straight down, 3d tilts towards the horizon, face_north turns north up, turn_degrees turns it. Call it after fly_to, highlight_place or open_country: it is made where that flight arrives (every flight arrives looking straight down, north up).',
   set_time:
