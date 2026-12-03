@@ -34,10 +34,14 @@ import {
   clampPitch,
   deltaPx,
   isTopDown,
+  mergeViews,
+  movedBy,
+  panKm,
   pinchFactor,
   tiltFor,
   wheelTilt,
   type ScrollMode,
+  type ViewChange,
   type WheelLike,
   type WheelPlatform,
 } from './viewGestures';
@@ -55,6 +59,10 @@ import {
 const FINGER_REACH_PX = 16;
 /** A double tap comes no closer to the ground than this (m). */
 const DOUBLE_TAP_MIN_M = 1000;
+/** How long the view takes to swing to a new heading or tilt (the compass, its keys; s). */
+const SWING_S = 0.6;
+/** How long the assistant's zoom or pan takes (s). */
+const MOVE_S = 1.2;
 
 export interface GlobeCallbacks {
   /** A marker click; `at` is the click in CSS pixels from the globe's top-left corner. */
@@ -79,12 +87,11 @@ export interface ViewOrientation {
   pitch: number;
 }
 
-/** A view asked for by the app (the assistant's set_view): 2D or 3D, north up, a turn. */
-export interface ViewRequest {
-  perspective?: '2d' | '3d';
-  north?: boolean;
-  turnDeg?: number;
-}
+/**
+ * A view asked for by the app (the assistant's set_view, zoom and pan): 2D or 3D, north up, a
+ * turn, closer or farther, moved along the ground (viewGestures.ts).
+ */
+export type ViewRequest = ViewChange;
 
 /** The browser and system, for reading wheel events (viewGestures.ts). */
 function wheelPlatform(): WheelPlatform {
@@ -376,7 +383,7 @@ export class GlobeController {
     };
     const down = (e: PointerEvent) => {
       cb.onUserInput?.();
-      this.afterFlight = null;
+      this.userPressed();
       const now = performance.now();
       const p = local(e);
       const second = this.touch.pointerDown(
@@ -403,7 +410,7 @@ export class GlobeController {
     const up = (e: PointerEvent) => this.touch.pointerUp(e.pointerId);
     const wheel = () => {
       cb.onUserInput?.();
-      this.afterFlight = null;
+      this.userPressed();
     };
     canvas.addEventListener('pointerdown', down, { passive: true });
     canvas.addEventListener('pointermove', move, { passive: true });
@@ -828,9 +835,7 @@ export class GlobeController {
       ground + Math.max(DOUBLE_TAP_MIN_M, (height - ground) / 2),
     );
     // This, not a flight still waiting for the ground's height (nor a turn waiting for one).
-    this.flights++;
-    this.flying = 0;
-    this.afterFlight = null;
+    this.dropAppFlight();
     const camera = this.viewer.camera;
     camera.cancelFlight();
     if (this.reducedMotion) {
@@ -861,8 +866,16 @@ export class GlobeController {
   private shownOrientation: ViewOrientation = { heading: Number.NaN, pitch: Number.NaN };
   /** The app's flight under way (its number in `flights`), or 0. */
   private flying = 0;
-  /** A view asked for during that flight, made when it arrives (dropped if the user takes over). */
-  private afterFlight: (() => void) | null = null;
+  /** That flight while it waits for the ground's height, before it sets off (flyTo); or 0. */
+  private waiting = 0;
+  /**
+   * A view asked for during that flight, made when it arrives — that flight, not another the
+   * user or the app set off meanwhile; dropped if the user takes over. Several asked for during
+   * one flight are made as one.
+   */
+  private afterFlight: { flight: number; view: ViewChange } | null = null;
+  /** Stops the swing of the view under way (turnAbout), if any. */
+  private swing: (() => void) | null = null;
   private scratchFrame = new Cesium.Matrix4();
   private scratchInverse = new Cesium.Matrix4();
   private scratchLocal = new Cesium.Cartesian3();
@@ -881,12 +894,17 @@ export class GlobeController {
    * that ground's own frame, and the distance — or undefined where the middle is sky. (The
    * camera's own heading and pitch are measured at the camera, whose horizon curves away from
    * the middle's: from orbit, a view tilted 45° at the ground reads as about 10° there.)
+   * `onTerrain`: the ground as shown, mountains and all (for a turn about it; see surfaceUnder)
+   * — else the ellipsoid's, which is quicker to find (the compass asks at every frame).
    */
-  private viewAtMiddle():
-    { target: Cesium.Cartesian3; heading: number; pitch: number; range: number } | undefined {
+  private viewAtMiddle(
+    onTerrain = false,
+  ): { target: Cesium.Cartesian3; heading: number; pitch: number; range: number } | undefined {
     const scene = this.viewer.scene;
     const c = scene.canvas;
-    const target = this.groundUnder(c.clientWidth / 2, c.clientHeight / 2);
+    const x = c.clientWidth / 2;
+    const y = c.clientHeight / 2;
+    const target = onTerrain ? this.surfaceUnder(x, y) : this.groundUnder(x, y);
     if (!target) return undefined;
     const frame = Cesium.Transforms.eastNorthUpToFixedFrame(
       target,
@@ -930,6 +948,21 @@ export class GlobeController {
     return scene.camera.pickEllipsoid(new Cesium.Cartesian2(x, y), scene.globe.ellipsoid);
   }
 
+  /**
+   * The ground at a point of the canvas as shown: on the terrain, where it is on. A view turned
+   * about the ellipsoid's point under a mountain (below its slopes) swung the peak in the middle
+   * of the view off to the side.
+   */
+  private surfaceUnder(x: number, y: number): Cesium.Cartesian3 | undefined {
+    const scene = this.viewer.scene;
+    if (this.terrainKind !== 'ellipsoid') {
+      const ray = scene.camera.getPickRay(new Cesium.Cartesian2(x, y));
+      const hit = ray && scene.globe.pick(ray, scene);
+      if (hit) return hit;
+    }
+    return this.groundUnder(x, y);
+  }
+
   /** The ground in the middle of the view — or right below the camera, where the middle is sky. */
   private viewMiddle(): Cesium.Cartesian3 {
     const scene = this.viewer.scene;
@@ -943,11 +976,33 @@ export class GlobeController {
 
   /** The user takes the view: no flight the app started carries on behind their back. */
   private takeView(): void {
+    this.dropAppFlight();
+    this.viewer.camera.cancelFlight();
+    this.cb.onUserInput?.();
+  }
+
+  /**
+   * The app's flight is no longer wanted: one still waiting for the ground's height does not set
+   * off, a view asked for after it is not made, a swing stops. (One in the air is the caller's to
+   * cancel.)
+   */
+  private dropAppFlight(): void {
     this.flights++;
     this.flying = 0;
     this.afterFlight = null;
-    this.viewer.camera.cancelFlight();
-    this.cb.onUserInput?.();
+    this.stopSwing();
+  }
+
+  /**
+   * A press or a scroll on the globe. The app's flight still waiting for the ground's height is
+   * dropped; one in the air lands — Cesium holds the mouse till then — but the view asked for
+   * after it is not made, and a swing stops. A view asked for later still waits for that landing.
+   */
+  private userPressed(): void {
+    if (this.flying !== 0 && this.flying !== this.waiting) {
+      this.afterFlight = null;
+      this.stopSwing();
+    } else this.dropAppFlight();
   }
 
   private onWheel(e: WheelEvent): void {
@@ -1032,15 +1087,22 @@ export class GlobeController {
     const perPx =
       (2 * height * Math.tan(fovy / 2)) / Math.max(1, this.viewer.scene.canvas.clientHeight);
     const radius = this.viewer.scene.globe.ellipsoid.maximumRadius;
-    camera.rotateLeft(((x1 - x0) * perPx) / radius);
-    camera.rotateUp(((y1 - y0) * perPx) / radius);
+    // Screen movement turned into the globe's east/north by the heading, so a drag over the sky
+    // moves the view the same way at any heading.
+    const k = perPx / radius;
+    const dx = (x1 - x0) * k;
+    const dy = (y1 - y0) * k;
+    const h = camera.heading;
+    camera.rotateRight(-(dx * Math.cos(h) - dy * Math.sin(h)));
+    camera.rotateDown(dx * Math.sin(h) + dy * Math.cos(h));
   }
 
   /** Zooms about the point (x, y) of the canvas: `factor` < 1 comes closer, > 1 goes away. */
   zoomAt(x: number, y: number, factor: number): void {
     const scene = this.viewer.scene;
     const camera = scene.camera;
-    const target = this.groundUnder(x, y) ?? this.viewMiddle();
+    const picked = this.groundUnder(x, y);
+    const target = picked ?? this.viewMiddle();
     const toTarget = Cesium.Cartesian3.subtract(target, camera.positionWC, new Cesium.Cartesian3());
     const distance = Cesium.Cartesian3.magnitude(toTarget);
     if (distance < 1 || factor === 1) return;
@@ -1078,6 +1140,9 @@ export class GlobeController {
     const roll = camera.roll;
     camera.move(direction, move);
     camera.setView({ orientation: { heading, pitch, roll } });
+    // Pinched over space: there is no place under the fingers to keep there, so no correction
+    // (it used to drag the view sideways, turning the globe at each step).
+    if (!picked) return;
     // The move is made in longitude and latitude, exact only straight below the camera: a few
     // rounds bring the point back within a twentieth of a pixel — left over, even half a pixel
     // grew with every further step of a long pinch (×70 closer: ~30 px off the fingers).
@@ -1091,12 +1156,24 @@ export class GlobeController {
   /**
    * Turns (heading) and tilts (pitch) the view about the ground in its middle, which stays put.
    * Positive: heading clockwise (the view turns right), pitch towards the horizon. The tilt stops
-   * at straight down and short of the horizon.
+   * at straight down and short of the horizon. Where the middle is sky, the camera turns and
+   * tilts where it is (about the ground below it, it swung through the air).
    */
   orbit(dHeading: number, dPitch: number): void {
     if (dHeading === 0 && dPitch === 0) return;
     const camera = this.viewer.camera;
-    const target = this.viewMiddle();
+    const c = this.viewer.scene.canvas;
+    const target = this.surfaceUnder(c.clientWidth / 2, c.clientHeight / 2);
+    if (!target) {
+      camera.setView({
+        orientation: {
+          heading: camera.heading + dHeading,
+          pitch: clampPitch(camera.pitch, dPitch),
+          roll: 0,
+        },
+      });
+      return;
+    }
     camera.lookAtTransform(Cesium.Transforms.eastNorthUpToFixedFrame(target));
     // The tilt as seen from the ground in the middle (the camera's own pitch is measured from
     // its own horizon, which curves away from the target's at a distance).
@@ -1120,12 +1197,12 @@ export class GlobeController {
 
   /** North up, keeping the tilt and the ground in the middle of the view (the compass). */
   faceNorth(): void {
-    this.turnAbout(0, this.orientation().pitch, true);
+    this.turnAbout((o) => ({ heading: 0, pitch: o.pitch }), true);
   }
 
   /** North up and straight down, keeping the ground in the middle of the view (the R key). */
   resetView(): void {
-    this.turnAbout(0, PITCH_TOP_DOWN, true);
+    this.turnAbout(() => ({ heading: 0, pitch: PITCH_TOP_DOWN }), true);
   }
 
   /**
@@ -1133,59 +1210,164 @@ export class GlobeController {
    * view (the compass). 3D tilts by the camera's height: steeper from far away.
    */
   setPerspective(mode: '2d' | '3d'): void {
-    const o = this.orientation();
-    const pitch =
-      mode === '2d' ? PITCH_TOP_DOWN : tiltFor(this.viewer.camera.positionCartographic.height);
-    this.turnAbout(o.heading, pitch, true);
+    const height = this.viewer.camera.positionCartographic.height;
+    this.turnAbout(
+      (o) => ({ heading: o.heading, pitch: mode === '2d' ? PITCH_TOP_DOWN : tiltFor(height) }),
+      true,
+    );
   }
 
   /**
-   * The app's view change (the assistant's set_view). Asked for while the app flies somewhere
-   * (fly_to, then set_view), it is made where the flight arrives; once the user takes over
-   * (a press, a scroll, a pinch), it is dropped.
+   * The app's view change (the assistant's set_view, zoom and pan). Asked for while the app
+   * flies somewhere (fly_to, then set_view), it is made where that flight arrives — not where
+   * another one set off meanwhile does; once the user takes over (a press, a scroll, a pinch),
+   * it is dropped. Several asked for during one flight are made as one.
    */
   requestView(view: ViewRequest): void {
-    const make = () => {
-      if (this.destroyed) return;
-      const o = this.orientation();
-      const turn = view.turnDeg ? Cesium.Math.toRadians(view.turnDeg) : 0;
-      const heading = (view.north ? 0 : o.heading) + turn;
-      let pitch = o.pitch;
-      if (view.perspective === '2d') pitch = PITCH_TOP_DOWN;
-      else if (view.perspective === '3d' && isTopDown(o.pitch))
-        pitch = tiltFor(this.viewer.camera.positionCartographic.height);
-      this.turnAbout(heading, pitch, false);
-    };
-    if (this.flying) this.afterFlight = make;
-    else make();
+    if (this.destroyed) return;
+    if (this.flying) {
+      const was = this.afterFlight?.flight === this.flying ? this.afterFlight.view : undefined;
+      this.afterFlight = { flight: this.flying, view: mergeViews(was, view) };
+    } else this.makeView(view);
   }
 
-  /** The app's flight `flight` has arrived: the view asked for meanwhile is made. */
+  /** The app's flight `flight` has arrived: the view asked for during it is made. */
   private arrived(flight: number): void {
     if (flight !== this.flying) return;
     this.flying = 0;
     const next = this.afterFlight;
     this.afterFlight = null;
-    next?.();
+    if (next?.flight === flight) this.makeView(next.view);
+  }
+
+  /** The pitch a view change asks for: straight down (2D), tilted for the distance (3D), or as it is. */
+  private pitchAsked(view: ViewChange, pitch: number, distanceM: number): number {
+    if (view.perspective === '2d') return PITCH_TOP_DOWN;
+    if (view.perspective === '3d' && isTopDown(pitch)) return tiltFor(distanceM);
+    return pitch;
   }
 
   /**
-   * Swings the camera to this heading and pitch about the ground in the middle of the view, at
-   * its distance — or, where the middle is sky, turns it where it is. By the user (the compass)
-   * or by the app (the assistant), which leaves the view the app's own (see viewOwner).
+   * Makes a view change: a turn or tilt about the ground in the middle of the view (as the
+   * compass does) or, with a zoom or a pan, a flight to the view that change makes of it —
+   * closer, farther or moved along the ground, still turned and tilted as it was (or as asked).
    */
-  private turnAbout(heading: number, pitch: number, byUser: boolean): void {
+  private makeView(view: ViewChange): void {
     if (this.destroyed) return;
     const camera = this.viewer.camera;
-    const v = this.viewAtMiddle();
+    const turn = view.turnDeg ? Cesium.Math.toRadians(view.turnDeg) : 0;
+    const headingFor = (o: ViewOrientation) => (view.north ? 0 : o.heading) + turn;
+    const moves = (view.zoom !== undefined && view.zoom !== 1) || (view.pans?.length ?? 0) > 0;
+    if (!moves) {
+      const height = camera.positionCartographic.height;
+      this.turnAbout(
+        (o) => ({ heading: headingFor(o), pitch: this.pitchAsked(view, o.pitch, height) }),
+        false,
+      );
+      return;
+    }
+    const v = this.viewAtMiddle(true);
+    if (!v) return this.moveFromCamera(view);
+    const limits = this.viewer.scene.screenSpaceCameraController;
+    // No closer than the mouse may bring it — unless it already is (a slope across a valley:
+    // see rangeFor), when a zoom in or a move keeps the distance it has.
+    let range = Cesium.Math.clamp(
+      v.range * (view.zoom ?? 1),
+      Math.min(limits.minimumZoomDistance, v.range),
+      limits.maximumZoomDistance,
+    );
+    const pitch = this.pitchAsked(view, v.pitch, range);
+    range = this.rangeFor(range, pitch, v);
+    let target = v.target;
+    if (view.pans?.length) {
+      // On the screen as the user sees it; without a distance, about half the width of the view
+      // as it will be.
+      const by = panKm(view.pans, v.heading, (0.6 * range) / 1000);
+      const at = Cesium.Cartographic.fromCartesian(target);
+      const to = movedBy(
+        Cesium.Math.toDegrees(at.latitude),
+        Cesium.Math.toDegrees(at.longitude),
+        by.north,
+        by.east,
+      );
+      target = Cesium.Cartesian3.fromDegrees(to.lon, to.lat, at.height);
+    }
+    // An app flight, as flyTo's: a view asked for meanwhile is made where it arrives.
+    const flight = ++this.flights;
+    this.flying = flight;
+    this.afterFlight = null;
+    this.stopSwing();
+    camera.cancelFlight();
+    camera.flyToBoundingSphere(new Cesium.BoundingSphere(target, 0), {
+      offset: new Cesium.HeadingPitchRange(headingFor(v), pitch, range),
+      duration: this.reducedMotion ? 0 : MOVE_S,
+      easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
+      complete: () => this.arrived(flight),
+    });
+    if (this.reducedMotion) this.reportCamera();
+    this.viewer.scene.requestRender();
+  }
+
+  /**
+   * A zoom or pan with sky in the middle of the view (tilted up to the horizon): from the place
+   * below the camera, as before — a flight there, straight down and north up; the rest of the
+   * change (2D or 3D, north, a turn) made where it arrives.
+   */
+  private moveFromCamera(view: ViewChange): void {
+    const camera = this.viewer.camera;
+    const c = camera.positionCartographic;
+    const altitudeKm = Math.min(40_000, Math.max(1, (c.height / 1000) * (view.zoom ?? 1)));
+    let at = { lat: Cesium.Math.toDegrees(c.latitude), lon: Cesium.Math.toDegrees(c.longitude) };
+    if (view.pans?.length) {
+      const by = panKm(view.pans, camera.heading, altitudeKm * 0.6);
+      at = movedBy(at.lat, at.lon, by.north, by.east);
+    }
+    this.flyTo(at.lat, at.lon, altitudeKm);
+    const rest: ViewChange = {};
+    if (view.perspective) rest.perspective = view.perspective;
+    if (view.north) rest.north = true;
+    if (view.turnDeg) rest.turnDeg = view.turnDeg;
+    // Made where that flight arrives — or at once, if it already has (reduced motion).
+    if (Object.keys(rest).length > 0) this.requestView(rest);
+  }
+
+  /**
+   * The camera's distance from the ground it looks at, kept far enough that, tilted this much,
+   * it is no lower above that ground than the mouse may bring it — or than it is now (`now`, the
+   * view as it is), where that is lower: Cesium keeps the camera above the ground below it, not
+   * above the ground it looks at, which may be a slope across a valley, level with the camera.
+   * Such a view is not pushed back to be brought closer, nor to be turned.
+   */
+  private rangeFor(range: number, pitch: number, now: { range: number; pitch: number }): number {
+    const lowest = Math.min(
+      this.viewer.scene.screenSpaceCameraController.minimumZoomDistance,
+      now.range * Math.sin(-now.pitch),
+    );
+    const sin = Math.sin(-pitch);
+    return sin > 0 && lowest > 0 ? Math.max(range, lowest / Math.max(0.05, sin)) : range;
+  }
+
+  /**
+   * Swings the camera to a heading and pitch — `to` gives them from the view's own — about the
+   * ground in the middle of the view, at its distance; or, where the middle is sky, turns it
+   * where it is. By the user (the compass) or by the app (the assistant), which leaves the view
+   * the app's own (see viewOwner).
+   */
+  private turnAbout(to: (o: ViewOrientation) => ViewOrientation, byUser: boolean): void {
+    if (this.destroyed) return;
+    const camera = this.viewer.camera;
+    // About the ground as shown: a turn about the ellipsoid's point under a mountain swung it
+    // off the middle of the view.
+    const v = this.viewAtMiddle(true);
     if (byUser) this.takeView();
     else {
       this.flights++;
+      this.stopSwing();
       camera.cancelFlight();
     }
-    const smooth = { duration: 0.6, easingFunction: Cesium.EasingFunction.QUADRATIC_OUT };
+    const { heading, pitch } = to(v ?? { heading: camera.heading, pitch: camera.pitch });
     if (!v) {
-      const orientation = { heading, pitch: clampPitch(pitch, 0), roll: 0 };
+      const orientation = { heading, pitch, roll: 0 };
       if (this.reducedMotion) {
         camera.setView({ orientation });
         this.reportCamera();
@@ -1193,20 +1375,68 @@ export class GlobeController {
         camera.flyTo({
           destination: Cesium.Cartesian3.clone(camera.positionWC),
           orientation,
-          ...smooth,
+          duration: SWING_S,
+          easingFunction: Cesium.EasingFunction.QUADRATIC_OUT,
         });
       }
     } else {
-      const offset = new Cesium.HeadingPitchRange(heading, clampPitch(pitch, 0), v.range);
+      const range = this.rangeFor(v.range, pitch, v);
       if (this.reducedMotion) {
-        camera.lookAt(v.target, offset);
-        camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+        this.placeAbout(v.target, heading, pitch, range);
         this.reportCamera();
-      } else {
-        camera.flyToBoundingSphere(new Cesium.BoundingSphere(v.target, 0), { offset, ...smooth });
-      }
+      } else this.swingAbout(v, heading, pitch, range);
     }
     this.viewer.scene.requestRender();
+  }
+
+  /**
+   * The camera this far from `target`, looking at it with this heading and pitch — at once.
+   * (Not lookAt, which loses the heading looking straight down: this is a setView, which keeps it.)
+   */
+  private placeAbout(
+    target: Cesium.Cartesian3,
+    heading: number,
+    pitch: number,
+    range: number,
+  ): void {
+    this.viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(target, 0), {
+      offset: new Cesium.HeadingPitchRange(heading, pitch, range),
+      duration: 0,
+    });
+  }
+
+  /**
+   * Swings the camera about the ground in the middle of the view, which stays in the middle all
+   * the way — Cesium's flights go from place to place in a line, the ground sliding off and back
+   * — the short way round, slowing to a stop. Frame by frame, with the scene's own updates.
+   */
+  private swingAbout(
+    v: { target: Cesium.Cartesian3; heading: number; pitch: number; range: number },
+    heading: number,
+    pitch: number,
+    range: number,
+  ): void {
+    const turn = Cesium.Math.negativePiToPi(heading - v.heading);
+    const start = performance.now();
+    const step = () => {
+      const t = Math.min(1, (performance.now() - start) / (SWING_S * 1000));
+      const k = t * (2 - t);
+      this.placeAbout(
+        v.target,
+        v.heading + turn * k,
+        v.pitch + (pitch - v.pitch) * k,
+        v.range + (range - v.range) * k,
+      );
+      if (t >= 1) this.stopSwing();
+    };
+    this.swing = this.viewer.scene.preUpdate.addEventListener(step);
+    this.viewer.scene.requestRender();
+  }
+
+  private stopSwing(): void {
+    const stop = this.swing;
+    this.swing = null;
+    stop?.();
   }
 
   /** The ground's height (m) at places asked about: marked cities, low flights' targets. */
@@ -1251,8 +1481,13 @@ export class GlobeController {
   flyTo(lat: number, lon: number, altitudeKm: number): void {
     const flight = ++this.flights;
     this.flying = flight;
+    this.waiting = flight;
+    // A view asked for during an earlier flight was for that one.
+    this.afterFlight = null;
+    this.stopSwing();
     const go = (groundM: number) => {
       if (flight !== this.flights || this.destroyed) return;
+      this.waiting = 0;
       const destination = Cesium.Cartesian3.fromDegrees(
         lon,
         lat,
@@ -1382,6 +1617,7 @@ export class GlobeController {
 
   destroy(): void {
     this.destroyed = true;
+    this.stopSwing();
     for (const r of this.removeListeners) r();
     this.perfObserver?.disconnect();
     this.events.destroy();

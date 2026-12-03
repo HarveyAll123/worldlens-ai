@@ -11,6 +11,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { EventList } from './components/EventList';
 import { GlobeView } from './components/GlobeView';
 import { LayersPanel } from './components/LayerMenu';
+import { MarkChip } from './components/MarkChip';
 import { Announcer, DiagnosticsPanel, TourBar } from './components/Overlays';
 import { TakeActionModal } from './components/TakeActionModal';
 import { TemporalNavigator } from './components/TemporalNavigator';
@@ -155,7 +156,7 @@ export function App() {
   }, [selectedId, country, assistantOpen, docked, setCardOpen]);
   useEffect(() => {
     window.dispatchEvent(new Event('worldlens:chrome'));
-  }, [cardOpen, sheetExpanded, mobile, assistantOpen, docked]);
+  }, [cardOpen, sheetExpanded, mobile, assistantOpen, docked, notice, config.isError]);
 
   return (
     <div className="relative h-full w-full overflow-hidden">
@@ -170,14 +171,17 @@ export function App() {
       </ErrorBoundary>
       <TopBar mobile={mobile} />
 
-      {/* Notices: centred over the globe, clear of the compass at its top right (GlobeView). */}
+      {/* Marks and notices, one under another: centred over the globe, between the panels, and
+          clear of the compass at its top right (GlobeView: 48 px and a gap; the same margin on
+          the left keeps them centred). */}
       <div
         className={`pointer-events-none absolute top-[68px] z-20 flex flex-col items-center gap-2 ${
           chatAside ? 'left-[460px]' : 'left-[68px]'
         } ${cardOpen ? 'right-[68px] md:right-[460px]' : 'right-[68px]'}`}
       >
+        <MarkChip />
         {config.isError && (
-          <div className="pointer-events-auto">
+          <div className="pointer-events-auto" data-label-occluder>
             <Notice tone="danger">
               The WorldLens API is unreachable. The globe still works; data will load when it
               returns.
@@ -188,6 +192,7 @@ export function App() {
           <div
             className="glass pointer-events-auto flex w-max max-w-[min(460px,100%)] items-start gap-2 rounded-full px-3 py-1.5 text-[11px] leading-snug text-white/60"
             data-testid="basemap-notice"
+            data-label-occluder
           >
             <span>{notice}</span>
             <button

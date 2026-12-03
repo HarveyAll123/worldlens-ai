@@ -31,8 +31,9 @@ import { useAppStore } from '../state/store';
 
 /** The dial's radius in the 40 px drawing. */
 const R = 14;
-/** A press that moves this far (px) is a drag, not a click. */
+/** A press that moves this far (px) is a drag, not a click — a finger's tap wobbles more. */
 const DRAG_PX = 4;
+const TOUCH_DRAG_PX = 10;
 /** Radians of turn, and of tilt, per px dragged. */
 const TURN_PER_PX = 0.012;
 const TILT_PER_PX = 0.01;
@@ -62,6 +63,13 @@ function typingIn(el: EventTarget | null): boolean {
   );
 }
 
+/**
+ * A window that holds the page is showing (sign-in, the account, Take Action): the globe is
+ * behind it. Shown only: Cesium keeps its credits' window on the page, hidden, all the time.
+ */
+const modalOpen = () =>
+  [...document.querySelectorAll('[aria-modal="true"]')].some((m) => m.getClientRects().length > 0);
+
 export function Compass({ globe }: { globe: GlobeController }) {
   const [view, setView] = useState<ViewOrientation>(() => globe.orientation());
   useEffect(() => globe.onOrientation(setView), [globe]);
@@ -72,15 +80,17 @@ export function Compass({ globe }: { globe: GlobeController }) {
     y: number;
     x0: number;
     y0: number;
+    slop: number;
     moved: boolean;
   } | null>(null);
-  // A drag ends with a click on the button too: that click is not one.
-  const dragged = useRef(false);
+  // A drag, or a finger's tap already made, ends with a click on the button too: not one more.
+  const handled = useRef(false);
   const gap = `compass-gap-${useId().replace(/[^\w-]/g, '')}`;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || typingIn(e.target)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || typingIn(e.target) || modalOpen())
+        return;
       const key = e.key.toLowerCase();
       if (key === 'n') globe.faceNorth();
       else if (key === 'u') globe.setPerspective('2d');
@@ -99,8 +109,10 @@ export function Compass({ globe }: { globe: GlobeController }) {
   const roundness = dialRoundness(view.pitch);
   const n = northOnDial(view.heading, roundness);
 
+  const act = () => (action === 'north' ? globe.faceNorth() : globe.setPerspective(action));
+
   const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    dragged.current = false;
+    handled.current = false;
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = {
@@ -109,13 +121,14 @@ export function Compass({ globe }: { globe: GlobeController }) {
       y: e.clientY,
       x0: e.clientX,
       y0: e.clientY,
+      slop: e.pointerType === 'mouse' ? DRAG_PX : TOUCH_DRAG_PX,
       moved: false,
     };
   };
   const onPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
-    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_PX) return;
+    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < d.slop) return;
     d.moved = true;
     // As if holding the N at the top of the dial: right turns it clockwise (the view turns
     // left), down lays the dial down (the view tilts towards the horizon).
@@ -127,11 +140,17 @@ export function Compass({ globe }: { globe: GlobeController }) {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     drag.current = null;
-    dragged.current = d.moved;
-    if (d.moved && e.type === 'pointerup') {
+    handled.current = d.moved;
+    if (e.type !== 'pointerup') return;
+    if (d.moved) {
       const h = globe.orientation().heading;
       const off = Math.min(h, 2 * Math.PI - h);
       if (off > 1e-3 && off < SNAP_NORTH) globe.faceNorth();
+    } else if (e.pointerType !== 'mouse') {
+      // A finger's or a pen's tap is made here, as this measures it: the browser measures its
+      // own in screen px — less under page or pinch zoom — and past it sends no click at all.
+      act();
+      handled.current = true;
     }
   };
   const onKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -147,16 +166,22 @@ export function Compass({ globe }: { globe: GlobeController }) {
       className={`pointer-events-none absolute right-3 top-[68px] z-20 transition-[right] duration-200 ease-out ${
         cardOpen ? 'md:right-[404px]' : ''
       }`}
+      // Where it has come to rest beside the card: the globe's labels make room for it there
+      // (told as the card opened, they measured it on its way).
+      onTransitionEnd={(e) => {
+        if (e.target === e.currentTarget && e.propertyName === 'right')
+          window.dispatchEvent(new Event('worldlens:chrome'));
+      }}
     >
       <button
         type="button"
-        onClick={() => {
-          if (dragged.current) {
-            dragged.current = false;
-            return;
-          }
-          if (action === 'north') globe.faceNorth();
-          else globe.setPerspective(action);
+        onClick={(e) => {
+          // The click that ends a drag or a tap already made is not one; Enter or Space (no
+          // pointer: detail 0) always is.
+          const was = handled.current;
+          handled.current = false;
+          if (was && e.detail !== 0) return;
+          act();
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

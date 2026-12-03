@@ -13,7 +13,10 @@ import {
   dialRoundness,
   isNorthUp,
   isTopDown,
+  mergeViews,
+  movedBy,
   northOnDial,
+  panKm,
   pinchFactor,
   tiltFor,
   wheelDevice,
@@ -45,11 +48,13 @@ const wheel = (o: Partial<WheelLike>): WheelLike => ({
  *    pixels.
  *  - Windows Chrome/Edge: mouse — 100 px a notch, wheelDelta ±120; Precision Touchpad — small
  *    steps, wheelDelta about equal to the delta, fractions under display scaling.
- *  - Windows Firefox: mouse — lines; Precision Touchpad — pixels, wheelDelta −3 × delta.
+ *  - Windows Firefox: mouse — lines, wheelDelta 120 a notch (a fraction of it for a fine
+ *    wheel); Precision Touchpad — pixels, wheelDelta −3 × delta.
  */
 const MAC = { mac: true, firefox: false, zoomedPage: false };
 const WIN = { mac: false, firefox: false, zoomedPage: false };
 const FIREFOX_WIN = { mac: false, firefox: true, zoomedPage: false };
+const FIREFOX_MAC = { mac: true, firefox: true, zoomedPage: false };
 
 describe('which device a wheel event came from', () => {
   it('a Mac trackpad (Chrome, Safari): wheelDelta is three times the delta', () => {
@@ -82,6 +87,9 @@ describe('which device a wheel event came from', () => {
     expect(wheelDevice(wheel({ deltaMode: 1, deltaY: 3 }), FIREFOX_WIN)).toBe('mouse');
     expect(wheelDevice(wheel({ deltaY: 114, wheelDeltaY: -120 }), FIREFOX_WIN)).toBe('mouse');
     expect(wheelDevice(wheel({ deltaY: 2.4, wheelDeltaY: -7 }), FIREFOX_WIN)).toBe('touchpad');
+    // A touchpad's step of 40 px (or 80…) has a wheelDelta of 120 (240…): 3 × its pixels.
+    expect(wheelDevice(wheel({ deltaY: 40, wheelDeltaY: -120 }), FIREFOX_WIN)).toBe('touchpad');
+    expect(wheelDevice(wheel({ deltaX: -80, wheelDeltaX: 240 }), FIREFOX_WIN)).toBe('touchpad');
   });
 
   it("Chrome's momentum flag is a touchpad's glide", () => {
@@ -90,16 +98,51 @@ describe('which device a wheel event came from', () => {
     );
   });
 
-  it('reads deltaMode before the deltas (Firefox turns lines into pixels once deltaY is read)', () => {
-    const read: string[] = [];
-    const e = new Proxy(wheel({ deltaMode: 1, deltaY: 3 }), {
-      get(t, k) {
-        read.push(String(k));
-        return t[k as keyof WheelLike];
+  /**
+   * A wheel event as Firefox shows it (dom/events/WheelEvent.cpp): `lines` as lines if deltaMode
+   * is read first, else as pixels (19 a line here) — for every later reader too, Cesium included.
+   */
+  const firefoxWheel = (lines: number, wheelDeltaY: number) => {
+    let seen: 'lines' | 'pixels' | null = null;
+    return {
+      get deltaMode() {
+        seen ??= 'lines';
+        return seen === 'lines' ? 1 : 0;
       },
-    });
-    wheelDevice(e, FIREFOX_WIN);
-    expect(read[0]).toBe('deltaMode');
+      get deltaY() {
+        seen ??= 'pixels';
+        return seen === 'lines' ? lines : lines * 19;
+      },
+      get deltaX() {
+        seen ??= 'pixels';
+        return 0;
+      },
+      wheelDeltaX: 0,
+      wheelDeltaY,
+      ctrlKey: false,
+      shiftKey: false,
+    } satisfies WheelLike;
+  };
+
+  it('Firefox: a notched wheel is told without deltaMode, so Cesium still gets pixels', () => {
+    const e = firefoxWheel(3, -120);
+    expect(wheelDevice(e, FIREFOX_WIN)).toBe('mouse');
+    expect(e.deltaMode).toBe(0);
+    expect(e.deltaY).toBe(57);
+  });
+
+  it('Firefox: a fine wheel (parts of a notch, Windows and Linux) is told without deltaMode too', () => {
+    // A quarter notch: wheelDelta 30, not 3 × the pixels (0.75 line of 19 px).
+    const e = firefoxWheel(0.75, -30);
+    expect(wheelDevice(e, FIREFOX_WIN)).toBe('mouse');
+    expect(e.deltaMode).toBe(0);
+  });
+
+  it("Firefox: a wheel without notches (a Mac's) is told by its lines", () => {
+    // wheelDelta is 3 × the lines in pixels, as a touchpad's: only deltaMode tells them apart.
+    expect(wheelDevice(firefoxWheel(1.5, -86), FIREFOX_MAC)).toBe('mouse');
+    // A Mac trackpad: pixels.
+    expect(wheelDevice(wheel({ deltaY: 2.4, wheelDeltaY: -7 }), FIREFOX_MAC)).toBe('touchpad');
   });
 });
 
@@ -111,6 +154,13 @@ describe('what each wheel event asks of the globe', () => {
     expect(s.sort(wheel({ deltaY: 4, deltaX: 1 }), 0)).toBe('pan');
     expect(s.sort(wheel({ deltaY: -3, ctrlKey: true }), 10)).toBe('pinch');
     expect(s.sort(wheel({ deltaY: -100, metaKey: true }), 1000)).toBe('pinch');
+  });
+
+  it('a swipe right after a pinch is judged afresh, not as the gesture before the pinch', () => {
+    const s = sorter();
+    expect(s.sort(wheel({ deltaY: 4.000244140625, wheelDeltaY: -120 }), 0)).toBe('wheel');
+    expect(s.sort(wheel({ deltaY: -3, ctrlKey: true }), 50)).toBe('pinch');
+    expect(s.sort(wheel({ deltaY: 4, wheelDeltaY: -12 }), 100)).toBe('pan');
   });
 
   it('a swipe moves the globe; with Shift it tilts and turns', () => {
@@ -211,6 +261,11 @@ describe('tilt', () => {
     expect(clampPitch(-80 * DEG, -30 * DEG)).toBe(PITCH_TOP_DOWN);
     expect(clampPitch(-30 * DEG, 40 * DEG)).toBe(PITCH_MOST_TILTED);
     expect(clampPitch(-60 * DEG, 10 * DEG)).toBeCloseTo(-50 * DEG);
+    // A view already nearer the horizon (Cesium's own tilt) is not snapped back…
+    expect(clampPitch(-0.1, 0.01)).toBe(-0.1);
+    expect(clampPitch(-0.1, 0)).toBe(-0.1);
+    // …and may come back towards the range.
+    expect(clampPitch(-0.1, -0.05)).toBeCloseTo(-0.15);
   });
 
   it('3D is steeper from far away, where a low view would show only sky', () => {
@@ -220,6 +275,91 @@ describe('tilt', () => {
       expect(isTopDown(tiltFor(h))).toBe(false);
       expect(clampPitch(tiltFor(h), 0)).toBe(tiltFor(h));
     }
+  });
+});
+
+describe('view changes the app asks for (the assistant)', () => {
+  it('a place moved along the ground; across the date line; kept off the poles', () => {
+    const north = movedBy(52.5, 13.4, 540, 0);
+    expect(north.lat).toBeCloseTo(52.5 + 540 / 111.2, 5);
+    expect(north.lon).toBe(13.4);
+    // A degree of longitude is shorter away from the equator: 100 km east is more of them.
+    const east = movedBy(52.5, 13.4, 0, 100);
+    expect(east.lon).toBeGreaterThan(13.4 + 100 / 111.2);
+    expect(east.lat).toBe(52.5);
+    expect(movedBy(0, 179, 0, 500).lon).toBeCloseTo(179 + 500 / 111.2 - 360, 5);
+    const far = movedBy(80, 0, 0, 10_000);
+    expect(far.lon).toBeGreaterThanOrEqual(-180);
+    expect(far.lon).toBeLessThan(180);
+    expect(movedBy(84, 0, 500, 0).lat).toBe(85);
+    // A view already nearer a pole is not snapped back, nor pushed nearer.
+    expect(movedBy(87, 10, 0, 100).lat).toBe(87);
+    expect(movedBy(87, 10, 100, 0).lat).toBe(87);
+    expect(movedBy(90, 0, -100, 0).lat).toBeCloseTo(90 - 100 / 111.2, 5);
+    expect(movedBy(-89.9, 0, 0, 50).lat).toBe(-89.9);
+  });
+
+  it('moves on the screen go the way the view faces; without a distance, a step of the view', () => {
+    const east = Math.PI / 2;
+    // Facing north, up is north and right is east.
+    expect(panKm([{ up: 1, right: 0 }], 0, 10)).toEqual({ north: 10, east: 0 });
+    // Facing south, left is east.
+    const left = panKm([{ up: 0, right: -1, km: 30 }], Math.PI, 10);
+    expect(left.north).toBeCloseTo(0, 9);
+    expect(left.east).toBeCloseTo(30, 9);
+    // Facing east, up is east; compass moves do not turn with the view.
+    const up = panKm([{ up: 1, right: 0 }], east, 10);
+    expect(up.north).toBeCloseTo(0, 9);
+    expect(up.east).toBeCloseTo(10, 9);
+    expect(panKm([{ north: 1, east: 0, km: 5 }], east, 10)).toEqual({ north: 5, east: 0 });
+    // Several: their sum, each with its own distance.
+    expect(
+      panKm(
+        [
+          { north: 0, east: 1 },
+          { north: 1, east: 0, km: 300 },
+        ],
+        0,
+        10,
+      ),
+    ).toEqual({ north: 300, east: 10 });
+  });
+
+  it('two asked for one after the other are made as one', () => {
+    expect(mergeViews(undefined, { perspective: '3d' })).toEqual({ perspective: '3d' });
+    expect(mergeViews({ perspective: '3d', turnDeg: 30 }, { turnDeg: 15 })).toEqual({
+      perspective: '3d',
+      turnDeg: 45,
+    });
+    expect(mergeViews({ perspective: '3d' }, { perspective: '2d' })).toEqual({ perspective: '2d' });
+    // North up sets the heading: a turn before it is gone, one after it stays.
+    expect(mergeViews({ turnDeg: 30 }, { north: true })).toEqual({ north: true });
+    expect(mergeViews({ north: true }, { turnDeg: -90 })).toEqual({ north: true, turnDeg: -90 });
+    expect(mergeViews({ zoom: 0.5 }, { zoom: 0.5 })).toEqual({ zoom: 0.25 });
+    expect(mergeViews({ zoom: 2 }, { zoom: 0.5 })).toEqual({});
+    // Moves are all kept, in order — with a distance or without, on the compass or the screen.
+    expect(
+      mergeViews(
+        { pans: [{ north: 0, east: 1 }], zoom: 0.5 },
+        {
+          pans: [
+            { north: 1, east: 0, km: 300 },
+            { up: 0, right: -1 },
+          ],
+        },
+      ),
+    ).toEqual({
+      zoom: 0.5,
+      pans: [
+        { north: 0, east: 1 },
+        { north: 1, east: 0, km: 300 },
+        { up: 0, right: -1 },
+      ],
+    });
+    expect(mergeViews({ pans: [{ north: 1, east: 0 }] }, { turnDeg: 10 })).toEqual({
+      turnDeg: 10,
+      pans: [{ north: 1, east: 0 }],
+    });
   });
 });
 
@@ -248,8 +388,8 @@ describe('the compass', () => {
 
   it('its dial is round looking straight down and flatter as the view tilts', () => {
     expect(dialRoundness(PITCH_TOP_DOWN)).toBe(1);
-    expect(dialRoundness(PITCH_MOST_TILTED)).toBeCloseTo(0.45);
-    expect(dialRoundness(0)).toBeCloseTo(0.45);
+    expect(dialRoundness(PITCH_MOST_TILTED)).toBeCloseTo(0.65);
+    expect(dialRoundness(0)).toBeCloseTo(0.65);
     expect(dialRoundness(-60 * DEG)).toBeLessThan(dialRoundness(-80 * DEG));
     // A 3D view from orbit still shows as tilted.
     expect(dialRoundness(tiltFor(19_000_000))).toBeLessThan(0.9);
