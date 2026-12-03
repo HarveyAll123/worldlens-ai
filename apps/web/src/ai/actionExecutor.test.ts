@@ -10,12 +10,11 @@ import { queryClient } from '../lib/queryClient';
 import {
   goToTourStep,
   markPlace,
-  pannedView,
   resolutionForIso,
   runActions,
   toSteps,
   validateActions,
-  zoomedView,
+  viewChangeOf,
 } from './actionExecutor';
 
 describe('AI action executor', () => {
@@ -116,30 +115,57 @@ describe('AI action executor', () => {
 describe('relative camera moves (zoom, pan)', () => {
   const here = { lat: 52.5, lon: 13.4, altitudeKm: 900 };
 
-  it('zooms about the same centre', () => {
-    expect(zoomedView(here, 'in')).toEqual({ lat: 52.5, lon: 13.4, altitudeKm: 360 });
-    expect(zoomedView(here, 'out', 4).altitudeKm).toBe(3600);
-    expect(zoomedView({ ...here, altitudeKm: 30_000 }, 'out').altitudeKm).toBe(40_000); // capped
+  it('a zoom or a pan changes the view about its middle (the globe keeps its tilt and heading)', () => {
+    expect(viewChangeOf({ tool: 'zoom', args: { direction: 'in' } })).toEqual({ zoom: 0.4 });
+    expect(viewChangeOf({ tool: 'zoom', args: { direction: 'out', factor: 4 } })).toEqual({
+      zoom: 4,
+    });
+    // Without a distance, about half the width of the view (the globe knows it).
+    expect(viewChangeOf({ tool: 'pan', args: { direction: 'north' } })).toEqual({
+      pans: [{ north: 1, east: 0 }],
+    });
+    expect(viewChangeOf({ tool: 'pan', args: { direction: 'east', distance_km: 100 } })).toEqual({
+      pans: [{ north: 0, east: 1, km: 100 }],
+    });
+    // Left on the screen: the globe knows which way the view faces.
+    expect(viewChangeOf({ tool: 'pan', args: { direction: 'left' } })).toEqual({
+      pans: [{ up: 0, right: -1 }],
+    });
+    expect(viewChangeOf({ tool: 'return_to_live', args: {} })).toBeNull();
   });
 
-  it('pans by about half the view, keeping the altitude', () => {
-    const north = pannedView(here, 'north');
-    expect(north.lat).toBeCloseTo(52.5 + 540 / 111.2, 5);
-    expect(north.lon).toBe(13.4);
-    expect(north.altitudeKm).toBe(900);
-    const east = pannedView(here, 'east', 100);
-    expect(east.lon).toBeGreaterThan(13.4);
-    expect(east.lat).toBe(52.5);
-    expect(pannedView({ lat: 0, lon: 179, altitudeKm: 900 }, 'east', 500).lon).toBeLessThan(0); // wraps
-  });
-
-  it('applies to the current camera', () => {
-    useAppStore.setState({ camera: { ...here, bbox: null } });
+  it('applies to the view as it is — not a flight from the place below the camera', () => {
+    useAppStore.setState({ camera: { ...here, bbox: null }, viewRequest: null });
+    const fly = useAppStore.getState().flyRequest;
     runActions([{ tool: 'zoom', args: { direction: 'in', factor: 3 } }]);
-    expect(useAppStore.getState().flyRequest).toMatchObject({
-      lat: 52.5,
-      lon: 13.4,
-      altitudeKm: 300,
+    expect(useAppStore.getState().viewRequest).toMatchObject({ zoom: 1 / 3 });
+    expect(useAppStore.getState().flyRequest).toBe(fly);
+  });
+
+  it('several view changes in one answer are made as one', () => {
+    useAppStore.setState({ viewRequest: null });
+    runActions([
+      { tool: 'zoom', args: { direction: 'in', factor: 2 } },
+      { tool: 'set_view', args: { perspective: '3d' } },
+      { tool: 'set_view', args: { turn_degrees: 30 } },
+    ]);
+    expect(useAppStore.getState().viewRequest).toEqual({
+      zoom: 0.5,
+      perspective: '3d',
+      turnDeg: 30,
+      seq: expect.any(Number),
+    });
+    // Moves: every one kept, with a distance or without.
+    runActions([
+      { tool: 'pan', args: { direction: 'east' } },
+      { tool: 'pan', args: { direction: 'north', distance_km: 300 } },
+    ]);
+    expect(useAppStore.getState().viewRequest).toEqual({
+      pans: [
+        { north: 0, east: 1 },
+        { north: 1, east: 0, km: 300 },
+      ],
+      seq: expect.any(Number),
     });
   });
 
@@ -534,5 +560,220 @@ describe('marking a city (highlight_place)', () => {
     expect(useAppStore.getState().placeMarks.map((m) => m.id)).toEqual(['C1']);
     expect(useAppStore.getState().flyRequest).toBe(theirs);
     expect(useAppStore.getState().announcement).toBe('Marked Paris');
+  });
+
+  it('…and so is a view change asked for meanwhile (a later answer’s set_view)', async () => {
+    vi.useFakeTimers();
+    const api = answerLater(PARIS_LIMITS);
+    const fly = useAppStore.getState().flyRequest;
+    const marking = markPlace({ name: 'Paris', kind: 'city', id: 'C1' });
+    await vi.advanceTimersByTimeAsync(300);
+    useAppStore.getState().requestView({ perspective: '3d' });
+    await vi.advanceTimersByTimeAsync(1000);
+    await marking;
+    api.release();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(useAppStore.getState().flyRequest).toBe(fly);
+  });
+
+  it('a set_view of the same answer is made where the mark’s flight arrives, not before it', async () => {
+    queryClient.setQueryData(PARIS.queryKey, PARIS_LIMITS);
+    useAppStore.setState({ viewRequest: null });
+    const before = useAppStore.getState().flyRequest?.seq ?? 0;
+    runActions([
+      { tool: 'highlight_place', args: { name: 'Paris', kind: 'city', id: 'C1' } },
+      { tool: 'set_view', args: { perspective: '3d' } },
+    ]);
+    // Not yet: the mark is still finding its place.
+    expect(useAppStore.getState().viewRequest).toBeNull();
+    await vi.waitFor(() => expect(useAppStore.getState().viewRequest).not.toBeNull());
+    const s = useAppStore.getState();
+    expect(s.flyRequest!.seq).toBeGreaterThan(before);
+    expect(s.flyRequest!.lat).toBeCloseTo(48.86, 2);
+    // Asked for after the flight: the globe makes it where the flight arrives.
+    expect(s.viewRequest!.seq).toBeGreaterThan(s.flyRequest!.seq);
+    expect(s.viewRequest).toMatchObject({ perspective: '3d' });
+  });
+
+  it('…and dropped if the user takes the view meanwhile', async () => {
+    queryClient.setQueryData(PARIS.queryKey, PARIS_LIMITS);
+    useAppStore.setState({ viewRequest: null });
+    const before = useAppStore.getState().flyRequest?.seq ?? 0;
+    runActions([
+      { tool: 'highlight_place', args: { name: 'Paris', kind: 'city', id: 'C1' } },
+      { tool: 'set_view', args: { perspective: '3d' } },
+    ]);
+    noteGlobeInput();
+    await vi.waitFor(() => expect(useAppStore.getState().flyRequest!.seq).toBeGreaterThan(before));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(useAppStore.getState().viewRequest).toBeNull();
+  });
+
+  it('…or flies elsewhere meanwhile (an event picked from the list): not made where that lands', async () => {
+    vi.useFakeTimers();
+    const api = answerLater(PARIS_LIMITS);
+    useAppStore.setState({ viewRequest: null });
+    runActions([
+      { tool: 'highlight_place', args: { name: 'Paris', kind: 'city', id: 'C1' } },
+      { tool: 'zoom', args: { direction: 'in', factor: 6 } },
+    ]);
+    await vi.advanceTimersByTimeAsync(300);
+    useAppStore.getState().flyTo({ lat: 35.7, lon: 139.7, altitudeKm: 800 });
+    const theirs = useAppStore.getState().flyRequest;
+    await vi.advanceTimersByTimeAsync(1500);
+    api.release();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(useAppStore.getState().flyRequest).toBe(theirs);
+    expect(useAppStore.getState().viewRequest).toBeNull();
+  });
+
+  it('…or clears the mark meanwhile', async () => {
+    vi.useFakeTimers();
+    const api = answerLater(PARIS_LIMITS);
+    useAppStore.setState({ viewRequest: null });
+    const fly = useAppStore.getState().flyRequest;
+    runActions([
+      { tool: 'highlight_place', args: { name: 'Paris', kind: 'city', id: 'C1' } },
+      { tool: 'set_view', args: { perspective: '3d' } },
+    ]);
+    await vi.advanceTimersByTimeAsync(300);
+    useAppStore.getState().clearPlaceMarks(null);
+    await vi.advanceTimersByTimeAsync(1500);
+    api.release();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(useAppStore.getState().flyRequest).toBe(fly);
+    expect(useAppStore.getState().viewRequest).toBeNull();
+  });
+
+  /** The API answering by address: each city's limits once released, an event at once. */
+  const routes = () => {
+    const gates = new Map<string, () => void>();
+    const held = new Map<string, Promise<void>>();
+    const gate = (key: string) => {
+      if (!held.has(key)) held.set(key, new Promise<void>((r) => gates.set(key, r)));
+      return held.get(key)!;
+    };
+    const city = (name: string, lat: number, lon: number) => ({
+      status: 'found',
+      city: {
+        name,
+        kind: 'city',
+        lat,
+        lon,
+        region: 'France',
+        country: 'France',
+        countryCode: 'fr',
+        osm: 'relation/71525',
+        wikidata: 'Q90',
+        boundary: {
+          osm: 'relation/71525',
+          lines: [
+            [
+              [lon - 0.1, lat - 0.05],
+              [lon + 0.1, lat - 0.05],
+              [lon + 0.1, lat + 0.05],
+              [lon - 0.1, lat + 0.05],
+              [lon - 0.1, lat - 0.05],
+            ],
+          ],
+        },
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.includes('/api/events/')) {
+          await gate('event');
+          return new Response(
+            JSON.stringify({
+              event: { id: 'e1', location: { lat: 50.68, lon: 4.41, precision: 'city' } },
+              actions: [],
+            }),
+            { status: 200 },
+          );
+        }
+        const name = url.includes('Lyon') ? 'Lyon' : 'Paris';
+        await gate(name);
+        const body = name === 'Lyon' ? city('Lyon', 45.76, 4.84) : city('Paris', 48.86, 2.35);
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+    return { release: (key: string) => (void gate(key), gates.get(key)!()) };
+  };
+
+  it('a view change is made where the step’s own flight lands, though one of its own overtook its mark', async () => {
+    vi.useFakeTimers();
+    const api = routes();
+    api.release('event');
+    useAppStore.setState({ viewRequest: null });
+    runActions([
+      { tool: 'highlight_place', args: { name: 'Paris', kind: 'city', id: 'C1' } },
+      { tool: 'open_event', args: { event_id: 'e1' } },
+      { tool: 'zoom', args: { direction: 'in' } },
+    ]);
+    await vi.advanceTimersByTimeAsync(1500);
+    // The event flew first; the mark, overtaken by it, stood down — the zoom is made there.
+    expect(useAppStore.getState().flyRequest).toMatchObject({ lat: 50.68, lon: 4.41 });
+    expect(useAppStore.getState().viewRequest).toMatchObject({ zoom: 0.4 });
+    expect(useAppStore.getState().viewRequest!.seq).toBeGreaterThan(
+      useAppStore.getState().flyRequest!.seq,
+    );
+  });
+
+  it('…and where the mark’s late framing lands, if that came last', async () => {
+    vi.useFakeTimers();
+    const api = routes();
+    useAppStore.setState({ viewRequest: null });
+    runActions([
+      { tool: 'highlight_place', args: { name: 'Paris', kind: 'city', id: 'C1' } },
+      { tool: 'open_event', args: { event_id: 'e1' } },
+      { tool: 'set_view', args: { perspective: '3d' } },
+    ]);
+    // The pin's flight (no limits yet), then the limits and the framing; the event is closed
+    // before it loads.
+    await vi.advanceTimersByTimeAsync(1300);
+    api.release('Paris');
+    await vi.advanceTimersByTimeAsync(50);
+    const framed = useAppStore.getState().flyRequest!;
+    expect(framed.altitudeKm).toBeLessThan(45);
+    useAppStore.getState().selectEvent(null);
+    api.release('event');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(useAppStore.getState().flyRequest).toBe(framed);
+    expect(useAppStore.getState().viewRequest).toMatchObject({ perspective: '3d' });
+  });
+
+  it('a later answer’s mark is not taken away by an earlier mark framed late', async () => {
+    vi.useFakeTimers();
+    queryClient.setQueryData(placeNamesQuery.queryKey, [
+      { id: 'C1', name: 'Paris', lat: 48.87, lon: 2.33, minZoom: 1.7, kind: 'C' as const },
+      { id: 'C2', name: 'Lyon', lat: 45.76, lon: 4.84, minZoom: 2, kind: 'C' as const },
+    ]);
+    const api = routes();
+    useAppStore.setState({ viewRequest: null });
+    runActions([{ tool: 'highlight_place', args: { name: 'Paris', kind: 'city', id: 'C1' } }]);
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(useAppStore.getState().flyRequest).toMatchObject({ lat: 48.87, lon: 2.33 });
+    runActions([
+      { tool: 'highlight_place', args: { name: 'Lyon', kind: 'city', id: 'C2' } },
+      { tool: 'set_view', args: { perspective: '3d' } },
+    ]);
+    await vi.advanceTimersByTimeAsync(300);
+    // Paris's limits come while Lyon waits for its own: Paris is not framed now.
+    api.release('Paris');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(useAppStore.getState().flyRequest).toMatchObject({ lat: 45.76, lon: 4.84 });
+    expect(useAppStore.getState().viewRequest).toMatchObject({ perspective: '3d' });
+  });
+
+  it('a mark with nothing to fly to leaves the view change to the view as it is', async () => {
+    useAppStore.setState({ viewRequest: null });
+    const fly = useAppStore.getState().flyRequest;
+    runActions([
+      { tool: 'highlight_place', args: { name: 'Nowhere at all', kind: 'any' } },
+      { tool: 'zoom', args: { direction: 'out' } },
+    ]);
+    await vi.waitFor(() => expect(useAppStore.getState().viewRequest).toMatchObject({ zoom: 2.5 }));
+    expect(useAppStore.getState().flyRequest).toBe(fly);
   });
 });

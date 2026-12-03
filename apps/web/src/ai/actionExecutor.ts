@@ -14,13 +14,14 @@ import {
   type PlaceName,
   type Resolution,
 } from '@worldlens/shared';
+import { mergeViews, type PanMove, type ViewChange } from '../globe/viewGestures';
 import { account } from '../lib/account';
 import { api } from '../lib/api';
 import { showCountryNamed } from '../lib/countries';
 import { isCityMark, marksView, type CityLimits } from '../lib/placeMarks';
 import { cityLimitsQuery, placeNamesQuery, placeShapesQuery } from '../hooks/useData';
 import { queryClient } from '../lib/queryClient';
-import { ownView } from '../lib/viewOwner';
+import { globeInputs, ownView } from '../lib/viewOwner';
 import type { QualityPreference } from '../perf/tiers';
 import { useAccount, type AccountSection } from '../state/account';
 import { useAppStore, type PlaceMark } from '../state/store';
@@ -61,40 +62,56 @@ export function toSteps(actions: ClientAction[]): ClientAction[][] {
   return steps;
 }
 
-const COMPASS = {
-  north: [1, 0],
-  south: [-1, 0],
-  east: [0, 1],
-  west: [0, -1],
-  northeast: [Math.SQRT1_2, Math.SQRT1_2],
-  northwest: [Math.SQRT1_2, -Math.SQRT1_2],
-  southeast: [-Math.SQRT1_2, Math.SQRT1_2],
-  southwest: [-Math.SQRT1_2, -Math.SQRT1_2],
-} as const;
+type PanDirection = Extract<ClientAction, { tool: 'pan' }>['args']['direction'];
 
-/** Where a zoom from the current view lands: same centre, altitude ÷ or × factor. */
-export function zoomedView(
-  camera: { lat: number; lon: number; altitudeKm: number },
-  direction: 'in' | 'out',
-  factor = 2.5,
-): { lat: number; lon: number; altitudeKm: number } {
-  const alt = direction === 'in' ? camera.altitudeKm / factor : camera.altitudeKm * factor;
-  return { lat: camera.lat, lon: camera.lon, altitudeKm: Math.min(40_000, Math.max(1, alt)) };
-}
+/** A pan's direction: on the compass, or on the screen (up is the way the view faces). */
+const WAYS = {
+  north: { north: 1, east: 0 },
+  south: { north: -1, east: 0 },
+  east: { north: 0, east: 1 },
+  west: { north: 0, east: -1 },
+  northeast: { north: Math.SQRT1_2, east: Math.SQRT1_2 },
+  northwest: { north: Math.SQRT1_2, east: -Math.SQRT1_2 },
+  southeast: { north: -Math.SQRT1_2, east: Math.SQRT1_2 },
+  southwest: { north: -Math.SQRT1_2, east: -Math.SQRT1_2 },
+  up: { up: 1, right: 0 },
+  down: { up: -1, right: 0 },
+  right: { up: 0, right: 1 },
+  left: { up: 0, right: -1 },
+} as const satisfies Record<PanDirection, PanMove>;
 
-/** Where a pan from the current view lands; default distance about half the visible width. */
-export function pannedView(
-  camera: { lat: number; lon: number; altitudeKm: number },
-  direction: keyof typeof COMPASS,
-  distanceKm = camera.altitudeKm * 0.6,
-): { lat: number; lon: number; altitudeKm: number } {
-  const [north, east] = COMPASS[direction];
-  const lat = Math.min(85, Math.max(-85, camera.lat + (north * distanceKm) / 111.2));
-  const cos = Math.max(0.05, Math.cos((camera.lat * Math.PI) / 180));
-  let lon = camera.lon + (east * distanceKm) / (111.2 * cos);
-  if (lon > 180) lon -= 360;
-  if (lon < -180) lon += 360;
-  return { lat, lon, altitudeKm: camera.altitudeKm };
+/**
+ * The view change a set_view, zoom or pan asks for, or null for another tool. The globe makes
+ * it about the ground in the middle of the view — what the user is looking at, not the place
+ * below the camera, which a tilted view looks away from — keeping its tilt and heading unless
+ * asked to change them (GlobeController.requestView). A zoom is 2.5 times closer or farther
+ * unless said; a pan goes about half the width of the view unless a distance is said, towards a
+ * compass direction or one on the screen.
+ */
+export function viewChangeOf(a: ClientAction): ViewChange | null {
+  switch (a.tool) {
+    case 'set_view':
+      return {
+        ...(a.args.perspective ? { perspective: a.args.perspective } : {}),
+        ...(a.args.face_north ? { north: true } : {}),
+        ...(a.args.turn_degrees ? { turnDeg: a.args.turn_degrees } : {}),
+      };
+    case 'zoom': {
+      const factor = a.args.factor ?? 2.5;
+      return { zoom: a.args.direction === 'in' ? 1 / factor : factor };
+    }
+    case 'pan':
+      return {
+        pans: [
+          {
+            ...WAYS[a.args.direction],
+            ...(a.args.distance_km ? { km: a.args.distance_km } : {}),
+          },
+        ],
+      };
+    default:
+      return null;
+  }
 }
 
 const SECTION: Record<string, AccountSection> = {
@@ -193,23 +210,40 @@ function placeToMark(args: MarkArgs, names: PlaceName[]): PlaceMark | null {
     : null;
 }
 
+/** Marks asked for so far (markPlaces): an earlier one's late framing gives way to a later one. */
+let marksBegun = 0;
+
+/**
+ * What a flight that sets off only once something has loaded came to (see applyStep): the
+ * flight request it made (its seq); null — it was to fly but stood down, the user or a later
+ * request having moved on; or undefined — there was nothing to fly to.
+ */
+type LateFlight = number | null | undefined;
+
 /**
  * Mark places (highlight_place): each city, river, lake, sea, mountain or desert drawn on the
  * globe, then the camera brought to show them all (several marked in one answer are framed
  * together). A city is framed by its limits (its boundary, fetched here and by the globe
  * alike): the camera waits a moment for them, and if they come later it frames them then —
- * unless the view has been moved meanwhile. "none" clears every mark.
+ * unless the view has been moved meanwhile. "none" clears every mark. `flew` hears of each
+ * flight it asks for (that later one too).
  */
-export async function markPlaces(list: MarkArgs[]): Promise<void> {
+export async function markPlaces(
+  list: MarkArgs[],
+  flew?: (seq: number) => void,
+): Promise<LateFlight> {
+  const mine = ++marksBegun;
   const s = useAppStore.getState();
   if (list.some((a) => a.name === 'none')) s.clearPlaceMarks(null);
   const wanted = list.filter((a) => a.name !== 'none');
-  if (wanted.length === 0) return;
+  if (wanted.length === 0) return undefined;
   const names = await queryClient.ensureQueryData(placeNamesQuery);
-  // The flight asked for last, as this begins (a fly_to of the same answer included). One asked
-  // for while this waits for a city's limits — a later mark, an event opened, a tour step —
-  // is the later word, and the camera stays with it.
+  // The flight and view change asked for last, as this begins (a fly_to of the same answer
+  // included). One asked for while this waits for a city's limits — a later mark, an event
+  // opened, a tour step, a later answer's set_view — is the later word, and the camera stays
+  // with it.
   const before = useAppStore.getState().flyRequest?.seq;
+  const viewBefore = useAppStore.getState().viewRequest?.seq;
   const marks: PlaceMark[] = [];
   for (const args of wanted) {
     const mark = placeToMark(args, names);
@@ -221,7 +255,7 @@ export async function markPlaces(list: MarkArgs[]): Promise<void> {
     // The same place twice in one answer is one mark, framed as one.
     if (!marks.some((m) => m.id === mark.id)) marks.push(mark);
   }
-  if (marks.length === 0) return;
+  if (marks.length === 0) return undefined;
   const limits: CityLimits = {};
   const asked = Promise.all(
     marks.filter(isCityMark).map((m) =>
@@ -248,14 +282,19 @@ export async function markPlaces(list: MarkArgs[]): Promise<void> {
   const marked = still();
   if (marked.length > 0)
     useAppStore.getState().announce(`Marked ${marked.map((m) => m.name).join(', ')}`);
-  const overtaken = useAppStore.getState().flyRequest?.seq !== before;
+  const now = useAppStore.getState();
+  const overtaken = now.flyRequest?.seq !== before || now.viewRequest?.seq !== viewBefore;
+  // Overtaken, or every mark cleared meanwhile.
   const view = overtaken ? null : marksView(marked, names, shapes, limits);
-  if (!view) return;
+  if (!view) return null;
   useAppStore.getState().flyTo(view);
+  const flight = useAppStore.getState().flyRequest?.seq;
+  if (flight !== undefined) flew?.(flight);
   const ours = ownView();
   const flown = Date.now();
   void asked.then(() => {
-    if (Date.now() - flown > LATE_FIT_MS || !ours.stillOurs()) return;
+    // Not once a later mark is asked for: it is the later word, though it has not flown yet.
+    if (Date.now() - flown > LATE_FIT_MS || !ours.stillOurs() || marksBegun !== mine) return;
     const framed = marksView(still(), names, shapes, limits);
     const same =
       framed &&
@@ -263,15 +302,30 @@ export async function markPlaces(list: MarkArgs[]): Promise<void> {
       framed.lat === view.lat &&
       framed.lon === view.lon &&
       framed.altitudeKm === view.altitudeKm;
-    if (framed && !same) useAppStore.getState().flyTo(framed);
+    if (!framed || same) return;
+    useAppStore.getState().flyTo(framed);
+    const again = useAppStore.getState().flyRequest?.seq;
+    if (again !== undefined) flew?.(again);
   });
+  return flight;
 }
 
 /** One place (a chip done again, or a single highlight_place). */
 export const markPlace = (args: MarkArgs) => markPlaces([args]);
 
-export function applyAction(a: ClientAction): void {
+/**
+ * Applies one action. For one whose flight sets off only once something has loaded (a place to
+ * mark, a country to find), returns that wait: a view change of the same answer comes after it
+ * (applyStep).
+ */
+export function applyAction(a: ClientAction): Promise<LateFlight> | void {
   const s = useAppStore.getState();
+  // set_view, zoom, pan: made where a flight asked for just before arrives.
+  const change = viewChangeOf(a);
+  if (change) {
+    s.requestView(change);
+    return;
+  }
   switch (a.tool) {
     case 'fly_to':
       if (a.args.lat !== undefined && a.args.lon !== undefined) {
@@ -282,20 +336,6 @@ export function applyAction(a: ClientAction): void {
           ...(a.args.label ? { label: a.args.label } : {}),
         });
       }
-      break;
-    case 'zoom':
-      s.flyTo(zoomedView(s.camera, a.args.direction, a.args.factor));
-      break;
-    case 'pan':
-      s.flyTo(pannedView(s.camera, a.args.direction, a.args.distance_km));
-      break;
-    case 'set_view':
-      // Made where a flight asked for just before arrives (GlobeController.requestView).
-      s.requestView({
-        ...(a.args.perspective ? { perspective: a.args.perspective } : {}),
-        ...(a.args.face_north ? { north: true } : {}),
-        ...(a.args.turn_degrees ? { turnDeg: a.args.turn_degrees } : {}),
-      });
       break;
     case 'set_time':
       s.setTime(parseIso(a.args.date), a.args.resolution ?? resolutionForIso(a.args.date));
@@ -354,16 +394,16 @@ export function applyAction(a: ClientAction): void {
       break;
     case 'highlight_place':
       // Several in one step are marked together (applyStep).
-      void markPlace(a.args).catch(() => undefined);
-      break;
+      return markPlace(a.args).catch(() => undefined);
     case 'open_country': {
       const name = a.args.name;
-      void showCountryNamed(queryClient, name)
+      return showCountryNamed(queryClient, name)
         .then((found) => {
-          if (!found) useAppStore.getState().announce(`No country named ${name} on the map`);
+          if (found) return useAppStore.getState().flyRequest?.seq;
+          useAppStore.getState().announce(`No country named ${name} on the map`);
+          return undefined;
         })
         .catch(() => undefined);
-      break;
     }
     case 'play_timeline': {
       const { playing, from, resolution, speed } = a.args;
@@ -390,28 +430,88 @@ export function applyAction(a: ClientAction): void {
   }
 }
 
-/** Apply one step; if it opens an event without moving the camera, fly to that event. */
+/** Steps applied so far: a step's view change still waiting is dropped once another begins. */
+let stepsBegun = 0;
+
+/**
+ * Apply one step. Its flights set off first — some only once something has loaded: a place to
+ * mark, a country or an event to open (an event opened without a fly_to is flown to) — and its
+ * view changes (set_view, zoom, pan) after them, made as one: so they are made where those
+ * flights arrive (GlobeController.requestView), not before them, on the view being left. One
+ * still waiting when the user takes the view, or when the next answer or tour step begins, is
+ * dropped.
+ */
 function applyStep(step: ClientAction[]): void {
+  const step0 = ++stepsBegun;
+  const inputs0 = globeInputs();
+  const flights: Promise<LateFlight>[] = [];
+  // Every flight the step's marks ask for — a city framed late by its limits too.
+  const markFlights = new Set<number>();
+  let view: ViewChange | undefined;
   // Places marked in one answer are framed together, not each in turn.
   const marks = step.filter((a) => a.tool === 'highlight_place');
-  if (marks.length > 1)
-    void markPlaces(marks.map((a) => a.args as MarkArgs)).catch(() => undefined);
-  for (const a of step) if (marks.length <= 1 || a.tool !== 'highlight_place') applyAction(a);
-  const open = step.find((a) => a.tool === 'open_event');
+  if (marks.length > 0)
+    flights.push(
+      markPlaces(
+        marks.map((a) => a.args as MarkArgs),
+        (seq) => markFlights.add(seq),
+      ).catch(() => undefined),
+    );
+  for (const a of step) {
+    if (a.tool === 'highlight_place') continue;
+    const change = viewChangeOf(a);
+    if (change) view = mergeViews(view, change);
+    else {
+      const flight = applyAction(a);
+      if (flight) flights.push(flight);
+    }
+  }
+  // The event left open, if the step opens several.
+  const open = step.filter((a) => a.tool === 'open_event').pop();
   if (open && !step.some((a) => a.tool === 'fly_to')) {
     const id = (open.args as { event_id: string }).event_id;
-    void api
-      .event(id)
-      .then(({ event }) => {
-        if (useAppStore.getState().selectedEventId !== id) return;
-        useAppStore.getState().flyTo({
-          lat: event.location.lat,
-          lon: event.location.lon,
-          altitudeKm: event.location.precision === 'city' ? 800 : 2200,
-        });
-      })
-      .catch(() => undefined);
+    flights.push(
+      api
+        .event(id)
+        .then(({ event }): LateFlight => {
+          // Another event opened, or this one closed, meanwhile.
+          if (useAppStore.getState().selectedEventId !== id) return null;
+          useAppStore.getState().flyTo({
+            lat: event.location.lat,
+            lon: event.location.lon,
+            altitudeKm: event.location.precision === 'city' ? 800 : 2200,
+          });
+          return useAppStore.getState().flyRequest?.seq;
+        })
+        .catch(() => undefined),
+    );
   }
+  if (!view) return;
+  const change = view;
+  if (flights.length === 0) {
+    useAppStore.getState().requestView(change);
+    return;
+  }
+  // The flight asked for last as the step's waits begin (its fly_to, if it has one).
+  const flownBefore = useAppStore.getState().flyRequest?.seq;
+  void Promise.allSettled(flights).then((done) => {
+    if (stepsBegun !== step0 || globeInputs() !== inputs0) return;
+    const came = done.map((r) => (r.status === 'fulfilled' ? r.value : undefined));
+    const own = new Set([
+      ...came.filter((seq): seq is number => typeof seq === 'number'),
+      ...markFlights,
+    ]);
+    // The step's flights all stood down (the user moved on: cleared the mark, closed the
+    // event): so does the view change. One that stood down for another of the step's own (a
+    // country flown to while a mark waited) is not that.
+    if (own.size === 0 && came.includes(null)) return;
+    // Made where the step's last flight arrives — not where one asked for meanwhile does (an
+    // event picked from the list, a search result, a later mark): then it is dropped, as the
+    // step's own flight would have been.
+    const latest = useAppStore.getState().flyRequest?.seq;
+    if (own.size > 0 ? latest === undefined || !own.has(latest) : latest !== flownBefore) return;
+    useAppStore.getState().requestView(change);
+  });
 }
 
 /**

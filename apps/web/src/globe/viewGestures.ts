@@ -72,9 +72,23 @@ const MAC_NOTCH = 4.000244140625;
  *  - on a Mac (Chrome, Safari), wheelDelta = 3 × delta: a trackpad (or a Magic Mouse), and
  *    fractions: a wheel's accelerated notches;
  *  - both axes at once, or steps under 4 px: two fingers.
- * Read deltaMode first: Firefox turns lines into pixels once deltaY has been read.
+ * Firefox shows a page a wheel's lines as lines if it reads deltaMode first, and as pixels if
+ * it reads a delta first (as Cesium does) — for the whole event, so a deltaMode read here made
+ * Cesium's zoom twice as far (it counts 40 px a line). There deltaMode is read only where
+ * wheelDelta cannot tell: it is 120 a notch for a wheel (a fraction of that for a fine one:
+ * Windows, Linux), and three times the pixels otherwise — a touchpad's, or on a Mac a wheel's
+ * lines too (dom/events/WheelEvent.cpp).
  */
 export function wheelDevice(e: WheelLike, p: WheelPlatform): WheelDevice | null {
+  if (p.firefox) {
+    const wx = e.wheelDeltaX ?? 0;
+    const wy = e.wheelDeltaY ?? 0;
+    if ((wx === 0) !== (wy === 0) && (!p.mac || (wx + wy) % 120 === 0)) {
+      // A wheel's (whole or part) notches, or a touchpad's pixels (its wheelDelta is 3 × them).
+      const d = Math.abs(wx !== 0 ? e.deltaX : e.deltaY);
+      return Math.abs(wx + wy) === Math.round(3 * d) ? 'touchpad' : 'mouse';
+    }
+  }
   const mode = e.deltaMode;
   if (e.momentum === true) return 'touchpad';
   if (mode !== PIXEL) return 'mouse';
@@ -86,7 +100,7 @@ export function wheelDevice(e: WheelLike, p: WheelPlatform): WheelDevice | null 
   const w = Math.abs((sideways ? e.wheelDeltaX : e.wheelDeltaY) ?? 0);
   const oneAxis = dx === 0 || dy === 0;
   const notches = oneAxis && w !== 0 && w % 120 === 0;
-  if (p.firefox) return notches ? 'mouse' : 'touchpad';
+  if (p.firefox) return notches && w !== Math.round(3 * d) ? 'mouse' : 'touchpad';
   if (notches && w !== 3 * d) return 'mouse';
   if (oneAxis && d % MAC_NOTCH === 0) return 'mouse';
   if (p.mac && !p.zoomedPage && w === 3 * d) return 'touchpad';
@@ -118,6 +132,7 @@ export class WheelSorter {
     if (e.ctrlKey || e.metaKey) {
       if (e.ctrlKey && !ctrlHeld) this.prior = 'touchpad';
       this.lastAt = nowMs;
+      this.stream = null; // a swipe after the pinch is judged afresh
       return 'pinch';
     }
     const device = this.deviceOf(e, nowMs);
@@ -193,9 +208,15 @@ export function wheelTilt(dx: number, dy: number): number {
 export const PITCH_TOP_DOWN = -Math.PI / 2;
 export const PITCH_MOST_TILTED = -0.2;
 
-/** A pitch moved by `delta`, kept between straight down and the most tilted. */
+/**
+ * A pitch moved by `delta`, kept between straight down and the most tilted. A view already
+ * past a limit (Cesium's own tilt goes nearer the horizon) is not snapped back: it may only
+ * come back towards the range.
+ */
 export function clampPitch(pitch: number, delta: number): number {
-  return Math.max(PITCH_TOP_DOWN, Math.min(PITCH_MOST_TILTED, pitch + delta));
+  const lo = Math.min(PITCH_TOP_DOWN, pitch);
+  const hi = Math.max(PITCH_MOST_TILTED, pitch);
+  return Math.max(lo, Math.min(hi, pitch + delta));
 }
 
 /** The tilt of the 3D view: steeper from far away, where a low view would show only the sky. */
@@ -215,6 +236,90 @@ export function isNorthUp(heading: number): boolean {
 }
 
 /**
+ * A move along the ground: a compass direction (its parts north and east; south and west are
+ * negative) or one on the screen (up — the way the view faces — and right), and how far (km;
+ * without it, about half the width of the view).
+ */
+export type PanMove = ({ north: number; east: number } | { up: number; right: number }) & {
+  km?: number;
+};
+
+/**
+ * A change of the view asked for by the app (the assistant's set_view, zoom and pan), made about
+ * the ground in the middle of the view: 2D or 3D, north up, a turn (degrees, positive to the
+ * right); closer or farther (`zoom`: the distance times this); moved along the ground (`pans`,
+ * one after the other).
+ */
+export interface ViewChange {
+  perspective?: '2d' | '3d';
+  north?: boolean;
+  turnDeg?: number;
+  zoom?: number;
+  pans?: PanMove[];
+}
+
+/** Two view changes asked for one after the other, made as one. */
+export function mergeViews(a: ViewChange | undefined, b: ViewChange): ViewChange {
+  const out: ViewChange = {};
+  const perspective = b.perspective ?? a?.perspective;
+  if (perspective) out.perspective = perspective;
+  if (a?.north || b.north) out.north = true;
+  // North up sets the heading: a turn asked for before it is gone.
+  const turn = b.north ? (b.turnDeg ?? 0) : (a?.turnDeg ?? 0) + (b.turnDeg ?? 0);
+  if (turn) out.turnDeg = turn;
+  const zoom = (a?.zoom ?? 1) * (b.zoom ?? 1);
+  if (zoom !== 1) out.zoom = zoom;
+  // Moves, one after the other: each measured when made (the view's width, the way it faces).
+  const pans = [...(a?.pans ?? []), ...(b.pans ?? [])];
+  if (pans.length > 0) out.pans = pans;
+  return out;
+}
+
+/**
+ * Where moves along the ground take the view, in km north and east: the view facing `heading`
+ * (radians, clockwise from north) for those on the screen, `stepKm` for those without a distance.
+ */
+export function panKm(
+  pans: readonly PanMove[],
+  heading: number,
+  stepKm: number,
+): { north: number; east: number } {
+  let north = 0;
+  let east = 0;
+  for (const m of pans) {
+    const km = m.km ?? stepKm;
+    if ('up' in m) {
+      // Up the screen is the way the view faces; right, a quarter turn clockwise from it.
+      north += (m.up * Math.cos(heading) - m.right * Math.sin(heading)) * km;
+      east += (m.up * Math.sin(heading) + m.right * Math.cos(heading)) * km;
+    } else {
+      north += m.north * km;
+      east += m.east * km;
+    }
+  }
+  return { north, east };
+}
+
+/** A place moved along the ground by km north and east (negative: south, west). */
+export function movedBy(
+  lat: number,
+  lon: number,
+  northKm: number,
+  eastKm: number,
+): { lat: number; lon: number } {
+  const KM_PER_DEG = 111.2;
+  const cos = Math.max(0.05, Math.cos((lat * Math.PI) / 180));
+  let to = lon + eastKm / (KM_PER_DEG * cos);
+  // Across the date line (as many times round as it takes, near the poles).
+  if (to >= 180 || to < -180) to = ((((to + 180) % 360) + 360) % 360) - 180;
+  // Kept off the poles — but a place already nearer one (a view of the Arctic) is not snapped
+  // back: it may only move away from the pole, or along it.
+  const hi = Math.max(85, lat);
+  const lo = Math.min(-85, lat);
+  return { lat: Math.min(hi, Math.max(lo, lat + northKm / KM_PER_DEG)), lon: to };
+}
+
+/**
  * What a click on the compass does: faces north if the view is turned; facing north, switches
  * between looking straight down (2D) and a tilted view (3D) — so a turned, tilted view is two
  * clicks from a flat north-up map, as on Google Earth.
@@ -227,12 +332,13 @@ export function compassAction(o: { heading: number; pitch: number }): CompassAct
 
 /**
  * How round the compass dial is drawn: a dial lying on the ground, seen at the view's tilt —
- * round looking straight down (1), flatter as the view tilts (to 0.45 at the most tilted).
- * Exaggerated, so that a 3D view from orbit, tilted ~18°, still shows.
+ * round looking straight down (1), flatter as the view tilts, to 0.65 at the most tilted (any
+ * flatter and the N ran into the "3D" in the middle). Eased so that the first degrees count
+ * most: a 3D view from orbit, tilted ~18°, still shows.
  */
 export function dialRoundness(pitch: number): number {
   const tilt = (pitch - PITCH_TOP_DOWN) / (PITCH_MOST_TILTED - PITCH_TOP_DOWN);
-  return 1 - 0.55 * Math.min(1, Math.max(0, tilt));
+  return 1 - 0.35 * Math.sin((Math.PI / 2) * Math.min(1, Math.max(0, tilt)));
 }
 
 /** Where north is on the dial (radius 1, y down): turned against the heading, flattened by the tilt. */

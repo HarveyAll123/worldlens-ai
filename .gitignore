@@ -26,4 +26,5 @@ agent/
 .claude/skills/design-taste-frontend
 .claude/skills/impeccable
 .claude/agents/
+.claude/launch.json
 env.local.download

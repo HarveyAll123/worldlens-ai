@@ -23,7 +23,7 @@ const KEYS: Array<{ label: string; keys: string[] }> = [
 const TIPS = [
   'Globe: drag to turn; scroll, pinch or double-tap to zoom. A tap on land opens that country.',
   'Mouse: Ctrl + drag or the middle button tilts and turns; Shift + wheel tilts.',
-  'Touchpad: swipe with two fingers to move, pinch to zoom, Shift + swipe to tilt and turn. Settings › Scrolling can make a swipe zoom instead.',
+  'Touchpad: swipe with two fingers to move, pinch to zoom, Shift + swipe to tilt and turn. Layers › Scrolling can make a swipe zoom instead.',
   'Compass (top right): click to face north, then to switch 2D / 3D; drag it to turn and tilt. Touch screens: two fingers up or down tilt, a twist turns.',
   'Drag the timeline to scrub; scroll or swipe to step; pinch or ⌘/Ctrl+scroll to zoom.',
   'Click a marker or an event row to open it. Country names in search open their borders of the day.',

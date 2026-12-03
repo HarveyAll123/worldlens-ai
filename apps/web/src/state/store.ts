@@ -13,7 +13,7 @@ import {
   type Resolution,
 } from '@worldlens/shared';
 import type { QualityPreference, QualityTier } from '../perf/tiers';
-import type { ScrollMode } from '../globe/viewGestures';
+import type { ScrollMode, ViewChange } from '../globe/viewGestures';
 
 export type Mode = 'live' | 'historical';
 export type SheetView = 'events' | 'detail' | 'assistant' | 'search' | 'layers';
@@ -46,13 +46,11 @@ export interface FlyRequest {
 }
 
 /**
- * A turn or tilt of the view asked for by the assistant (set_view): 2D (straight down) or 3D
- * (tilted), north up, a turn in degrees. Made where a flight asked for just before arrives.
+ * A change of the view asked for by the assistant (set_view, zoom, pan): 2D (straight down) or
+ * 3D (tilted), north up, a turn in degrees, closer or farther, moved along the ground — about
+ * the ground in the middle of the view. Made where a flight asked for just before arrives.
  */
-export interface ViewRequest {
-  perspective?: '2d' | '3d';
-  north?: boolean;
-  turnDeg?: number;
+export interface ViewRequest extends ViewChange {
   seq: number;
 }
 
