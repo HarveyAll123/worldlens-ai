@@ -29,6 +29,7 @@ import { TerritoryLayer, territoryPainting } from './TerritoryLayer';
 import type { TerritoryScene } from './territory';
 import { TextOverlay } from './TextOverlay';
 import { DOUBLE_TAP_MS, SETTLED_MS, TouchGesture } from './touchGesture';
+import { TwoFingers, type FingersMove } from './twoFingers';
 import {
   ORBIT_RAD_PER_PX,
   PITCH_TOP_DOWN,
@@ -65,6 +66,8 @@ const DOUBLE_TAP_MIN_M = 1000;
 const SWING_S = 0.6;
 /** How long the assistant's zoom or pan takes (s). */
 const MOVE_S = 1.2;
+/** Below this height (m) two fingers turn the view about the ground between them, as a map. */
+const TURN_AT_FINGERS_BELOW_M = 1_000_000;
 
 export interface GlobeCallbacks {
   /** A marker click; `at` is the click in CSS pixels from the globe's top-left corner. */
@@ -281,6 +284,14 @@ export class GlobeController {
     scene.fog.enabled = true;
     scene.screenSpaceCameraController.minimumZoomDistance = 800;
     scene.screenSpaceCameraController.maximumZoomDistance = 45_000_000;
+    // Cesium's pinch zooms — and also turned and tilted the view with every twist and drift of
+    // the fingers, so a zoom swung the map round. It keeps only the zoom: two fingers turn and
+    // tilt the view here, and only when they clearly mean to (twoFingers.ts).
+    scene.screenSpaceCameraController.tiltEventTypes = [
+      Cesium.CameraEventType.MIDDLE_DRAG,
+      { eventType: Cesium.CameraEventType.LEFT_DRAG, modifier: Cesium.KeyboardEventModifier.CTRL },
+      { eventType: Cesium.CameraEventType.RIGHT_DRAG, modifier: Cesium.KeyboardEventModifier.CTRL },
+    ];
     // Start from a calm, far view; the intro fly gives the performance manager real frames.
     this.viewer.camera.setView({ destination: Cesium.Cartesian3.fromDegrees(40, 18, 30_000_000) });
 
@@ -331,6 +342,15 @@ export class GlobeController {
       }),
     );
     this.removeListeners.push(scene.postRender.addEventListener(() => this.perf.frame()));
+    // Two fingers on a touch screen, read together once a frame (twoFingers.ts) — from preUpdate,
+    // which comes every frame, before Cesium decides whether to draw it: a turn or a tilt with
+    // no zoom is drawn too.
+    this.removeListeners.push(
+      scene.preUpdate.addEventListener(() => {
+        const m = this.fingers.step(performance.now());
+        if (m) this.twoFingersMoved(m);
+      }),
+    );
     this.removeListeners.push(
       scene.preRender.addEventListener(() => {
         this.noteCameraMove();
@@ -397,6 +417,12 @@ export class GlobeController {
       this.userPressed();
       const now = performance.now();
       const p = local(e);
+      if (e.pointerType === 'touch') {
+        this.fingers.fingerDown(e.pointerId, p.x, p.y, e.isPrimary);
+        // Safari's gesture events from these fingers (on an iPhone), if they came first: not a
+        // touchpad's, so not followed (see onSafariGesture).
+        this.safariGesture = null;
+      }
       const second = this.touch.pointerDown(
         e.pointerId,
         e.pointerType,
@@ -417,8 +443,12 @@ export class GlobeController {
     const move = (e: PointerEvent) => {
       const p = local(e);
       this.touch.pointerMove(e.pointerId, p.x, p.y);
+      if (e.pointerType === 'touch') this.fingers.fingerMove(e.pointerId, p.x, p.y);
     };
-    const up = (e: PointerEvent) => this.touch.pointerUp(e.pointerId);
+    const up = (e: PointerEvent) => {
+      this.touch.pointerUp(e.pointerId);
+      this.fingers.fingerUp(e.pointerId);
+    };
     const wheel = () => {
       cb.onUserInput?.();
       this.userPressed();
@@ -797,6 +827,8 @@ export class GlobeController {
 
   /** Fingers on the globe, to tell a tap from a drag, a pinch or a press held. */
   private touch = new TouchGesture();
+  /** Two fingers on a touch screen: whether they turn or tilt the view (Cesium zooms). */
+  private fingers = new TwoFingers();
   /** A tap waiting a moment to see whether it is the first of a double tap. */
   private pendingTap: { timer: ReturnType<typeof setTimeout>; run: () => void } | null = null;
   /** When the camera last moved (performance clock), and where it was then. */
@@ -1072,7 +1104,12 @@ export class GlobeController {
       return;
     }
     const g = this.safariGesture;
-    if (!g) return;
+    // Fingers on the screen after all (which of their events comes first is not known): theirs
+    // are the two-finger gestures (twoFingers.ts), not this.
+    if (!g || this.touch.touching()) {
+      this.safariGesture = null;
+      return;
+    }
     const r = this.viewer.scene.canvas.getBoundingClientRect();
     if (e.scale > 0 && g.scale > 0)
       this.zoomAt(e.clientX - r.left, e.clientY - r.top, g.scale / e.scale);
@@ -1081,6 +1118,23 @@ export class GlobeController {
     if (turn) this.orbit((-turn * Math.PI) / 180, 0);
     g.scale = e.scale;
     g.rotation = e.rotation;
+    this.viewer.scene.requestRender();
+  }
+
+  /**
+   * Two fingers on a touch screen turned or tilted the view (twoFingers.ts; Cesium zooms). Close
+   * to the ground a turn goes about the ground between the fingers, as a map's; from farther
+   * away about the middle of the view, as the compass's — kept still, ground far from the
+   * middle would swing the whole globe round it. A tilt goes about the middle. Not during a
+   * flight, which Cesium's own input waits out too.
+   */
+  private twoFingersMoved(m: FingersMove): void {
+    if (this.destroyed || (m.turn === 0 && m.tilt === 0)) return;
+    if (!this.viewer.scene.screenSpaceCameraController.enableInputs) return;
+    const close = this.viewer.camera.positionCartographic.height < TURN_AT_FINGERS_BELOW_M;
+    // Fingers turning clockwise turn the map with them (heading goes down).
+    if (m.turn !== 0) this.orbit(-m.turn, 0, close ? m.at : undefined);
+    if (m.tilt !== 0) this.orbit(0, m.tilt);
     this.viewer.scene.requestRender();
   }
 
@@ -1176,16 +1230,19 @@ export class GlobeController {
   }
 
   /**
-   * Turns (heading) and tilts (pitch) the view about the ground in its middle, which stays put.
+   * Turns (heading) and tilts (pitch) the view about the ground in its middle, which stays put
+   * (or about the ground at `about`, CSS px on the globe, where that is ground).
    * Positive: heading clockwise (the view turns right), pitch towards the horizon. The tilt stops
    * at straight down and short of the horizon. Where the middle is sky, the camera turns and
    * tilts where it is (about the ground below it, it swung through the air).
    */
-  orbit(dHeading: number, dPitch: number): void {
+  orbit(dHeading: number, dPitch: number, about?: { x: number; y: number }): void {
     if (dHeading === 0 && dPitch === 0) return;
     const camera = this.viewer.camera;
     const c = this.viewer.scene.canvas;
-    const target = this.surfaceUnder(c.clientWidth / 2, c.clientHeight / 2);
+    const target =
+      (about && this.surfaceUnder(about.x, about.y)) ??
+      this.surfaceUnder(c.clientWidth / 2, c.clientHeight / 2);
     if (!target) {
       camera.setView({
         orientation: {
