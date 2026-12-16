@@ -10,6 +10,7 @@ import {
   joinEnds,
   landBorders,
   parseOhmIndex,
+  polityAt,
   polityLabels,
   tilesInView,
   type OhmPolity,
@@ -243,6 +244,57 @@ describe('the bundled OpenHistoricalMap snapshot', () => {
     // borderLines draws LineStrings only.
     const drawn = lines.map((l) => l.geometry.coordinates as number[][]);
     expect(segments(drawn)).toEqual(segments(pieces));
+  });
+});
+
+describe('country names on the bundled snapshot', () => {
+  const dir = path.resolve(__dirname, '../../public/data/ohm');
+  const read = (f: string) => JSON.parse(readFileSync(path.join(dir, f), 'utf8'));
+  const index = parseOhmIndex(read('polities.json'));
+  const coarse = (read('ways-coarse.json') as { ways: number[][] }).ways;
+  const label = (name: string, day: string) => {
+    const p = activeOn(index.polities, day).find((q) => q.name === name);
+    if (!p) throw new Error(`${name} not in force on ${day}`);
+    return p.label;
+  };
+  const within = ([lon, lat]: [number, number], [w, s, e, n]: number[]) =>
+    lon >= w! && lon <= e! && lat >= s! && lat <= n!;
+
+  it("puts every country's name inside its own borders", () => {
+    // By the app's own test (clicks, a selected country following the timeline). Left: specks
+    // whose rounded bbox misses their own ways (Gibraltar, Couto Misto, concessions in Tianjin,
+    // Milan 1848 …) and ways that enclose no area (Vatican City, a lone boundary line).
+    const outside = index.polities.filter(
+      (p) => polityAt([p], coarse, p.label[0], p.label[1]) !== p,
+    );
+    expect(outside.length).toBeLessThanOrEqual(13);
+    for (const p of outside)
+      expect(p.bbox[2] - p.bbox[0] < 0.2 || p.bbox[3] - p.bbox[1] < 0.2, p.name).toBe(true);
+  });
+
+  it('writes the Kingdom of the Netherlands over the Netherlands, not the Bay of Biscay', () => {
+    // Its Caribbean islands (and Suriname and New Guinea, larger than the Netherlands) pulled
+    // the mean of its vertices into the Atlantic: on the 1989 globe, over the Bay of Biscay.
+    const netherlands = [3.3, 50.7, 7.3, 53.6];
+    for (const day of ['1914-07-01', '1938-07-01', '1955-01-01', '1970-01-01', '1989-11-09'])
+      expect(within(label('Kingdom of the Netherlands', day), netherlands), day).toBe(true);
+  });
+
+  it('labels other scattered states on their main land', () => {
+    const france = [-1.5, 43.5, 6.5, 49.5];
+    expect(within(label('French Republic', '1914-07-01'), france)).toBe(true);
+    expect(within(label('France', '1958-01-01'), france)).toBe(true);
+    expect(within(label('France', '1989-11-09'), france)).toBe(true);
+    const portugal = [-9.5, 37, -6.2, 42.2];
+    expect(within(label('Portugal', '1960-01-01'), portugal)).toBe(true);
+    expect(within(label('Portugal', '1989-11-09'), portugal)).toBe(true);
+    expect(within(label('Denmark', '1914-07-01'), [8, 54.5, 12.7, 57.8])).toBe(true);
+    expect(within(label('Norway', '1989-11-09'), [4.5, 57.9, 31.5, 71.2])).toBe(true);
+    // Across ±180, and away from the islands of a 200-mile claim (the Galápagos).
+    expect(within(label('Fiji', '1989-11-09'), [176.8, -19.3, 180, -16])).toBe(true);
+    expect(within(label('New Zealand', '1989-11-09'), [166, -47.5, 178.6, -34])).toBe(true);
+    expect(within(label('Ecuador', '1989-11-09'), [-81, -5, -75.2, 1.5])).toBe(true);
+    expect(within(label('Chile', '1960-01-01'), [-76, -56, -66.4, -17.5])).toBe(true);
   });
 });
 
