@@ -4,7 +4,7 @@
  * reliable about where it happened. Unresolvable stories stay unlocated (not on the globe).
  */
 import type { EventLocation } from '@worldlens/shared';
-import { COUNTRIES, countryByIso3, normalizeName } from '@worldlens/shared/geo-data';
+import { COUNTRIES, countryByIso3, findCountry, normalizeName } from '@worldlens/shared/geo-data';
 import type { PlaceHint } from '../providers/gdelt';
 import { INSTITUTION_PLACES, type Entities } from './entities';
 
@@ -32,6 +32,16 @@ function countryNear(lat: number, lon: number) {
     if (d < bestD) [best, bestD] = [c, d];
   }
   return best;
+}
+
+/**
+ * The country a hinted place is in: the one GDELT names last ("Chiapas, Chiapas, Mexico"), else
+ * the box lookup above. Boxes overlap near borders, so that lookup alone put GDELT's point for
+ * Chiapas (16.5, -91.75) in Guatemala and Jal, New Mexico in Mexico (nearer their labels).
+ */
+function hintCountry(h: PlaceHint) {
+  const parts = h.name.split(',');
+  return (parts.length > 1 && findCountry(parts[parts.length - 1]!)) || countryNear(h.lat, h.lon);
 }
 
 /**
@@ -91,7 +101,7 @@ export function hintCandidates(
         lat: h.lat,
         lon: h.lon,
         precision: h.precision,
-        countryCode: countryNear(h.lat, h.lon)?.iso3,
+        countryCode: hintCountry(h)?.iso3,
         confidence: 0.8,
       },
     });
@@ -188,14 +198,21 @@ export function locationCandidates(e: Entities): LocationCandidate[] {
 /**
  * Vote across one or more articles' candidates. A place inside a mentioned country
  * reinforces that country (and vice versa) so "Kharkiv, Ukraine" resolves to Kharkiv.
+ *
+ * A country that wins is only the container: when the articles name places inside it, the story
+ * goes to the most-named of them. An article that names only "Mexico" does not contradict one
+ * that names Chiapas, it agrees with it — yet counted against it, five copies of "Powerful
+ * Magnitude 6.8 Earthquake Rocks Mexico" kept "…rocks Chiapas in southern Mexico" on Mexico's
+ * label point, 1,000 km from the epicentre. Only places in the winning country are taken, so
+ * "…rocks Mexico after big quakes in California and Alaska" stays in Mexico.
  */
 export function resolveLocation(candidateSets: LocationCandidate[][]): EventLocation | null {
-  const votes = new Map<string, { c: LocationCandidate; total: number; count: number }>();
+  const votes = new Map<string, { c: LocationCandidate; own: number; total: number }>();
   for (const set of candidateSets) {
     for (const c of set) {
-      const v = votes.get(c.key) ?? { c, total: 0, count: 0 };
+      const v = votes.get(c.key) ?? { c, own: 0, total: 0 };
+      v.own += c.score;
       v.total += c.score;
-      v.count += 1;
       votes.set(c.key, v);
     }
   }
@@ -204,13 +221,29 @@ export function resolveLocation(candidateSets: LocationCandidate[][]): EventLoca
   for (const v of votes.values()) {
     if (v.c.location.precision === 'city' && v.c.location.countryCode) {
       const parent = votes.get(`country:${v.c.location.countryCode}`);
-      if (parent) v.total += parent.total * 0.5;
+      if (parent) v.total += parent.own * 0.5;
     }
   }
   const ranked = [...votes.values()].sort((a, b) => b.total - a.total);
-  const best = ranked[0]!;
+  let best = ranked[0]!;
   const totalVotes = ranked.reduce((s, v) => s + v.total, 0);
-  const share = best.total / totalVotes;
+  let share = best.total / totalVotes;
+  const country = best.c.location.precision === 'country' ? best.c.location.countryCode : null;
+  if (country) {
+    const inside = ranked.filter(
+      (v) => v.c.location.precision !== 'country' && v.c.location.countryCode === country,
+    );
+    // The most-named place; on a tie the one ranked first (a city, with its country's support).
+    const place = inside.reduce<(typeof inside)[number] | null>(
+      (a, v) => (!a || v.own > a.own ? v : a),
+      null,
+    );
+    if (place) {
+      // Honest about places in the country that disagree (Chiapas or Mexico City).
+      share *= place.own / inside.reduce((s, v) => s + v.own, 0);
+      best = place;
+    }
+  }
   const confidence = Math.max(
     0.2,
     Math.min(0.95, best.c.location.confidence * (0.6 + 0.4 * share)),
