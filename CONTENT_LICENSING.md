@@ -83,6 +83,7 @@ A marked city's boundary, and the name and position of a city the globe's own na
 
 - MapTiler satellite imagery and terrain: shown with “© MapTiler © OpenStreetMap contributors” attribution in the globe credits; use is governed by your MapTiler plan.
 - Natural Earth II raster (bundled with CesiumJS) is public domain.
+- The link-preview picture (`apps/web/public/og-image.png`, shown by LinkedIn, WhatsApp and others) is a render of the globe with that Natural Earth II raster only (no MapTiler imagery, no night lights), so it needs no credit line. One made from MapTiler imagery would need MapTiler's attribution on the picture itself.
 - City lights on the night side: NASA GIBS “VIIRS_Night_Lights” (Suomi NPP VIIRS, 2016 composite), loaded at runtime from `gibs.earthdata.nasa.gov` with no key. NASA imagery is not copyrighted; GIBS asks for acknowledgement, given in the globe credits (“Night lights: NASA GIBS / VIIRS (2016)”). The app recolours the grey tiles to a warm lamp colour and, for past dates, thins them out (none before 1880) — it is an illustration of when electric lighting spread, not historical data.
 - CesiumJS is Apache-2.0; its credit display is kept.
 
