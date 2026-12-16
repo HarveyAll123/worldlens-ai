@@ -2,9 +2,12 @@
  * One-off tidy-up for live news stored before stories kept their ids across ingestion runs.
  * Ingestion now merges earlier copies of a story it sees again; copies of stories the news
  * window no longer brings back (an RSS item that left its feed, last week's news) stay listed
- * twice until this merges them into the copy with the most articles. Nothing is deleted:
- * listings skip merged events and their ids lead to the kept one. Running it again changes
- * nothing.
+ * twice until this merges them into the copy with the most articles. So do the copies of one
+ * earthquake stored under different headlines before reports were matched by the quake's
+ * magnitude (apps/api/src/pipeline/quake.ts): "Powerful Magnitude 6.8 Earthquake Rocks Mexico"
+ * and "6.8-magnitude earthquake strikes southern Mexico" are merged by their titles. Nothing is
+ * deleted: listings skip merged events and their ids lead to the kept one. Running it again
+ * changes nothing.
  *
  *   pnpm db:merge-duplicates
  *
