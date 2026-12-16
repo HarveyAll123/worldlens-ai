@@ -444,6 +444,12 @@ export function polityLabelPoints(
     for (const i of members) {
       const own = parts[i]!;
       if (own.length < 2) continue;
+      const hint = HOME_AT[polities[i]!.name];
+      const hinted = hint ? partAt(own, hint) : -1;
+      if (hinted >= 0) {
+        home[i] = hinted;
+        continue;
+      }
       const held = offers.map((o) => ({ k: partAt(own, o.at), held: o.held }));
       const most = Math.max(0, ...held.filter((h) => h.k >= 0).map((h) => h.held));
       // The largest part holding an offer kept (nearly) as long as the longest-kept one.
@@ -494,6 +500,19 @@ function boxOfWays(ways: number[], coarse: number[][]): { box: Box } {
 
 /** Share of the longest-kept offer that an offer in a larger part needs to win. */
 const HOME_SHARE = 0.9;
+
+/**
+ * The few states the rule above labels on a colony, with a point of the land that was their
+ * home: the part holding it is labelled while the state holds it. Vichy's French State held
+ * Algeria as long as France itself; Denmark–Norway's largest land was Greenland; and
+ * OpenHistoricalMap keeps the name Viceroyalty of New Spain for Cuba until 1899, much longer
+ * than for Mexico (from 1821 the point is no longer in it, and the rule decides again).
+ */
+const HOME_AT: Record<string, LonLat> = {
+  'French State': [3.43, 46.13], // Vichy
+  'Denmark–Norway': [9.5, 61], // Norway, the larger of its two kingdoms in Europe
+  'Viceroyalty of New Spain': [-99.13, 19.43], // Mexico City
+};
 
 /** The grid point of an extent nearest `at` that passes `ok`, rounded; null if none does. */
 function nearestPassing(
