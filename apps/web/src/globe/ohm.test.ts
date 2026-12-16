@@ -7,6 +7,7 @@ import {
   flagFor,
   flagForPolity,
   followCountry,
+  joinEnds,
   landBorders,
   parseOhmIndex,
   polityLabels,
@@ -90,6 +91,34 @@ describe('OpenHistoricalMap dated borders', () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]!.geometry.coordinates).toHaveLength(3);
     expect(borderLines([0, 1], coarse, fine, '-1,-1,2,2')).toHaveLength(1);
+  });
+
+  it('joins lines that meet end to end into one, but not where three meet', () => {
+    // a, b (drawn the other way) and c run on from each other; d, e and f meet at (5, 5).
+    const a = [0, 0, 1, 0];
+    const b = [2, 0, 1, 0];
+    const c = [2, 0, 3, 0, 3, 1];
+    const d = [5, 5, 6, 5];
+    const e = [5, 5, 5, 6];
+    const f = [4, 5, 5, 5];
+    expect(joinEnds([a, b, c, d, e, f])).toEqual([[0, 0, 1, 0, 2, 0, 3, 0, 3, 1], d, e, f]);
+    // Round a loop, each line once; a line closed on itself stays as it is.
+    expect(
+      joinEnds([
+        [10, 0, 11, 0],
+        [11, 0, 11, 1],
+        [11, 1, 10, 0],
+      ]),
+    ).toEqual([[11, 0, 11, 1, 10, 0, 11, 0]]);
+    expect(joinEnds([[0, 0, 1, 0, 1, 1, 0, 0]])).toEqual([[0, 0, 1, 0, 1, 1, 0, 0]]);
+    const lines = borderLines([0, 1], [a, b], new Map());
+    expect(lines.map((l) => l.geometry.coordinates)).toEqual([
+      [
+        [0, 0],
+        [1, 0],
+        [2, 0],
+      ],
+    ]);
   });
 
   it('finds detail tiles in view, across the antimeridian too', () => {
@@ -186,6 +215,34 @@ describe('the bundled OpenHistoricalMap snapshot', () => {
     expect(names('1940-01-01').has('Manchukuo')).toBe(true);
     expect(activeOn(index.polities, '2026-01-01').length).toBeGreaterThan(150);
     expect(landBorders(activeOn(index.polities, '1941-07-01')).length).toBeGreaterThan(1000);
+  });
+
+  it('draws a day’s thousands of border pieces as a few hundred lines, every piece once', () => {
+    const coarse = JSON.parse(
+      readFileSync(path.resolve(__dirname, '../../public/data/ohm/ways-coarse.json'), 'utf8'),
+    ) as { ways: number[][]; classes: string };
+    const ways = landBorders(activeOn(index.polities, '1815-06-18'), coarse.ways, coarse.classes);
+    const lines = borderLines(ways, coarse.ways, new Map());
+    // Each line costs the globe a material, every frame: thousands made phones stutter.
+    expect(ways.length).toBeGreaterThan(5000);
+    expect(lines.length).toBeLessThan(ways.length / 4);
+    // The same segments, either way round, as many times each.
+    const segments = (all: number[][][]) => {
+      const out: string[] = [];
+      for (const l of all)
+        for (let i = 1; i < l.length; i++) {
+          const [p, q] = [String(l[i - 1]), String(l[i])];
+          if (p !== q) out.push(p < q ? `${p} ${q}` : `${q} ${p}`);
+        }
+      return out.sort();
+    };
+    const pieces = ways
+      .map((w) => coarse.ways[w]!)
+      .filter((flat) => flat.length >= 4)
+      .map((flat) => flat.flatMap((v, i) => (i % 2 ? [] : [[v, flat[i + 1]!]])));
+    // borderLines draws LineStrings only.
+    const drawn = lines.map((l) => l.geometry.coordinates as number[][]);
+    expect(segments(drawn)).toEqual(segments(pieces));
   });
 });
 

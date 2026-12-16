@@ -241,6 +241,66 @@ test.describe('history and search', () => {
   });
 });
 
+test.describe('borders of the day', () => {
+  test('a past date shows its borders by itself; switched off, they stay off', async ({ page }) => {
+    await openApp(page);
+    const button = page.getByTestId('layers-button');
+    const menu = page.getByRole('dialog', { name: 'Layers and settings' });
+    const borders = page.getByTestId('layer-borders');
+    const bordersOn = async (on: boolean) => {
+      await button.click();
+      await expect(menu).toBeVisible();
+      await expect(borders).toBeChecked({ checked: on });
+      await button.click();
+      await expect(menu).toBeHidden();
+    };
+    // LIVE: today's borders are there to switch on.
+    await bordersOn(false);
+    // A search that leads into the past shows that day's borders, and the menu says so.
+    await page.getByTestId('search-input').fill('Waterloo');
+    await expect(page.getByTestId('search-result').first()).toContainText('Battle of Waterloo');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('historical-time')).toHaveText('18 JUN 1815');
+    await bordersOn(true);
+    // Back at LIVE they go again.
+    await page.getByTestId('return-to-live').click();
+    await expect(page.getByTestId('live-status')).toBeVisible();
+    await bordersOn(false);
+    // The timeline into the past: on again. Switched off there, they stay off on other dates.
+    const track = page.getByTestId('timeline-track');
+    await track.focus();
+    await page.keyboard.press('Home');
+    await expect(page.getByTestId('historical-time')).toHaveText('1800');
+    await button.click();
+    await expect(borders).toBeChecked();
+    await menu.getByText('Borders', { exact: true }).click();
+    await expect(borders).not.toBeChecked();
+    await button.click();
+    await track.focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(page.getByTestId('historical-time')).toHaveText('1810');
+    await bordersOn(false);
+  });
+
+  test.describe('phones', () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test('a past date shows its borders, and the Layers tab says so', async ({ page }) => {
+      await openApp(page);
+      await page.getByRole('button', { name: 'Search' }).click();
+      await page.getByTestId('search-input').fill('Waterloo');
+      await expect(page.getByTestId('search-result').first()).toContainText('Battle of Waterloo');
+      await page.keyboard.press('Enter');
+      // Phones show the date in the timeline (the top bar has only Return to Live).
+      await expect(page.getByTestId('navigator-date')).toHaveText('18 JUN 1815');
+      await expect(page.getByTestId('historical-status')).toBeVisible();
+      await page.getByTestId('layers-button').click();
+      await expect(page.getByTestId('layers-panel')).toBeVisible();
+      await expect(page.getByTestId('layer-borders')).toBeChecked();
+    });
+  });
+});
+
 test.describe('place names and clusters', () => {
   /** The app's store (Vite serves one instance of each module). */
   const store = `
