@@ -19,7 +19,7 @@ const LAYERS: Array<{ id: LayerId; label: string; hint: string }> = [
   {
     id: 'borders',
     label: 'Borders',
-    hint: 'Change on the exact day (OpenHistoricalMap); today’s from Natural Earth',
+    hint: 'Shown on past dates unless switched off, changing on the exact day (OpenHistoricalMap); today’s from Natural Earth',
   },
   {
     id: 'territories',

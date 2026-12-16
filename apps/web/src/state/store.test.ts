@@ -98,3 +98,59 @@ describe('opening an event or a country the user picked', () => {
     expect(useAppStore.getState().assistantOpen).toBe(false);
   });
 });
+
+describe('borders of the day on a past date', () => {
+  const WATERLOO = Date.UTC(1815, 5, 18);
+  const VE_DAY = Date.UTC(1945, 4, 8);
+  const borders = () => useAppStore.getState().layers.borders;
+  beforeEach(() => {
+    useAppStore.getState().returnToLive();
+    useAppStore.setState((s) => ({
+      layers: { ...s.layers, borders: false, places: true },
+      bordersChosen: false,
+    }));
+  });
+
+  it('shows them on a past date, however it was reached, and not at LIVE', () => {
+    // The timeline, a search result, a related event, the assistant: all set the time.
+    useAppStore.getState().setTime(WATERLOO, 'day');
+    expect(useAppStore.getState().mode).toBe('historical');
+    expect(borders()).toBe(true);
+    useAppStore.getState().returnToLive();
+    expect(borders()).toBe(false);
+    // Scrubbing back to the present is LIVE too.
+    useAppStore.getState().setTime(VE_DAY, 'day');
+    expect(borders()).toBe(true);
+    useAppStore.getState().setTime(Date.now(), 'day');
+    expect(useAppStore.getState().mode).toBe('live');
+    expect(borders()).toBe(false);
+  });
+
+  it('keeps borders switched off by hand off, on every date and after LIVE', () => {
+    useAppStore.getState().setTime(WATERLOO, 'day');
+    useAppStore.getState().setLayer('borders', false);
+    useAppStore.getState().setTime(VE_DAY, 'day');
+    expect(borders()).toBe(false);
+    useAppStore.getState().returnToLive();
+    useAppStore.getState().setTime(WATERLOO, 'day');
+    expect(borders()).toBe(false);
+  });
+
+  it('keeps borders switched on by hand at LIVE (today’s borders)', () => {
+    useAppStore.getState().setLayer('borders', true);
+    useAppStore.getState().setTime(WATERLOO, 'day');
+    useAppStore.getState().returnToLive();
+    expect(borders()).toBe(true);
+  });
+
+  it('leaves the other layers as they are, and the layers untouched while the date moves', () => {
+    // Another layer set by hand does not stop the borders following the time.
+    useAppStore.getState().setLayer('places', false);
+    useAppStore.getState().setTime(WATERLOO, 'day');
+    const layers = useAppStore.getState().layers;
+    expect(layers).toMatchObject({ borders: true, places: false });
+    // The same object: nothing that reads the layers re-renders while the past is scrubbed.
+    useAppStore.getState().setTime(VE_DAY, 'day');
+    expect(useAppStore.getState().layers).toBe(layers);
+  });
+});
