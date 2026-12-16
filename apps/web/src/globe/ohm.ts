@@ -109,45 +109,61 @@ function withoutDuplicates(
   coarse: number[][],
 ): number[] {
   const sharedSet = new Set(shared);
-  const grid = new Map<string, Array<{ w: number; k: number }>>();
-  const cell = (x: number, y: number) => `${Math.floor(x / GRID_DEG)},${Math.floor(y / GRID_DEG)}`;
-  for (const w of [...shared, ...inland]) {
-    const c = coarse[w];
-    if (!c) continue;
-    for (let k = 0; k + 3 < c.length; k += 2) {
-      const [x1, y1, x2, y2] = [c[k]!, c[k + 1]!, c[k + 2]!, c[k + 3]!];
-      const gx0 = Math.floor((Math.min(x1, x2) - ADJACENT_DEG) / GRID_DEG);
-      const gx1 = Math.floor((Math.max(x1, x2) + ADJACENT_DEG) / GRID_DEG);
-      const gy0 = Math.floor((Math.min(y1, y2) - ADJACENT_DEG) / GRID_DEG);
-      const gy1 = Math.floor((Math.max(y1, y2) + ADJACENT_DEG) / GRID_DEG);
-      if ((gx1 - gx0 + 1) * (gy1 - gy0 + 1) > 400) continue; // antimeridian jump
-      for (let gx = gx0; gx <= gx1; gx++)
-        for (let gy = gy0; gy <= gy1; gy++) {
-          const key = `${gx},${gy}`;
-          const list = grid.get(key);
-          if (list) list.push({ w, k });
-          else grid.set(key, [{ w, k }]);
-        }
-    }
-  }
-  const out: number[] = [];
+  // Grid cells as one number (quicker than text: this runs each time the borders change).
+  const cellKey = (gx: number, gy: number) => (gx + 2048) * 4096 + gy + 2048;
+  const cell = (x: number, y: number) =>
+    cellKey(Math.floor(x / GRID_DEG), Math.floor(y / GRID_DEG));
+  // Sample the middle of each line only: its ends touch the borders it connects to, which is
+  // not duplication. The grid needs only the cells these points fall in.
+  const samples = new Map<number, Array<[number, number]>>();
+  const wanted = new Set<number>();
   for (const w of inland) {
     const c = coarse[w];
     if (!c || c.length < 4) continue;
-    const mine = owners.get(w)!;
-    // Sample the middle of the line only: its ends touch the borders it connects to, which
-    // is not duplication.
-    const votes = new Map<number, number>();
     const points = interiorSamples(c, 5);
+    samples.set(w, points);
+    for (const [x, y] of points) wanted.add(cell(x, y));
+  }
+  // Per cell, the segments near it: way and offset pairs, flat.
+  const grid = new Map<number, number[]>();
+  for (const list of [shared, inland])
+    for (const w of list) {
+      const c = coarse[w];
+      if (!c) continue;
+      for (let k = 0; k + 3 < c.length; k += 2) {
+        const [x1, y1, x2, y2] = [c[k]!, c[k + 1]!, c[k + 2]!, c[k + 3]!];
+        const gx0 = Math.floor((Math.min(x1, x2) - ADJACENT_DEG) / GRID_DEG);
+        const gx1 = Math.floor((Math.max(x1, x2) + ADJACENT_DEG) / GRID_DEG);
+        const gy0 = Math.floor((Math.min(y1, y2) - ADJACENT_DEG) / GRID_DEG);
+        const gy1 = Math.floor((Math.max(y1, y2) + ADJACENT_DEG) / GRID_DEG);
+        if ((gx1 - gx0 + 1) * (gy1 - gy0 + 1) > 400) continue; // antimeridian jump
+        for (let gx = gx0; gx <= gx1; gx++)
+          for (let gy = gy0; gy <= gy1; gy++) {
+            const key = cellKey(gx, gy);
+            if (!wanted.has(key)) continue;
+            const near = grid.get(key);
+            if (near) near.push(w, k);
+            else grid.set(key, [w, k]);
+          }
+      }
+    }
+  const out: number[] = [];
+  for (const w of inland) {
+    const points = samples.get(w);
+    if (!points) continue;
+    const mine = owners.get(w)!;
+    const votes = new Map<number, number>();
     for (const [x, y] of points) {
       let best = ADJACENT_DEG;
       let partner = -1;
-      for (const e of grid.get(cell(x, y)) ?? []) {
-        if (e.w === w || owners.get(e.w)!.some((o) => mine.includes(o))) continue;
-        const d = segmentDistance(x, y, coarse[e.w]!, e.k);
+      const near = grid.get(cell(x, y)) ?? [];
+      for (let i = 0; i < near.length; i += 2) {
+        const e = near[i]!;
+        if (e === w || owners.get(e)!.some((o) => mine.includes(o))) continue;
+        const d = segmentDistance(x, y, coarse[e]!, near[i + 1]!);
         if (d <= best) {
           best = d;
-          partner = e.w;
+          partner = e;
         }
       }
       if (partner >= 0) votes.set(partner, (votes.get(partner) ?? 0) + 1);
@@ -227,17 +243,86 @@ export function borderLines(
   view: string | null = null,
 ): BorderLineLike[] {
   const box = view ? expand(view) : null;
-  const out: BorderLineLike[] = [];
+  const parts: number[][] = [];
   for (const w of borders) {
     if (box && !meets(coarse[w], box)) continue;
     const flat = fine.get(w) ?? coarse[w];
-    if (!flat || flat.length < 4) continue;
+    if (flat && flat.length >= 4) parts.push(flat);
+  }
+  return joinEnds(parts).map((flat) => {
     const coordinates: number[][] = [];
     for (let i = 0; i < flat.length; i += 2) coordinates.push([flat[i]!, flat[i + 1]!]);
-    out.push({
+    return {
       properties: { certainty: 'CERTAIN' },
       geometry: { type: 'LineString', coordinates },
-    });
+    };
+  });
+}
+
+/**
+ * Lines (flat [lon, lat, …]) joined end to end wherever exactly two of them end at the same
+ * point. OpenHistoricalMap starts a new way wherever the countries on either side change, so a
+ * day's 6,000 border ways make only a few hundred lines — and the globe's cost is per line
+ * drawn, not per point: each has its own material, which Cesium looks at again with every frame
+ * (about 30 ms a frame for 6,000 lines on a mid-range phone). Where three or more lines meet,
+ * they end there as before; nothing is moved or dropped.
+ */
+export function joinEnds(lines: number[][]): number[][] {
+  // A point as one number, to 1/10,000° (the files' finest): quicker to look up than text.
+  const point = (l: number[], end: number) => {
+    const k = end === 0 ? 0 : l.length - 2;
+    return (Math.round(l[k]! * 1e4) + 1_800_000) * 4_000_000 + Math.round(l[k + 1]! * 1e4);
+  };
+  // Each point where lines end: the line ends there (line × 2 + 0 for its start, + 1 its end).
+  const ends = new Map<number, number[]>();
+  lines.forEach((l, i) => {
+    for (const end of [0, 1]) {
+      const at = point(l, end);
+      const list = ends.get(at);
+      if (list) list.push(i * 2 + end);
+      else ends.set(at, [i * 2 + end]);
+    }
+  });
+  /** The one other line end where this one ends, or null (none, a junction, its own other end). */
+  const joined = (i: number, end: number): number | null => {
+    const list = ends.get(point(lines[i]!, end))!;
+    if (list.length !== 2) return null;
+    const other = list[0] === i * 2 + end ? list[1]! : list[0]!;
+    return other >> 1 === i ? null : other;
+  };
+  const used = new Uint8Array(lines.length);
+  const out: number[][] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (used[i]) continue;
+    // Back to where this line's chain begins (round a loop, back to this line itself).
+    let head = i;
+    let headEnd = 0;
+    for (
+      let o = joined(head, headEnd);
+      o !== null && o >> 1 !== i && !used[o >> 1];
+      o = joined(head, headEnd)
+    ) {
+      head = o >> 1;
+      headEnd = 1 - (o & 1);
+    }
+    // Then along it, each line the right way round, the shared point once.
+    const flat: number[] = [];
+    let line = head;
+    let from = headEnd;
+    for (;;) {
+      used[line] = 1;
+      const l = lines[line]!;
+      const n = l.length / 2;
+      for (let k = flat.length ? 1 : 0; k < n; k++) {
+        const p = from === 0 ? k : n - 1 - k;
+        flat.push(l[p * 2]!, l[p * 2 + 1]!);
+      }
+      const o = joined(line, 1 - from);
+      if (o === null || used[o >> 1]) break;
+      line = o >> 1;
+      from = o & 1;
+    }
+    out.push(flat);
   }
   return out;
 }

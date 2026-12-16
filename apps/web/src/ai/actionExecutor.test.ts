@@ -46,6 +46,21 @@ describe('AI action executor', () => {
     expect(useAppStore.getState().mode).toBe('live');
   });
 
+  it('a past date it sets shows that day’s borders; borders it switches off stay off', () => {
+    runActions([{ tool: 'set_time', args: { date: '1815-06-18' } }]);
+    expect(useAppStore.getState().layers.borders).toBe(true);
+    runActions([{ tool: 'return_to_live', args: {} }]);
+    expect(useAppStore.getState().layers.borders).toBe(false);
+    runActions([
+      { tool: 'toggle_layer', args: { layer: 'borders', enabled: false } },
+      { tool: 'set_time', args: { date: '1945-05-08' } },
+    ]);
+    expect(useAppStore.getState().mode).toBe('historical');
+    expect(useAppStore.getState().layers.borders).toBe(false);
+    // The tests after this one start with borders nobody has set.
+    useAppStore.setState({ bordersChosen: false });
+  });
+
   it('turns multi-date answers into a tour', () => {
     const r = runActions([
       { tool: 'set_time', args: { date: '1935-01-13' } },

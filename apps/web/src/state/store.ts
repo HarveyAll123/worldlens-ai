@@ -117,6 +117,11 @@ interface AppState {
   /** Desktop Context Card visibility (mobile uses the bottom sheet). */
   cardOpen: boolean;
   layers: Record<LayerId, boolean>;
+  /**
+   * Borders were switched on or off by hand (the layer menu, the assistant, a country searched
+   * or opened): they stay as set. Until then they follow the time (layersFor).
+   */
+  bordersChosen: boolean;
   kindFilter: 'all' | 'news' | 'historical';
   categoryFilter: EventCategory[] | null;
   highlightIso3: string | null;
@@ -233,6 +238,22 @@ function saveFlag(key: string, on: boolean): void {
   }
 }
 
+/**
+ * The layers for a time in LIVE or in the past. Borders nobody has set follow the time: on for
+ * a past date — the imagery is today's, so without them nothing shows how the world was divided
+ * that day — and off at LIVE, where today's borders stay something to switch on. Set by hand,
+ * they stay as set: switched off, they stay off on every date. The same object when nothing
+ * changes, so scrubbing through the past re-renders nothing that reads the layers.
+ */
+function layersFor(
+  s: Pick<AppState, 'layers' | 'bordersChosen'>,
+  mode: Mode,
+): Record<LayerId, boolean> {
+  const borders = mode === 'historical';
+  if (s.bordersChosen || s.layers.borders === borders) return s.layers;
+  return { ...s.layers, borders };
+}
+
 /** Phones: whether the bottom sheet is open on a tab (event and country details count as Events). */
 export function sheetTabOpen(
   s: { sheet: SheetView; sheetExpanded: boolean },
@@ -293,6 +314,7 @@ export const useAppStore = create<AppState>()(
       labels: true,
       places: true,
     },
+    bordersChosen: false,
     kindFilter: 'all',
     categoryFilter: null,
     highlightIso3: null,
@@ -318,15 +340,23 @@ export const useAppStore = create<AppState>()(
         const now = Date.now();
         const clamped = clampToNavigable(ms, now);
         // Scrubbing to (within a minute of) the present returns to LIVE.
-        const live = now - clamped < 60_000;
+        const mode: Mode = now - clamped < 60_000 ? 'live' : 'historical';
         return {
           timeMs: clamped,
           resolution: resolution ?? s.resolution,
-          mode: live ? 'live' : 'historical',
+          mode,
+          layers: layersFor(s, mode),
         };
       }),
     setResolution: (resolution) => set({ resolution }),
-    returnToLive: () => set({ mode: 'live', timeMs: Date.now(), resolution: 'day', tour: null }),
+    returnToLive: () =>
+      set((s) => ({
+        mode: 'live',
+        timeMs: Date.now(),
+        resolution: 'day',
+        tour: null,
+        layers: layersFor(s, 'live'),
+      })),
     selectEvent: (id) =>
       set((s) => ({
         selectedEventId: id,
@@ -381,7 +411,11 @@ export const useAppStore = create<AppState>()(
       return q;
     },
     setCardOpen: (cardOpen) => set({ cardOpen }),
-    setLayer: (l, on) => set((s) => ({ layers: { ...s.layers, [l]: on } })),
+    setLayer: (l, on) =>
+      set((s) => ({
+        layers: { ...s.layers, [l]: on },
+        bordersChosen: s.bordersChosen || l === 'borders',
+      })),
     setKindFilter: (kindFilter, categories) =>
       set({ kindFilter, categoryFilter: categories ?? null }),
     setHighlight: (highlightIso3) => set({ highlightIso3 }),
