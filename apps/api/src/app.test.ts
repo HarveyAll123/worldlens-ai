@@ -419,6 +419,16 @@ describe('offline assistant (no AI key)', () => {
     expect(r.actions.filter((a) => a.tool === 'set_time').length).toBeGreaterThanOrEqual(3);
     expect(r.reply).toContain('Third Taiwan Strait Crisis');
   });
+  it('linked history is named from the selected event’s side, later events as later', async () => {
+    const { post } = setup();
+    const { body } = await post(
+      '/api/ai/chat',
+      chat('Why does this matter historically?', { selectedEventId: 'hist-fall-of-berlin-wall' }),
+    );
+    const { reply } = body as { reply: string };
+    expect(reply).toContain('Later development: German reunification');
+    expect(reply).toContain('Earlier context: Construction of the Berlin Wall begins');
+  });
   it('validates chat requests', async () => {
     const { post } = setup();
     const { status } = await post('/api/ai/chat', { messages: [], context: {} });

@@ -240,9 +240,10 @@ export async function runOfflineAssistant(
       });
       await s.client('open_event', { event_id: e.id });
     }
+    // The card's label before the title, as on the card: "Includes: Battle of Borodino".
     const lines = related.map(
       (r) =>
-        `• ${r.date} — ${r.title}${demoTag(r)} (${String(r.relation).toLowerCase().replace(/_/g, ' ')}, confidence ${r.confidence})${r.notes ? `: ${r.notes}` : ''}`,
+        `• ${r.date} — ${String(r.relation)}: ${r.title}${demoTag(r)} (confidence ${r.confidence})${r.notes ? `: ${r.notes}` : ''}`,
     );
     return s.done(
       [

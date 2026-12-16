@@ -167,7 +167,8 @@ export class MemoryRepository implements EventRepository {
         if (ev) out.push({ relation, direction: 'in', event: toSummary(ev) });
       }
     }
-    // Earlier context first for THEN ↔ NOW navigation.
+    // Newest first, back from NOW to THEN: on a historical event's card the later events
+    // linked to it (labelled from its side, relationLabel) come before its earlier context.
     return out.sort((a, b) => parseIso(b.event.time.start) - parseIso(a.event.time.start));
   }
 
