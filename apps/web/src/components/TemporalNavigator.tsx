@@ -368,15 +368,16 @@ export function TemporalNavigator({ compact }: { compact: boolean }) {
   const showComingSoon = TEMPORAL_CONFIG.comingSoonLabel && span.startMs <= min + 1;
   // Labels are laid out for the track's real width (a phone's is a third of a desktop's). It is
   // re-measured before paint when "Before 1800" comes or goes with the zoom, and on resizes.
+  // Rounded down: rounding up promised labels up to half a pixel the track does not have.
   const [trackPx, setTrackPx] = useState(compact ? 260 : 760);
   useLayoutEffect(() => {
-    if (trackRef.current) setTrackPx(Math.round(trackRef.current.getBoundingClientRect().width));
+    if (trackRef.current) setTrackPx(Math.floor(trackRef.current.getBoundingClientRect().width));
   }, [showComingSoon, compact]);
   useEffect(() => {
     const el = trackRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setTrackPx(Math.round(entry.contentRect.width));
+      if (entry) setTrackPx(Math.floor(entry.contentRect.width));
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -599,6 +600,8 @@ export function TemporalNavigator({ compact }: { compact: boolean }) {
                 />
               ))}
             </div>
+            {/* timelineTicks sizes labels for this markup: 10 px Inter, starting 5 px right of
+                the tick (its 1 px line, then left-1). */}
             {ticks.map((t) => (
               <span
                 key={t.ms}
