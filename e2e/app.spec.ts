@@ -1121,6 +1121,34 @@ test.describe("the event card's index of sections", () => {
       const root = page.locator('#root > div');
       expect(await root.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
     });
+
+    test('tabbing through the Layers tab scrolls its list, never the app', async ({ page }) => {
+      await openApp(page);
+      await page.getByTestId('layers-button').click();
+      const panel = page.getByTestId('layers-panel');
+      await expect(panel).toBeVisible();
+      const sheet = page.getByTestId('bottom-sheet');
+      await expect.poll(() => sheet.evaluate((el) => el.getAnimations().length)).toBe(0);
+      const root = page.locator('#root > div');
+      await panel.getByRole('checkbox').first().focus();
+      for (let i = 0; i < 14; i++) {
+        await page.keyboard.press('Tab');
+        // The toggles' inputs are screen-reader-only: focus on one used to scroll the app's root,
+        // sliding everything up some 400 px over a black band, with the row still out of sight.
+        expect(await root.evaluate((el) => el.scrollTop)).toBe(0);
+        const seen = await page.evaluate(() => {
+          const el = document.activeElement;
+          const list = document.querySelector('[data-testid=layers-panel] .overflow-y-auto');
+          if (!el || !list?.contains(el)) return true; // focus has left the list
+          const row = (el.closest('label') ?? el).getBoundingClientRect();
+          const box = list.getBoundingClientRect();
+          return row.bottom > box.top && row.top < box.bottom;
+        });
+        expect(seen).toBe(true);
+      }
+      await expect(page.locator('header')).toBeInViewport();
+      await expect(page.getByTestId('sheet-handle')).toBeInViewport();
+    });
   });
 });
 
