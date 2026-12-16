@@ -1333,7 +1333,9 @@ test.describe('the compass and laptop touchpads', () => {
       const below = { x: c.x, y: globe.y + globe.height / 2 + 150 };
       await gesture(40, (t) => fingers(90, 60 * t, 0, below));
       await expect(compass).toHaveAttribute('data-action', 'north');
-      await expect.poll(() => movedFrom(near)).toBeGreaterThan(0.2);
+      await compass.tap(); // north again about the middle, where the camera is: reported now
+      await expect(compass).toHaveAttribute('data-action', '3d');
+      expect(await movedFrom(near)).toBeGreaterThan(0.2);
 
       // Two fingers side by side going up together tilt it, and do not turn it — even set off
       // quickly (60 px at once: each finger's move alone made them look twisted by 22°).
