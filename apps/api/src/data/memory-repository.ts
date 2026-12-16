@@ -268,18 +268,25 @@ export class MemoryRepository implements EventRepository {
   /**
    * Live events another instance stored (the database: the Worker's cron runs elsewhere), so
    * this instance's search finds them. Only where it has none of its own — its own carry their
-   * articles and continuity — and none replaced.
+   * articles and continuity — and none replaced. Events the database has merged into another
+   * since (`merged`: by another instance's run, or the tidy-up of stored copies) leave, as they
+   * left the listings, or search would show one story twice; the database leads their ids on.
    */
-  adoptStoredLive(events: WorldEvent[], nowMs: number): number {
+  adoptStoredLive(
+    events: WorldEvent[],
+    nowMs: number,
+    merged: ReadonlySet<string> = new Set(),
+  ): number {
     this.pruneLive(nowMs);
-    let added = 0;
+    let changed = 0;
+    for (const id of merged) if (this.live.delete(id)) changed++;
     for (const event of events) {
       if (this.live.has(event.id) || this.mergedLive.has(event.id)) continue;
       this.live.set(event.id, { event, articles: [], sources: [] });
-      added++;
+      changed++;
     }
-    if (added) this.liveVersion++;
-    return added;
+    if (changed) this.liveVersion++;
+    return changed;
   }
 
   /** The id a live event goes by now: a merged event's id leads to the event it joined. */

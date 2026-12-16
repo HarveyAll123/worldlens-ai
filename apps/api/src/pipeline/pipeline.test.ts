@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { ProviderHealth } from '../providers/health';
-import { parseSeenDate, type GdeltArticle, type NewsProvider } from '../providers/gdelt';
+import {
+  parseSeenDate,
+  type GdeltArticle,
+  type NewsProvider,
+  type PlaceHint,
+} from '../providers/gdelt';
 import { categorize } from './categorize';
 import { clusterArticles } from './cluster';
 import { extractEntities } from './entities';
@@ -199,6 +204,165 @@ describe('clustering', () => {
       ]),
     );
     expect(clusters).toHaveLength(2);
+  });
+});
+
+describe('clustering earthquake reports by their magnitude', () => {
+  const titles = (c: ReturnType<typeof clusterArticles>[number]) =>
+    c.members.map((m) => m.article.headline);
+  const placed = (a: GdeltArticle, ...places: PlaceHint[]): GdeltArticle => ({ ...a, places });
+  const CALIFORNIA: PlaceHint = {
+    name: 'California, United States',
+    lat: 36.17,
+    lon: -119.75,
+    precision: 'region',
+  };
+
+  // Searching "earthquake mexico" listed this quake five times: its reports share few words.
+  it('one quake told in different words is one story (the M6.8 off Chiapas, 30 Nov 2026)', () => {
+    const clusters = clusterArticles(
+      normalizeGdelt([
+        art('M6.8 earthquake strikes near Julián Grajales, Mexico', 'cedarnews.net', 0),
+        art(
+          'Powerful 6.8-magnitude earthquake rocks Chiapas in southern Mexico, US Geological Survey says',
+          'reuters.com',
+          15,
+        ),
+        art('6.8-magnitude earthquake strikes southern Mexico', 'apnews.com', 30),
+        art(
+          'Mexico earthquake live: Magnitude 6.8 quake hits Chiapas as buildings evacuated',
+          'independent.co.uk',
+          30,
+        ),
+        art(
+          'Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City',
+          'cnn.com',
+          45,
+        ),
+        art(
+          'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro',
+          'latintimes.com',
+          360,
+        ),
+        // Placed by GDELT in Chiapas, which the gazetteer does not know.
+        placed(
+          art(
+            'Deep Magnitude 6.8 Earthquake Shakes Chiapas, Injuring Seven and Forcing More Than 1,000 Evacuations',
+            'example.com',
+            60 * 27,
+          ),
+          { name: 'Chiapas, Mexico', lat: 16.5, lon: -92.5, precision: 'region' },
+        ),
+      ]),
+    );
+    expect(clusters.map(titles)).toHaveLength(1);
+    expect(clusters[0]!.members).toHaveLength(7);
+  });
+
+  it('reports of other quakes stay apart, however alike their words', () => {
+    // One story on the live site held all of these (and 20 more), as one quake.
+    const bot = [
+      'M5.2 earthquake strikes near KURIL ISLANDS',
+      'M5.2 earthquake strikes near southeast of Easter Island',
+      'M5.4 earthquake strikes near El Palmarcito, Mexico',
+      'M4.0 earthquake strikes near Marquelia, Mexico',
+      'M4.0 earthquake strikes near Coyuca de Catalán, Mexico',
+      'M3.0 earthquake strikes near Pica, Chile',
+      'M3.0 earthquake strikes near Calama, Chile',
+    ];
+    const clusters = clusterArticles(
+      normalizeGdelt(bot.map((t, i) => art(t, 'cedarnews.net', i * 40))),
+    );
+    expect(clusters.map(titles).sort()).toEqual(bot.map((t) => [t]).sort());
+    // The same report again (another site, or the bot's repeat) is the same quake.
+    const again = clusterArticles(
+      normalizeGdelt([
+        art('M3.0 earthquake strikes near Pica, Chile', 'cedarnews.net', 0),
+        art('M3.0 earthquake strikes near Pica, Chile', 'quakewatch.example', 240),
+      ]),
+    );
+    expect(again).toHaveLength(1);
+  });
+
+  it('an aftershock with its own magnitude is its own story; one with the main shock’s joins it', () => {
+    const clusters = clusterArticles(
+      normalizeGdelt([
+        art(
+          'Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City',
+          'cnn.com',
+          0,
+        ),
+        art('6.8-magnitude earthquake strikes southern Mexico', 'apnews.com', 20),
+        art('Magnitude 5.1 aftershock rattles southern Mexico', 'reuters.com', 120),
+        art("Mexico's 6.8 quake followed by dozens of aftershocks", 'bbc.com', 240),
+        art('M5.0 earthquake strikes near Tiquisate, Guatemala', 'cedarnews.net', 150),
+      ]),
+    );
+    expect(clusters.map(titles).sort((a, b) => b.length - a.length)).toEqual([
+      [
+        'Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City',
+        '6.8-magnitude earthquake strikes southern Mexico',
+        "Mexico's 6.8 quake followed by dozens of aftershocks",
+      ],
+      ['Magnitude 5.1 aftershock rattles southern Mexico'],
+      ['M5.0 earthquake strikes near Tiquisate, Guatemala'],
+    ]);
+  });
+
+  it('a small quake placed by GDELT joins across wordings, not with one 280 km away', () => {
+    const clusters = clusterArticles(
+      normalizeGdelt([
+        placed(
+          art(
+            'A magnitude 5 earthquake hits California, USGS says; no immediate reports of injuries',
+            'apnews.com',
+            0,
+          ),
+          CALIFORNIA,
+        ),
+        placed(
+          art(
+            'Flames erupt near LAX after magnitude 5.0 earthquake strikes off Southern California coast',
+            'latimes.com',
+            150,
+          ),
+          CALIFORNIA,
+        ),
+        placed(
+          art('5.0 earthquake near Manhattan Beach rattles Southern California', 'ktla.com', 630),
+          {
+            name: 'Manhattan Beach, California, United States',
+            lat: 33.88,
+            lon: -118.41,
+            precision: 'city',
+          },
+        ),
+        placed(art('M4.0 earthquake strikes near Coyuca de Catalán, Mexico', 'cedarnews.net', 20), {
+          name: 'Coyuca de Catalán, Guerrero, Mexico',
+          lat: 18.33,
+          lon: -100.7,
+          precision: 'city',
+        }),
+        placed(art('M4.0 earthquake strikes near Marquelia, Mexico', 'cedarnews.net', 140), {
+          name: 'Marquelia, Guerrero, Mexico',
+          lat: 16.58,
+          lon: -98.82,
+          precision: 'city',
+        }),
+      ]),
+    );
+    expect(clusters.map((c) => c.members.length).sort()).toEqual([1, 1, 3]);
+  });
+
+  it('the word "earthquake" alone joins nothing', () => {
+    const clusters = clusterArticles(
+      normalizeGdelt([
+        art('Earthquake rattles Southern California, no damage reported', 'latimes.com', 0),
+        art('Earthquake shakes southern Mexico, no damage reported', 'apnews.com', 30),
+        art('Earthquake in Japan: no tsunami warning issued', 'nhk.or.jp', 60),
+      ]),
+    );
+    expect(clusters).toHaveLength(3);
   });
 });
 

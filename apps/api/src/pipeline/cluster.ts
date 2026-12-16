@@ -10,6 +10,10 @@
  *   - articles more than 72 h apart never merge;
  *   - confidently incompatible categories (e.g. an earthquake vs. a trade talk) never merge.
  *
+ * Earthquake reports that give a magnitude are matched by it instead (quake.ts): the same
+ * magnitude at the same time and place joins whatever the wording, another one never does, and
+ * clusters left telling the same quake are merged at the end.
+ *
  * Embeddings can be added as one more signal later; they are intentionally not required.
  */
 import {
@@ -28,6 +32,15 @@ import { categorize, categoryAffinity } from './categorize';
 import { entityKeys, extractEntities, type Entities } from './entities';
 import { locationCandidates, resolveLocation, withHints, type LocationCandidate } from './locate';
 import type { NormalizedArticle } from './normalize';
+import {
+  countriesIn,
+  countriesNamed,
+  quakeMagnitude,
+  quakeNewsMs,
+  sameQuake,
+  smallQuake,
+  type QuakeReport,
+} from './quake';
 
 const SYNONYMS: Record<string, string> = {
   quake: 'earthquake',
@@ -70,6 +83,10 @@ export interface ArticleFeatures {
   location: EventLocation | null;
   category: EventCategory;
   categoryConfidence: number;
+  /** The magnitude the headline gives an earthquake, in tenths (quake.ts), or null. */
+  magnitude: number | null;
+  /** For an earthquake report: the countries its headline and place hints name, its own. */
+  countries: Set<string>;
 }
 
 export interface Cluster {
@@ -83,6 +100,9 @@ export interface Cluster {
   firstMs: number;
   lastMs: number;
   linkScores: number[];
+  /** Earthquake magnitudes its articles give (tenths); empty when they give none. */
+  magnitudes: number[];
+  countries: Set<string>;
 }
 
 export interface ClusterOptions {
@@ -118,9 +138,72 @@ export function buildFeatures(articles: NormalizedArticle[]): ArticleFeatures[] 
       location: resolveLocation([candidates]),
       category,
       categoryConfidence: confidence,
+      ...quakeFeatures(article, entities),
     };
   });
 }
+
+/** The magnitude a headline gives an earthquake, and the countries the report names. */
+function quakeFeatures(
+  article: NormalizedArticle,
+  entities: Entities,
+): Pick<ArticleFeatures, 'magnitude' | 'countries'> {
+  const magnitude = quakeMagnitude(article.headline);
+  if (magnitude === null) return { magnitude, countries: new Set() };
+  // GDELT's places in the article that the headline names: "Chiapas, Mexico" → MEX.
+  const countries = countriesIn((article.placeHints ?? []).map((h) => h.name));
+  for (const c of countriesNamed(entities)) countries.add(c);
+  return { magnitude, countries };
+}
+
+/** The countries a report or a story names, and the one it is placed in. */
+const withCountryOf = (countries: Set<string>, location: EventLocation | null) =>
+  location?.countryCode ? new Set([...countries, location.countryCode]) : countries;
+
+/** An article as a report of an earthquake, for sameQuake. */
+const articleQuake = (a: ArticleFeatures): QuakeReport => ({
+  magnitudes: a.magnitude === null ? [] : [a.magnitude],
+  countries: withCountryOf(a.countries, a.location),
+  location: a.location,
+  startMs: a.article.publishedAtMs,
+  endMs: a.article.publishedAtMs,
+});
+
+/**
+ * A cluster as the story of an earthquake: the magnitudes, countries and times of the articles
+ * that give one (others may have joined it by their words), and its place.
+ */
+function clusterQuake(c: Cluster): QuakeReport {
+  let startMs = Infinity;
+  let endMs = -Infinity;
+  for (const m of c.members)
+    if (m.magnitude !== null) {
+      startMs = Math.min(startMs, m.article.publishedAtMs);
+      endMs = Math.max(endMs, m.article.publishedAtMs);
+    }
+  return {
+    magnitudes: c.magnitudes,
+    countries: withCountryOf(c.countries, c.location),
+    location: c.location,
+    startMs,
+    endMs,
+  };
+}
+
+/** Headlines this alike are the same report again (syndicated, or a bot's repeat). */
+const SAME_REPORT = 0.8;
+
+/**
+ * A small quake's report that sameQuake cannot place joins only the same report: bots word
+ * reports of different small quakes alike ("M3.0 earthquake strikes near Pica, Chile" and "…
+ * near Calama, Chile"), so their words cannot tell them apart.
+ */
+const sameReportIn = (a: ArticleFeatures, c: Cluster) =>
+  c.members.some(
+    (m) =>
+      m.magnitude !== null &&
+      headlineSimilarity(a.article.headline, m.article.headline) >= SAME_REPORT,
+  );
 
 function weightedEntityOverlap(a: ArticleFeatures, c: Cluster): number {
   let inter = 0;
@@ -146,10 +229,35 @@ export function linkScore(a: ArticleFeatures, c: Cluster, opts: ClusterOptions):
   const hoursApart = Math.max(Math.abs(t - c.firstMs), Math.abs(t - c.lastMs)) / 3_600_000;
   if (hoursApart > opts.maxHoursApart) return null;
 
+  // An earthquake's magnitude names it better than words do: the same quake joins however it
+  // is worded, another one never does. Null: not two reports of a magnitude, or no place to
+  // compare them by — the words decide (for a small quake, only the same report again).
+  const reports = a.magnitude !== null && c.magnitudes.length > 0;
+  const quake = reports ? sameQuake(articleQuake(a), clusterQuake(c)) : null;
+  if (quake === false) return null;
+  if (
+    reports &&
+    quake === null &&
+    smallQuake([a.magnitude!, ...c.magnitudes]) &&
+    !sameReportIn(a, c)
+  )
+    return null;
+  // Other articles join a quake's story while the quake is news, not a bot's M4.0 report from
+  // the day before a bigger one.
+  if (a.magnitude === null && c.magnitudes.length > 0) {
+    const q = clusterQuake(c);
+    if (Math.max(t - q.endMs, q.startMs - t) > quakeNewsMs(c.magnitudes)) return null;
+  }
+
   let geo = 0.4;
   if (a.location && c.location) {
     const d = haversineKm(a.location.lat, a.location.lon, c.location.lat, c.location.lon);
-    if (specificPlaces(a.location) && specificPlaces(c.location) && d > opts.maxPlaceDistanceKm)
+    if (
+      !quake &&
+      specificPlaces(a.location) &&
+      specificPlaces(c.location) &&
+      d > opts.maxPlaceDistanceKm
+    )
       return null;
     const coarse = a.location.precision === 'country' || c.location.precision === 'country';
     geo = d <= 100 ? 1 : d <= 400 ? 0.6 : d <= 900 ? 0.25 : 0;
@@ -161,7 +269,8 @@ export function linkScore(a: ArticleFeatures, c: Cluster, opts: ClusterOptions):
   }
 
   const affinity = categoryAffinity(a.category, c.category);
-  if (affinity < 0 && a.categoryConfidence >= 0.6 && c.categoryConfidence >= 0.6) return null;
+  if (!quake && affinity < 0 && a.categoryConfidence >= 0.6 && c.categoryConfidence >= 0.6)
+    return null;
 
   const cos = cosine(a.vector, c.centroid);
   let head = 0;
@@ -171,7 +280,7 @@ export function linkScore(a: ArticleFeatures, c: Cluster, opts: ClusterOptions):
     head = Math.max(head, headlineSimilarity(a.article.headline, m.article.headline));
     jac = Math.max(jac, jaccard(aTokens, new Set(m.tokens)));
   }
-  const lexical = Math.max(cos, jac);
+  const lexical = quake ? 1 : Math.max(cos, jac);
   const ent = weightedEntityOverlap(a, c);
   const sharesSpecific = [...a.specific].some((k) => c.specific.has(k));
   const time = hoursApart <= 6 ? 1 : hoursApart <= 24 ? 0.7 : hoursApart <= 48 ? 0.4 : 0.1;
@@ -182,14 +291,14 @@ export function linkScore(a: ArticleFeatures, c: Cluster, opts: ClusterOptions):
   if (lexical < 0.2 && head < 0.35 && !corroborated) return null;
   if (ent === 0 && lexical < 0.45) return null;
 
-  return (
+  const score =
     0.35 * lexical +
     0.15 * head +
     0.2 * ent +
     0.15 * geo +
     0.1 * time +
-    0.05 * Math.max(0, affinity)
-  );
+    0.05 * Math.max(0, affinity);
+  return quake ? Math.max(score, opts.threshold) : score;
 }
 
 function addToCluster(c: Cluster, a: ArticleFeatures, score: number): void {
@@ -200,6 +309,8 @@ function addToCluster(c: Cluster, a: ArticleFeatures, score: number): void {
   for (const k of a.broad) c.broad.add(k);
   c.firstMs = Math.min(c.firstMs, a.article.publishedAtMs);
   c.lastMs = Math.max(c.lastMs, a.article.publishedAtMs);
+  if (a.magnitude !== null && !c.magnitudes.includes(a.magnitude)) c.magnitudes.push(a.magnitude);
+  for (const k of a.countries) c.countries.add(k);
   c.location = resolveLocation(c.members.map((m) => m.candidates));
   const cats = new Map<EventCategory, number>();
   for (const m of c.members)
@@ -223,10 +334,45 @@ function newCluster(a: ArticleFeatures): Cluster {
     firstMs: a.article.publishedAtMs,
     lastMs: a.article.publishedAtMs,
     linkScores: [],
+    magnitudes: a.magnitude === null ? [] : [a.magnitude],
+    countries: new Set(a.countries),
   };
 }
 
-/** Greedy single-pass clustering in time order (deterministic for a given input). */
+const byTime = (x: ArticleFeatures, y: ArticleFeatures) =>
+  x.article.publishedAtMs - y.article.publishedAtMs || x.article.url.localeCompare(y.article.url);
+
+/**
+ * Clusters that tell the same earthquake become one. An article joins one cluster, so the same
+ * quake can still end up in two: one began with reports that gave no magnitude, or the reports
+ * that tie two together came after both had started.
+ */
+function mergeSameQuakes(clusters: Cluster[], opts: ClusterOptions): Cluster[] {
+  const quakes = clusters.filter((c) => c.magnitudes.length > 0);
+  const gone = new Set<Cluster>();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const c of quakes) {
+      if (gone.has(c)) continue;
+      for (const o of quakes) {
+        if (o === c || gone.has(o) || sameQuake(clusterQuake(c), clusterQuake(o)) !== true)
+          continue;
+        o.members.forEach((m, i) =>
+          addToCluster(c, m, i === 0 ? opts.threshold : o.linkScores[i - 1]!),
+        );
+        c.members.sort(byTime);
+        gone.add(o);
+        changed = true;
+      }
+    }
+  }
+  return gone.size ? clusters.filter((c) => !gone.has(c)) : clusters;
+}
+
+/**
+ * Greedy single-pass clustering in time order (deterministic for a given input), then clusters
+ * telling the same earthquake merged.
+ */
 export function clusterArticles(
   articles: NormalizedArticle[],
   opts: ClusterOptions = DEFAULT_CLUSTER_OPTIONS,
@@ -248,7 +394,7 @@ export function clusterArticles(
     if (best && bestScore >= opts.threshold) addToCluster(best, f, bestScore);
     else clusters.push(newCluster(f));
   }
-  return clusters;
+  return mergeSameQuakes(clusters, opts);
 }
 
 /** Cluster confidence: mean link strength (singletons get a neutral prior). */

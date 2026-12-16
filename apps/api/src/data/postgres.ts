@@ -32,6 +32,7 @@ import {
   type PriorEvent,
 } from '../pipeline/continuity';
 import type { IngestionRun } from '../pipeline/ingest';
+import { magnitudePattern, QUAKE_TERMS, storyMagnitudes } from '../pipeline/quake';
 import type { ProviderHealth } from '../providers/health';
 import {
   WEBHOOK_LEASE_MS,
@@ -248,7 +249,7 @@ on conflict do nothing`;
 
 /** A stored news event with all its articles and their publishers (see PriorRow). */
 const PRIOR_COLUMNS = `e.id, e.title, e.time_start, e.time_end, st_y(e.geom::geometry) as lat,
-  st_x(e.geom::geometry) as lon, e.location_precision, e.country_code,
+  st_x(e.geom::geometry) as lon, e.location_precision, e.country_code, e.location_name,
   coalesce((select array_agg(ea.article_id order by ea.article_id) from event_articles ea
             where ea.event_id = e.id), '{}') as article_ids,
   coalesce((select array_agg(distinct a.source_id) from event_articles ea
@@ -259,8 +260,10 @@ const LIVE_STORED = `e.kind = 'news' and not e.is_demo and (e.provenance->>'merg
 
 /**
  * Earlier news events that share an article or the headline with a run ($1 its article ids,
- * $2 its headlines in lower case, $3 the earliest start worth looking at). Events already
- * merged into another are not continued again.
+ * $2 its headlines in lower case, $3 the earliest start worth looking at), or may tell one of
+ * its earthquakes however worded: a title about a quake that gives one of the run's magnitudes
+ * ($4, magnitudePattern; null when the run has no quake). Events already merged into another
+ * are not continued again.
  */
 const PRIOR_NEWS = `
 select ${PRIOR_COLUMNS}
@@ -268,7 +271,8 @@ from events e
 where ${LIVE_STORED} and e.period && tstzrange($3::timestamptz, null)
   and (lower(e.title) = any($2::text[])
        or exists (select 1 from event_articles ea
-                  where ea.event_id = e.id and ea.article_id = any($1::text[])))
+                  where ea.event_id = e.id and ea.article_id = any($1::text[]))
+       or ($4::text is not null and e.title ~* '(${QUAKE_TERMS})' and e.title ~ $4::text))
 order by e.id`;
 
 /** Every stored news event, for the one-off tidy-up of earlier copies (mergeStoredCopies). */
@@ -304,6 +308,7 @@ interface PriorRow {
   lon: number;
   location_precision: WorldEvent['location']['precision'];
   country_code: string | null;
+  location_name?: string | null;
   article_ids: string[] | null;
   source_ids: string[] | null;
 }
@@ -322,6 +327,7 @@ const priorFromRow = (r: PriorRow): PriorEvent => ({
   countryCode: r.country_code?.trim() || null,
   articleIds: new Set(r.article_ids ?? []),
   sourceIds: new Set(r.source_ids ?? []),
+  ...(r.location_name ? { locationName: r.location_name } : {}),
 });
 
 export class PostgresNewsRepository implements EventRepository {
@@ -558,7 +564,12 @@ export class PostgresNewsRepository implements EventRepository {
           ],
           { idempotent: true },
         );
-        this.memory.adoptStoredLive(rows.filter((r) => !mergedInto(r)).map(rowToEvent), nowMs);
+        // Copies merged since (by another instance's run, or the tidy-up) leave this one's search.
+        this.memory.adoptStoredLive(
+          rows.filter((r) => !mergedInto(r)).map(rowToEvent),
+          nowMs,
+          new Set(rows.filter((r) => mergedInto(r)).map((r) => r.id)),
+        );
         this.hydratedAt = nowMs;
       },
       () => undefined,
@@ -607,7 +618,10 @@ export class PostgresNewsRepository implements EventRepository {
     return this.memory.frontlinesFor(conflictId);
   }
 
-  /** Earlier live events in the database that share an article or the headline with a run. */
+  /**
+   * Earlier live events in the database that share an article or the headline with a run, or
+   * may tell one of its earthquakes.
+   */
   private async storedPriors(events: BuiltEvent[]): Promise<PriorEvent[]> {
     const articleIds = [...new Set(events.flatMap((b) => b.articles.map((a) => a.id)))];
     const headlines = [
@@ -615,10 +629,21 @@ export class PostgresNewsRepository implements EventRepository {
         events.filter((b) => headlineKey(b.event.title)).map((b) => b.event.title.toLowerCase()),
       ),
     ];
+    const magnitudes = events.flatMap((b) =>
+      storyMagnitudes(
+        b.event.title,
+        b.articles.map((a) => a.headline),
+      ),
+    );
     const earliest = events.reduce((m, b) => Math.min(m, parseIso(b.event.time.start)), Infinity);
     const rows = await this.db.query<PriorRow>(
       PRIOR_NEWS,
-      [articleIds, headlines, toPgTimestamp(toIso(earliest - SAME_STORY_MS))],
+      [
+        articleIds,
+        headlines,
+        toPgTimestamp(toIso(earliest - SAME_STORY_MS)),
+        magnitudePattern(magnitudes),
+      ],
       { idempotent: true },
     );
     return rows.map(priorFromRow);

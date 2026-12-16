@@ -8,11 +8,13 @@
  * syndicated headline was listed six times.
  *
  * A cluster continues an earlier event when it holds at least half of that event's articles that
- * this run still sees, or carries the same specific headline at the same place within 72 hours.
- * It takes the earlier id (an open card or a link in a chat keeps working), and the story's
- * articles, sources and time span add up across the copies. Any other earlier event of the same
- * story is merged into it. Nothing is deleted: repositories hide merged events and send their ids
- * on to the event that now carries the story.
+ * this run still sees, or carries the same specific headline at the same place within 72 hours,
+ * or tells the same earthquake (quake.ts: the same magnitude, close in time and place, however
+ * worded — and an identical headline about another quake, a bot's "M3.5 earthquake strikes near
+ * Las Tablas, Panama" the next day, is no match). It takes the earlier id (an open card or a link
+ * in a chat keeps working), and the story's articles, sources and time span add up across the
+ * copies. Any other earlier event of the same story is merged into it. Nothing is deleted:
+ * repositories hide merged events and send their ids on to the event that now carries the story.
  */
 import {
   haversineKm,
@@ -24,6 +26,7 @@ import {
 } from '@worldlens/shared';
 import { fnv1a64 } from '../lib/cache';
 import { importanceFor, type BuiltEvent } from './build-events';
+import { countriesIn, quakeMagnitude, sameQuake, storyMagnitudes, type QuakeReport } from './quake';
 
 /** An event stored by an earlier run. */
 export interface PriorEvent {
@@ -39,6 +42,8 @@ export interface PriorEvent {
   sourceIds: ReadonlySet<string>;
   /** The articles themselves, when the event is held in memory. */
   articles?: readonly Article[];
+  /** Its place's name ("Chiapas, Mexico"): an earthquake story's countries are named there too. */
+  locationName?: string;
 }
 
 /** An event of this run, with what it carries over from earlier copies of its story. */
@@ -89,6 +94,7 @@ export function priorOf(b: BuiltEvent): PriorEvent {
     articleIds: new Set(b.articles.map((a) => a.id)),
     sourceIds: new Set([...b.sources.map((s) => s.id), ...b.articles.map((a) => a.sourceId)]),
     articles: b.articles,
+    locationName: e.location.name,
   };
 }
 
@@ -118,6 +124,7 @@ interface Match {
   /** Articles the two have in common. */
   shared: number;
   sameHeadline: boolean;
+  sameQuake: boolean;
 }
 
 /** When and where an event is, to compare two copies of a headline. */
@@ -151,10 +158,49 @@ function oneStory(a: Whereabouts, b: Whereabouts): boolean {
   );
 }
 
-/** Most shared articles first, then the same headline, then the bigger story. */
+/**
+ * What a story tells of an earthquake (quake.ts), or null when it gives no magnitude: the
+ * magnitudes its title and articles give, the countries its title and place name, its place,
+ * and when the articles that give the magnitude came out (its whole span when they are not at
+ * hand: a stored event's articles are not loaded).
+ */
+function storyQuake(
+  title: string,
+  articles: readonly Pick<Article, 'headline' | 'publishedAt'>[],
+  where: Whereabouts,
+  locationName: string | undefined,
+): QuakeReport | null {
+  const magnitudes = storyMagnitudes(
+    title,
+    articles.map((a) => a.headline),
+  );
+  if (magnitudes.length === 0) return null;
+  let startMs = Infinity;
+  let endMs = -Infinity;
+  for (const a of articles)
+    if (quakeMagnitude(a.headline) !== null) {
+      startMs = Math.min(startMs, parseIso(a.publishedAt));
+      endMs = Math.max(endMs, parseIso(a.publishedAt));
+    }
+  if (startMs > endMs) ({ startMs, endMs } = where);
+  return {
+    magnitudes,
+    countries: countriesIn([title, locationName], where.countryCode),
+    location: { lat: where.lat, lon: where.lon, precision: where.precision },
+    startMs,
+    endMs,
+  };
+}
+
+const priorQuake = (p: PriorEvent) => storyQuake(p.title, p.articles ?? [], p, p.locationName);
+const builtQuake = (b: BuiltEvent) =>
+  storyQuake(b.event.title, b.articles, whereabouts(b), b.event.location.name);
+
+/** Most shared articles first, then the same headline, the same quake, then the bigger story. */
 const stronger = (a: Match, b: Match) =>
   b.shared - a.shared ||
   Number(b.sameHeadline) - Number(a.sameHeadline) ||
+  Number(b.sameQuake) - Number(a.sameQuake) ||
   a.prior.startMs - b.prior.startMs ||
   (a.prior.id < b.prior.id ? -1 : a.prior.id > b.prior.id ? 1 : 0);
 
@@ -180,6 +226,7 @@ export function continueStories(
   const inRun = new Set(built.flatMap((b) => b.articles.map((a) => a.id)));
   const priorsByArticle = new Map<string, PriorEvent[]>();
   const priorsByHeadline = new Map<string, PriorEvent[]>();
+  const priorQuakes = new Map<PriorEvent, QuakeReport>();
   // How many of a prior's articles this run still sees: the rest left the window.
   const stillSeen = new Map<string, number>();
   for (const p of priors) {
@@ -192,6 +239,8 @@ export function continueStories(
     stillSeen.set(p.id, n);
     const key = headlineKey(p.title);
     if (key) byId(priorsByHeadline, key, p);
+    const quake = priorQuake(p);
+    if (quake) priorQuakes.set(p, quake);
   }
 
   // Bigger stories first, ties in id order: a run is deterministic.
@@ -207,16 +256,25 @@ export function continueStories(
     for (const a of b.articles)
       for (const p of priorsByArticle.get(a.id) ?? []) shared.set(p, (shared.get(p) ?? 0) + 1);
     const found = new Map<PriorEvent, Match>();
-    for (const [p, n] of shared)
-      if (2 * n >= stillSeen.get(p.id)!) found.set(p, { prior: p, shared: n, sameHeadline: false });
+    const match = (p: PriorEvent) => {
+      let m = found.get(p);
+      if (!m) {
+        m = { prior: p, shared: shared.get(p) ?? 0, sameHeadline: false, sameQuake: false };
+        found.set(p, m);
+      }
+      return m;
+    };
+    for (const [p, n] of shared) if (2 * n >= stillSeen.get(p.id)!) match(p);
     const key = headlineKey(b.event.title);
     const here = whereabouts(b);
+    const quake = builtQuake(b);
     for (const p of key ? (priorsByHeadline.get(key) ?? []) : []) {
-      if (!oneStory(here, p)) continue;
-      const m = found.get(p);
-      if (m) m.sameHeadline = true;
-      else found.set(p, { prior: p, shared: shared.get(p) ?? 0, sameHeadline: true });
+      const q = priorQuakes.get(p);
+      if (!oneStory(here, p) || (quake && q && sameQuake(quake, q) === false)) continue;
+      match(p).sameHeadline = true;
     }
+    if (quake)
+      for (const [p, q] of priorQuakes) if (sameQuake(quake, q) === true) match(p).sameQuake = true;
     matches.set(b, [...found.values()].sort(stronger));
   }
 
@@ -309,9 +367,10 @@ export function continueStories(
 
 /**
  * Copies of one story among stored events, as ingestions left them before stories kept their
- * ids: two are one story when most of the smaller one's articles are in the other, or they carry
- * the same specific headline close in time and place. Each copy → the event its story is kept
- * in: the one with the most articles, then the first reported.
+ * ids: two are one story when most of the smaller one's articles are in the other, they carry
+ * the same specific headline close in time and place (and not about two quakes), or they tell
+ * the same earthquake (quake.ts; for a stored event, by its title). Each copy → the event its
+ * story is kept in: the one with the most articles, then the first reported.
  */
 export function duplicateCopies(stored: readonly PriorEvent[]): Map<string, string> {
   const root = new Map(stored.map((p) => [p.id, p.id]));
@@ -324,10 +383,13 @@ export function duplicateCopies(stored: readonly PriorEvent[]): Map<string, stri
   const join = (a: PriorEvent, b: PriorEvent) => root.set(find(a.id), find(b.id));
   const byArticle = new Map<string, PriorEvent[]>();
   const byHeadline = new Map<string, PriorEvent[]>();
+  const quakes = new Map<PriorEvent, QuakeReport>();
   for (const p of stored) {
     for (const a of p.articleIds) byId(byArticle, a, p);
     const key = headlineKey(p.title);
     if (key) byId(byHeadline, key, p);
+    const quake = priorQuake(p);
+    if (quake) quakes.set(p, quake);
   }
   const tried = new Set<string>();
   for (const group of byArticle.values())
@@ -344,8 +406,21 @@ export function duplicateCopies(stored: readonly PriorEvent[]): Map<string, stri
       }
   for (const group of byHeadline.values())
     for (let i = 0; i < group.length; i++)
-      for (let j = i + 1; j < group.length; j++)
-        if (oneStory(group[i]!, group[j]!)) join(group[i]!, group[j]!);
+      for (let j = i + 1; j < group.length; j++) {
+        const [a, b] = [group[i]!, group[j]!];
+        const [qa, qb] = [quakes.get(a), quakes.get(b)];
+        if (oneStory(a, b) && !(qa && qb && sameQuake(qa, qb) === false)) join(a, b);
+      }
+  // Earthquake stories in the order they began: those further apart than a quake stays news
+  // (72 hours) are never the same quake.
+  const told = [...quakes].sort(([, x], [, y]) => x.startMs - y.startMs);
+  for (let i = 0; i < told.length; i++)
+    for (let j = i + 1; j < told.length; j++) {
+      const [a, qa] = told[i]!;
+      const [b, qb] = told[j]!;
+      if (qb.startMs - qa.endMs > SAME_STORY_MS) break;
+      if (sameQuake(qa, qb) === true) join(a, b);
+    }
 
   const stories = new Map<string, PriorEvent[]>();
   for (const p of stored) byId(stories, find(p.id), p);
