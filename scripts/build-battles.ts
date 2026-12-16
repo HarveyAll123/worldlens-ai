@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFLICTS } from '../packages/shared/src/data/conflicts';
 import { HISTORICAL_EVENTS } from '../packages/shared/src/data/historical-events';
+import { intersects, temporalSpan } from '../packages/shared/src/temporal';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -32,7 +33,7 @@ const TYPES: Record<string, 'battle' | 'siege' | 'naval' | 'offensive'> = {
   Q2001676: 'offensive',
 };
 
-type Binding = Record<string, { value: string } | undefined>;
+export type Binding = Record<string, { value: string } | undefined>;
 
 async function sparql(query: string): Promise<Binding[]> {
   for (let attempt = 0; ; attempt++) {
@@ -75,6 +76,55 @@ function isoAt(time: string, precision: number): string | null {
 
 const PRECISION_CODE = { 11: 'd', 10: 'm', 9: 'y' } as const;
 
+/** A battle's date: a day, a month or a year, or a range of them. */
+export interface BattleDate {
+  start: string;
+  end: string | null;
+  precision: 'd' | 'm' | 'y';
+}
+
+const FINENESS: Record<BattleDate['precision'], number> = { y: 0, m: 1, d: 2 };
+
+/**
+ * The date one result row gives — a point in time (P585), or a start time (P580) with any end
+ * time (P582) — at the coarser of the two precisions; null when it has none to use. An end
+ * date coarser than a year (decade, century) is ignored rather than coarsening the start.
+ */
+export function dateOfRow(r: Binding): BattleDate | null {
+  const prec = Number(r.prec?.value);
+  if (!r.time || !(prec in PRECISION_CODE)) return null;
+  const endPrec = Number(r.endPrec?.value);
+  const endUsable = !!r.end && endPrec >= 9;
+  const precision = endUsable ? Math.min(prec, endPrec) : prec;
+  const code = PRECISION_CODE[precision as keyof typeof PRECISION_CODE];
+  const start = code ? isoAt(r.time.value, precision) : null;
+  if (!code || !start) return null;
+  const end = endUsable ? isoAt(r.end!.value, precision) : null;
+  return { start, end: end && end > start ? end : null, precision: code };
+}
+
+const GRANULARITY = { d: 'day', m: 'month', y: 'year' } as const;
+const spanOf = (d: BattleDate) =>
+  temporalSpan({
+    start: d.start,
+    ...(d.end ? { end: d.end } : {}),
+    precision: GRANULARITY[d.precision],
+    approximate: false,
+  });
+
+/**
+ * Of two dates of one battle, the more precise one if they agree (the first otherwise, and on
+ * a tie). Items often give a year as the point in time and the days as start and end time —
+ * the siege of Fort St. Philip has "1815" and 9–18 January 1815. Keeping whichever row came
+ * first lost the more precise date of 327 battles in the October 2026 snapshot, and a year
+ * alone tells the timeline no day the battle was on. Dates that do not overlap are a mix-up in
+ * Wikidata (the 2014 battle of Sievierodonetsk also carries the 2022 battle's days): the more
+ * precise is no better there.
+ */
+export function finerDate<T extends BattleDate>(a: T, b: BattleDate): T | BattleDate {
+  return FINENESS[b.precision] > FINENESS[a.precision] && intersects(spanOf(a), spanOf(b)) ? b : a;
+}
+
 interface Battle {
   qid: string;
   label: string;
@@ -91,6 +141,8 @@ interface Battle {
 }
 
 async function fetchBattles(): Promise<Map<string, Battle>> {
+  // One row per date statement (deprecated ones, known to be wrong, left out): the most
+  // precise date of each battle is kept below.
   const rows = await sparql(`
     SELECT ?b ?type ?label ?desc ?coord ?time ?prec ?end ?endPrec ?sitelinks ?article ?part WHERE {
       VALUES ?type { ${Object.keys(TYPES)
@@ -98,10 +150,12 @@ async function fetchBattles(): Promise<Map<string, Battle>> {
         .join(' ')} }
       ?b wdt:P31 ?type ; wdt:P625 ?coord ; wikibase:sitelinks ?sitelinks ; rdfs:label ?label .
       FILTER(LANG(?label) = "en")
-      { ?b p:P585/psv:P585 [ wikibase:timeValue ?time ; wikibase:timePrecision ?prec ] }
+      { ?b p:P585 ?date . ?date psv:P585 [ wikibase:timeValue ?time ; wikibase:timePrecision ?prec ] }
       UNION
-      { ?b p:P580/psv:P580 [ wikibase:timeValue ?time ; wikibase:timePrecision ?prec ] .
-        OPTIONAL { ?b p:P582/psv:P582 [ wikibase:timeValue ?end ; wikibase:timePrecision ?endPrec ] } }
+      { ?b p:P580 ?date . ?date psv:P580 [ wikibase:timeValue ?time ; wikibase:timePrecision ?prec ] .
+        OPTIONAL { ?b p:P582 ?until . ?until psv:P582 [ wikibase:timeValue ?end ; wikibase:timePrecision ?endPrec ] .
+                   FILTER NOT EXISTS { ?until wikibase:rank wikibase:DeprecatedRank } } }
+      FILTER NOT EXISTS { ?date wikibase:rank wikibase:DeprecatedRank }
       FILTER(YEAR(?time) >= 1800 && ?time <= NOW())
       OPTIONAL { ?b schema:description ?desc . FILTER(LANG(?desc) = "en") }
       OPTIONAL { ?article schema:about ?b ; schema:isPartOf <https://en.wikipedia.org/> }
@@ -110,38 +164,29 @@ async function fetchBattles(): Promise<Map<string, Battle>> {
   const out = new Map<string, Battle>();
   for (const r of rows) {
     const id = qid(r.b?.value);
-    const prec = Number(r.prec?.value);
-    const start = r.time ? isoAt(r.time.value, prec) : null;
+    const date = dateOfRow(r);
     const coord = /^Point\(([-\d.eE]+) ([-\d.eE]+)\)$/.exec(r.coord?.value ?? '');
-    if (!id || !start || !coord || !(prec in PRECISION_CODE)) continue;
+    if (!id || !date || !coord) continue;
     const lon = Number(coord[1]);
     const lat = Number(coord[2]);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180)
       continue;
     const existing = out.get(id);
     if (existing) {
-      // Several statements → several rows: keep the first record, collect every "part of".
+      // Several statements → several rows: keep the first record with the most precise date,
+      // collect every "part of".
       const part = qid(r.part?.value);
       if (part && !existing.parents.includes(part)) existing.parents.push(part);
+      if (finerDate(existing, date) === date) Object.assign(existing, date);
       continue;
     }
-    // An end date coarser than a year (decade, century) is ignored rather than coarsening the start.
-    const endPrec = Number(r.endPrec?.value);
-    const endUsable = !!r.end && endPrec >= 9;
-    const precision = endUsable ? Math.min(prec, endPrec) : prec;
-    const code = PRECISION_CODE[precision as keyof typeof PRECISION_CODE];
-    const end = endUsable && code ? isoAt(r.end!.value, precision) : null;
-    const startAt = code ? isoAt(r.time!.value, precision) : null;
-    if (!code || !startAt) continue;
     const part = qid(r.part?.value);
     out.set(id, {
       qid: id,
       label: r.label!.value,
       description: r.desc?.value ?? null,
       type: TYPES[qid(r.type?.value)] ?? 'battle',
-      start: startAt,
-      end: end && end > startAt ? end : null,
-      precision: code,
+      ...date,
       lat: Math.round(lat * 1e4) / 1e4,
       lon: Math.round(lon * 1e4) / 1e4,
       sitelinks: Number(r.sitelinks?.value ?? 0),
@@ -350,7 +395,10 @@ async function main() {
   );
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Run as a script (pnpm data:battles); the date rules above are imported by tests.
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

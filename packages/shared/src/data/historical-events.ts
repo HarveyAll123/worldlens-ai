@@ -213,9 +213,12 @@ const DEFS: Def[] = [
   {
     id: 'hist-congress-of-vienna',
     title: 'Congress of Vienna',
-    start: '1814-09',
-    end: '1815-06',
-    precision: 'month',
+    // To the day, so it ends with the Final Act: dated to the month, it ran on to 30 June and
+    // was listed on the day of Waterloo. 18 September 1814 is German Wikipedia's first day;
+    // English sources give only the month, which the label keeps.
+    start: '1814-09-18',
+    end: '1815-06-09',
+    precision: 'day',
     label: 'Sep 1814 – 9 Jun 1815',
     place: 'Vienna',
     lat: 48.208,
@@ -1241,8 +1244,8 @@ const DEFS: Def[] = [
   {
     id: 'hist-roc-retreat-to-taiwan',
     title: 'Republic of China government retreats to Taiwan',
-    start: '1949-12',
-    precision: 'month',
+    start: '1949-12-07',
+    precision: 'day',
     place: 'Taipei',
     lat: 25.04,
     lon: 121.51,
@@ -1473,9 +1476,11 @@ const DEFS: Def[] = [
   {
     id: 'hist-indonesian-mass-killings-1965',
     title: 'Indonesian mass killings of 1965–66',
-    start: '1965',
-    end: '1966',
-    precision: 'year',
+    // October 1965 to about March 1966. Dated to the years only, no month or day was in it for
+    // certain, so the timeline listed it in none.
+    start: '1965-10',
+    end: '1966-03',
+    precision: 'month',
     label: '1965–66',
     place: 'Indonesia (Java, Bali, Sumatra)',
     lat: -7.4,
@@ -1822,8 +1827,8 @@ const DEFS: Def[] = [
   {
     id: 'hist-scarborough-shoal-standoff-2012',
     title: 'Scarborough Shoal standoff',
-    start: '2012-04',
-    precision: 'month',
+    start: '2012-04-08',
+    precision: 'day',
     place: 'Scarborough Shoal',
     lat: 15.15,
     lon: 117.76,
@@ -1843,9 +1848,11 @@ const DEFS: Def[] = [
   {
     id: 'hist-annexation-of-crimea-2014',
     title: 'Annexation of Crimea by Russia',
-    start: '2014-02',
-    end: '2014-03',
-    precision: 'month',
+    // Wikipedia's dates for the military operation. When it began is disputed (19 to 27
+    // February), so the label keeps the months; dated to the month, no day was in it for certain.
+    start: '2014-02-27',
+    end: '2014-03-26',
+    precision: 'day',
     label: 'Feb–Mar 2014',
     place: 'Simferopol, Crimea',
     lat: 44.952,

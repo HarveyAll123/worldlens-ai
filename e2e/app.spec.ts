@@ -93,6 +93,66 @@ test.describe('history and search', () => {
     await expect(page.getByTestId('event-detail')).toContainText('Wellington');
   });
 
+  test('a day lists only what was happening on it (18 June 1815)', async ({ page }) => {
+    // Jumps instead of flights.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    // The globe loads after the page: a flight asked for before it is there goes nowhere.
+    await page.waitForFunction(
+      () =>
+        ((
+          window as unknown as {
+            __worldlens?: { diagnostics?: () => { framesRendered: number } };
+          }
+        ).__worldlens?.diagnostics?.().framesRendered ?? 0) > 0,
+      null,
+      { timeout: 60_000 },
+    );
+    const goTo = (day: [number, number, number]) =>
+      page.evaluate(
+        new Function(
+          'd',
+          `return (async () => {
+            const url = performance.getEntriesByType('resource').map((e) => e.name)
+              .find((n) => n.includes('/src/state/store.ts'));
+            const { useAppStore } = await import(/* @vite-ignore */ url);
+            const s = useAppStore.getState();
+            // Far out, so the list is not narrowed to the view (Vienna, Louisiana).
+            s.flyTo({ lat: 35, lon: -30, altitudeKm: 16000 });
+            s.setTime(Date.UTC(d[0], d[1] - 1, d[2]), 'day');
+          })()`,
+        ) as (d: [number, number, number]) => Promise<void>,
+        day,
+      );
+    const list = page.getByTestId('event-list');
+    await goTo([1815, 6, 18]);
+    await expect(page.getByTestId('historical-time')).toHaveText('18 JUN 1815');
+    await expect(list).toContainText('Battle of Waterloo');
+    await expect(list).toContainText('Siege of Gaeta'); // 28 May – 8 August 1815
+    // Closed on 9 June; and sieges of 9–18 January and of 30 June – 12 August 1815 that were
+    // dated only "1815", and so listed on every day of it.
+    await expect(list).not.toContainText('Congress of Vienna');
+    await expect(list).not.toContainText('Siege of Fort St. Philip');
+    await expect(list).not.toContainText('Siege of Valenciennes');
+    // The globe marks the same events: from out there, all of that day's face the camera.
+    const marked = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __worldlens: { diagnostics: () => { visibleEvents: number } };
+            }
+          ).__worldlens.diagnostics().visibleEvents,
+      );
+    const listed = await list.getByTestId('event-list-item').count();
+    expect(listed).toBeGreaterThan(0);
+    await expect.poll(marked).toBe(listed);
+    await goTo([1815, 1, 10]);
+    await expect(page.getByTestId('historical-time')).toHaveText('10 JAN 1815');
+    await expect(list).toContainText('Siege of Fort St. Philip');
+    await expect(list).not.toContainText('Battle of Waterloo');
+  });
+
   test('news since 2000: its own group under the rest; a pick goes to its day', async ({
     page,
   }) => {

@@ -250,6 +250,30 @@ export function finestOf(values: Granularity[]): Granularity | null {
 }
 
 /**
+ * Whether a record belongs in `period`, the calendar period the timeline shows at `resolution`.
+ *
+ * `temporalSpan` covers every unit of the record's precision that it touches, but a record
+ * dated to the month or the year only says it happened at some point in that month or year.
+ * Listed on every day of it, a siege dated "1815" looked as if it took place on 18 June 1815.
+ * So in a view finer than its precision, a record counts only where it certainly was: in the
+ * units between its first and its last. A siege of "1815" shows in 1815, on no month or day
+ * of it; a congress of "Sep 1814 – Jun 1815" in each of those months, and on the days of
+ * October to May; a war of "1812 – 1815" on every day of 1813 and 1814. A day is a date: a
+ * record dated to the day shows in every hour of that day.
+ */
+export function inPeriod(
+  t: Temporal,
+  period: { startMs: number; endMs: number },
+  resolution: Granularity,
+): boolean {
+  if (!intersects(temporalSpan(t), period)) return false;
+  if (isFinerOrEqual(t.precision, resolution) || isFinerOrEqual(t.precision, 'day')) return true;
+  const first = floorTo(parseIso(t.start), t.precision);
+  const last = t.end ? floorTo(parseIso(t.end), t.precision) : first;
+  return intersects({ startMs: addUnits(first, t.precision, 1), endMs: last }, period);
+}
+
+/**
  * Resolutions the navigator may offer around `ms`. Never finer than the data can support:
  *  - Century to day are always offered: dated borders (OpenHistoricalMap) change on exact
  *    days throughout 1800 → now, so a day is meaningful even where no event is day-precise.

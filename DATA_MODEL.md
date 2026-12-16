@@ -17,7 +17,7 @@ Temporal = { start: ISO, end?: ISO, precision: 'century'|'decade'|'year'|'month'
 | approximate               | `approximate: true` (“c. 1880”) |
 | range                     | `end` present                   |
 
-`precisionLabel()` maps these to the database `date_precision`/label vocabulary. The UI never shows more precision than stored (`formatTemporal`). The navigator floor is `TEMPORAL_CONFIG.minNavigableYear` (1800); years are astronomical, so earlier eras need no schema change (Postgres stores BC dates; `toPgTimestamp` converts).
+`precisionLabel()` maps these to the database `date_precision`/label vocabulary. The UI never shows more precision than stored (`formatTemporal`), and the timeline never lists a record in a period finer than its precision unless the record certainly covers it (`inPeriod`): “1815” is not an event of 18 June 1815, and a range dated to the month is on the days between its first and last month only. A date to the day counts for every hour of that day. The navigator floor is `TEMPORAL_CONFIG.minNavigableYear` (1800); years are astronomical, so earlier eras need no schema change (Postgres stores BC dates; `toPgTimestamp` converts).
 
 ## Events (the fundamental object)
 

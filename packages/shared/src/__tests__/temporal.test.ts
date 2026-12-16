@@ -8,6 +8,7 @@ import {
   formatAt,
   formatLiveClock,
   formatTemporal,
+  inPeriod,
   isBeforeNavigable,
   minNavigableMs,
   parseIso,
@@ -18,6 +19,8 @@ import {
   trackSpan,
   utcMs,
   yearOf,
+  type Resolution,
+  type Temporal,
 } from '../temporal';
 
 const NOW = utcMs(2026, 10, 14, 11, 25, 42);
@@ -90,6 +93,65 @@ describe('temporal model', () => {
   it('spans records over their whole precision unit', () => {
     const span = temporalSpan({ start: '1815-04', precision: 'month', approximate: false });
     expect(span).toEqual({ startMs: utcMs(1815, 4), endMs: utcMs(1815, 5) });
+  });
+
+  describe('which records a period of the timeline lists', () => {
+    const shown = (t: Omit<Temporal, 'approximate'>, ms: number, res: Resolution) =>
+      inPeriod({ approximate: false, ...t }, periodAt(ms, res), res);
+    const waterlooDay = utcMs(1815, 6, 18);
+
+    it('a record dated to the year is in that year, on no month or day of it', () => {
+      // The siege of Fort St. Philip as Wikidata's year gave it: listed on the day of Waterloo.
+      const siege = { start: '1815', precision: 'year' } as const;
+      expect(shown(siege, waterlooDay, 'year')).toBe(true);
+      expect(shown(siege, waterlooDay, 'decade')).toBe(true);
+      expect(shown(siege, waterlooDay, 'month')).toBe(false);
+      expect(shown(siege, waterlooDay, 'day')).toBe(false);
+      expect(shown(siege, utcMs(1816, 6, 18), 'year')).toBe(false);
+    });
+
+    it('a record dated to the month is in that month, on none of its days', () => {
+      const eruption = { start: '1815-04', precision: 'month' } as const;
+      expect(shown(eruption, utcMs(1815, 4, 10), 'month')).toBe(true);
+      expect(shown(eruption, utcMs(1815, 4, 10), 'year')).toBe(true);
+      expect(shown(eruption, utcMs(1815, 4, 10), 'day')).toBe(false);
+      expect(shown(eruption, utcMs(1815, 4, 10, 12), 'hour')).toBe(false);
+    });
+
+    it('a range of months or years is on the days between its first and last unit', () => {
+      const congress = { start: '1814-09', end: '1815-06', precision: 'month' } as const;
+      // Over by 18 June 1815 (it closed on the 9th): the month alone cannot say so.
+      expect(shown(congress, waterlooDay, 'day')).toBe(false);
+      expect(shown(congress, utcMs(1814, 9, 2), 'day')).toBe(false);
+      expect(shown(congress, utcMs(1814, 10, 1), 'day')).toBe(true);
+      expect(shown(congress, utcMs(1815, 5, 31), 'day')).toBe(true);
+      expect(shown(congress, waterlooDay, 'month')).toBe(true);
+      expect(shown(congress, utcMs(1814, 9), 'month')).toBe(true);
+      expect(shown(congress, utcMs(1815, 7), 'month')).toBe(false);
+      // A long war still shows on every day it certainly covers.
+      const war = { start: '1812', end: '1815', precision: 'year' } as const;
+      expect(shown(war, utcMs(1813, 6, 18), 'day')).toBe(true);
+      expect(shown(war, utcMs(1814, 12, 31), 'day')).toBe(true);
+      expect(shown(war, utcMs(1814, 2), 'month')).toBe(true);
+      expect(shown(war, waterlooDay, 'day')).toBe(false);
+      expect(shown(war, waterlooDay, 'year')).toBe(true);
+    });
+
+    it('a record dated to the day is on its days, and in every hour of them', () => {
+      const waterloo = { start: '1815-06-18', precision: 'day' } as const;
+      expect(shown(waterloo, waterlooDay, 'day')).toBe(true);
+      expect(shown(waterloo, utcMs(1815, 6, 18, 14), 'hour')).toBe(true);
+      expect(shown(waterloo, utcMs(1815, 6, 19), 'day')).toBe(false);
+      expect(shown(waterloo, waterlooDay, 'month')).toBe(true);
+      const siege = { start: '1815-05-28', end: '1815-08-08', precision: 'day' } as const;
+      expect(shown(siege, waterlooDay, 'day')).toBe(true);
+      expect(shown(siege, utcMs(1815, 5, 28), 'day')).toBe(true);
+      expect(shown(siege, utcMs(1815, 8, 8, 23), 'hour')).toBe(true);
+      expect(shown(siege, utcMs(1815, 8, 9), 'day')).toBe(false);
+      const news = { start: '2026-10-14T11:25:42Z', precision: 'hour' } as const;
+      expect(shown(news, utcMs(2026, 10, 14, 11), 'hour')).toBe(true);
+      expect(shown(news, utcMs(2026, 10, 14, 12), 'hour')).toBe(false);
+    });
   });
 
   it('formats the LIVE clock in UTC', () => {

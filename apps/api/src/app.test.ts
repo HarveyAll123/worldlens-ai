@@ -8,6 +8,7 @@ import {
   utcMs,
   type ClientAction,
 } from '@worldlens/shared';
+import { BATTLE_EVENTS } from '@worldlens/shared/data';
 import { CityRouteQuery, createApp } from './app';
 import { createDeps } from './deps';
 import type { Env } from './env';
@@ -130,6 +131,37 @@ describe('events', () => {
     );
     expect(body.events.map((e) => e.id)).toContain('hist-battle-of-waterloo');
     expect(body.finestPrecision).toBe('day');
+  });
+  it('lists on a day only what was happening on it', async () => {
+    const { json } = setup();
+    const ids = async (t: string, res: string) =>
+      (
+        await json<{ events: Array<{ id: string }> }>(
+          `/api/events?mode=historical&t=${t}&res=${res}&limit=500`,
+        )
+      ).body.events.map((e) => e.id);
+    const waterlooDay = await ids('1815-06-18', 'day');
+    expect(waterlooDay).toEqual(
+      expect.arrayContaining([
+        'hist-battle-of-waterloo',
+        'wd-Q920107', // Battle of Wavre, 18–19 June
+        'wd-Q3485899', // Siege of Gaeta, 28 May – 8 August 1815
+      ]),
+    );
+    // Over nine days before (the Final Act, 9 June), and sieges of January and of
+    // 30 June – 12 August 1815 that Wikidata's year "1815" had put on every day of the year.
+    expect(waterlooDay).not.toContain('hist-congress-of-vienna');
+    expect(waterlooDay).not.toContain('wd-Q7510025'); // Siege of Fort St. Philip
+    expect(waterlooDay).not.toContain('wd-Q15872978'); // Siege of Valenciennes
+    expect(await ids('1815-06-09', 'day')).toContain('hist-congress-of-vienna');
+    expect(await ids('1815-01-10', 'day')).toContain('wd-Q7510025');
+    expect(await ids('1815-07-01', 'day')).toContain('wd-Q15872978');
+    // A battle Wikidata dates only to a year is in that year, on none of its months or days.
+    const yearOnly = BATTLE_EVENTS.find((e) => e.time.precision === 'year' && !e.time.end)!;
+    const year = yearOnly.time.start;
+    expect(await ids(year, 'year')).toContain(yearOnly.id);
+    expect(await ids(`${year}-07`, 'month')).not.toContain(yearOnly.id);
+    expect(await ids(`${year}-07-04`, 'day')).not.toContain(yearOnly.id);
   });
   it('includes Wikidata battles unless the battle layer is off', async () => {
     const { json } = setup();
