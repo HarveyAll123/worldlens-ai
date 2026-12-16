@@ -5,10 +5,14 @@
  *
  *   pnpm data:ohm
  *   OHM_CACHE_DIR=/tmp/ohm pnpm data:ohm      # reuse downloaded Overpass responses
+ *   pnpm data:ohm-labels                      # only redo the label points, from the files
+ *                                             # already built (offline)
  *
  * Outputs (CC0), served as static files by the web app:
  *   apps/web/public/data/ohm/polities.json   – name, start, end, Wikidata id, label point,
  *                                               bbox and the indices of the ways that bound it
+ *                                               (label point: on the polity's main land, well
+ *                                               inside it; see scripts/lib/ohm-labels.ts)
  *   apps/web/public/data/ohm/ways-coarse.json – every way, simplified (~2 km), for the globe view,
  *                                               plus where it lies (inland / coastal / at sea)
  *   apps/web/public/data/ohm/ways-<tile>.json – the same ways in detail (~100 m), in 30° tiles,
@@ -22,8 +26,9 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { simplifyLine, type LonLat } from '../packages/shared/src/geo';
+import { simplifyLine, type LonLat, type Poly } from '../packages/shared/src/geo';
 import { classifyLine, loadLandMask } from './lib/land-mask';
+import { landFrom, polityLabelPoints, type Land } from './lib/ohm-labels';
 import { literal, qidOf, sparql } from './lib/wikidata';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -309,7 +314,8 @@ async function main() {
       const idx = p.wayIds
         .map((id) => wayIndex.get(id))
         .filter((i): i is number => i !== undefined);
-      // Label point: mean of the boundary's coarse vertices; bbox for label priority.
+      // Label point (replaced below where the ways make an area): mean of the boundary's
+      // coarse vertices. Bbox for label priority.
       let sx = 0;
       let sy = 0;
       let n = 0;
@@ -345,6 +351,7 @@ async function main() {
     })
     .filter((p) => p !== null)
     .sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+  await relabel(polities, coarse, today);
 
   await rm(OUT, { recursive: true, force: true });
   await mkdir(OUT, { recursive: true });
@@ -388,7 +395,70 @@ async function main() {
   );
 }
 
-main().catch((err) => {
+type Row = [
+  string,
+  string,
+  string | null,
+  string | null,
+  [number, number],
+  [number, number, number, number],
+  number[],
+  number,
+];
+
+/** Land for label points: Natural Earth's countries as the web app has them (pnpm data:build). */
+async function loadLand(): Promise<Land> {
+  const file = path.join(root, 'apps/web/public/data/countries-110m.json');
+  const geo = JSON.parse(await readFile(file, 'utf8')) as {
+    features: Array<{
+      geometry:
+        { type: 'Polygon'; coordinates: Poly } | { type: 'MultiPolygon'; coordinates: Poly[] };
+    }>;
+  };
+  return landFrom(
+    geo.features.flatMap((f) =>
+      f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates,
+    ),
+  );
+}
+
+/** Label points for polities.json rows, in place (see scripts/lib/ohm-labels.ts). */
+async function relabel(rows: unknown[][], coarse: number[][], today: string): Promise<void> {
+  const polities = (rows as Row[]).map((r) => {
+    let at = 0;
+    return {
+      name: r[0],
+      start: r[1],
+      end: r[2],
+      bbox: r[5],
+      ways: r[6].map((d) => (at += d)),
+    };
+  });
+  const labels = polityLabelPoints(polities, coarse, today, await loadLand());
+  let kept = 0;
+  labels.forEach((label, i) => {
+    if (label) rows[i]![4] = label;
+    else kept++;
+  });
+  console.log(`label points: ${labels.length - kept}; kept the vertex mean (no area): ${kept}`);
+}
+
+/** pnpm data:ohm-labels: new label points in polities.json from the built files, nothing else. */
+async function relabelBuilt() {
+  const file = path.join(OUT, 'polities.json');
+  const index = JSON.parse(await readFile(file, 'utf8')) as {
+    retrieved: string;
+    polities: unknown[][];
+  };
+  const { ways } = JSON.parse(await readFile(path.join(OUT, 'ways-coarse.json'), 'utf8')) as {
+    ways: number[][];
+  };
+  await relabel(index.polities, ways, index.retrieved);
+  await writeFile(file, JSON.stringify(index));
+  console.log(`wrote ${path.relative(root, file)}`);
+}
+
+(process.argv.includes('--labels') ? relabelBuilt() : main()).catch((err) => {
   console.error(err);
   process.exit(1);
 });
