@@ -915,6 +915,95 @@ test.describe('provider failures', () => {
   });
 });
 
+test.describe("the event card's index of sections", () => {
+  /**
+   * The demo story with as many articles as the API sends for a big story (200, its limit):
+   * linked headlines, some 11,000 px of them above Coverage perspectives.
+   */
+  const longSourceList = (page: Page) =>
+    page.route('**/api/events/demo-news-taiwan-strait-drills/sources', async (route) => {
+      const response = await route.fetch();
+      const data = (await response.json()) as { articles: Array<Record<string, unknown>> };
+      const articles = Array.from({ length: 200 }, (_, i) => ({
+        ...data.articles[i % data.articles.length],
+        id: `article-${i}`,
+        isDemo: false,
+        url: `https://example.com/article-${i}`,
+      }));
+      await route.fulfill({ response, json: { ...data, articles } });
+    });
+
+  /**
+   * Opens the story and picks Perspectives in its card's index. Every frame until Perspectives
+   * is at the top of the card notes how far the card is scrolled and how far the app's root is
+   * (overflow hidden: it is never to scroll).
+   */
+  async function pickPerspectives(page: Page) {
+    await page.getByTestId('event-list-item').filter({ hasText: 'Taiwan Strait' }).click();
+    const list = page.getByTestId('event-detail-body');
+    const section = page.getByTestId('coverage-perspectives');
+    await expect(section).toBeAttached();
+    await list.evaluate((el) => {
+      const root = document.querySelector('#root > div')!;
+      const frames: Array<{ list: number; root: number }> = [];
+      (window as unknown as { __frames: typeof frames }).__frames = frames;
+      const note = () => {
+        frames.push({ list: el.scrollTop, root: root.scrollTop });
+        requestAnimationFrame(note);
+      };
+      note();
+    });
+    await page.getByTestId('section-index').getByRole('button', { name: 'Perspectives' }).click();
+    await expect
+      .poll(async () => Math.abs((await section.boundingBox())!.y - (await list.boundingBox())!.y))
+      .toBeLessThan(1);
+    const frames = await page.evaluate(
+      () => (window as unknown as { __frames: Array<{ list: number; root: number }> }).__frames,
+    );
+    return { frames, end: frames.at(-1)!.list, height: (await list.boundingBox())!.height };
+  }
+
+  test('jumps past a long source list and glides only the last stretch', async ({ page }) => {
+    await longSourceList(page);
+    await openApp(page);
+    const { frames, end, height } = await pickPerspectives(page);
+    expect(end).toBeGreaterThan(10_000);
+    // A smooth scroll all the way streaked through every headline for over a second.
+    expect(frames.filter((f) => f.list > 0 && f.list < end - height)).toEqual([]);
+    expect(frames.filter((f) => f.root !== 0)).toEqual([]);
+  });
+
+  test('with reduced motion it jumps straight there', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await longSourceList(page);
+    await openApp(page);
+    const { frames, end } = await pickPerspectives(page);
+    expect(frames.filter((f) => f.list !== 0 && f.list !== end)).toEqual([]);
+  });
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('only the card scrolls: the app stays on the screen', async ({ page }) => {
+      await longSourceList(page);
+      await openApp(page);
+      const sheet = page.getByTestId('bottom-sheet');
+      await page.getByTestId('sheet-handle').click();
+      // The sheet grows for 300 ms: the story is picked once it is open.
+      await expect.poll(() => sheet.evaluate((el) => el.getAnimations().length)).toBe(0);
+      const { frames, end, height } = await pickPerspectives(page);
+      expect(frames.filter((f) => f.list > 0 && f.list < end - height)).toEqual([]);
+      // It used to scroll the app's root as well: everything slid up some 470 px and stayed.
+      expect(frames.filter((f) => f.root !== 0)).toEqual([]);
+      await expect(page.locator('header')).toBeInViewport();
+      await expect(page.getByTestId('sheet-handle')).toBeInViewport();
+      // Nothing else can scroll it either: the links' screen-reader text stays in the card.
+      const root = page.locator('#root > div');
+      expect(await root.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+    });
+  });
+});
+
 test.describe('touch screens: a tap opens a country; moving the globe does not', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
