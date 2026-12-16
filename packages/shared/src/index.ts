@@ -1,5 +1,6 @@
 export * from './temporal';
 export * from './schemas';
+export * from './relation-labels';
 export * from './tools';
 export * from './geo';
 export * from './text';

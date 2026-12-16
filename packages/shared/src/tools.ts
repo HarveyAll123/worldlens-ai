@@ -300,7 +300,7 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   get_event_sources:
     "Get the articles and publishers attached to an event, with each publisher's country, ownership type and political-orientation rating (often UNRATED).",
   get_historical_context:
-    "Get earlier events linked to an event in the knowledge graph (THEN ↔ NOW). Relations are not necessarily causal; respect each relation's confidence.",
+    "Get the events linked to an event in the knowledge graph (THEN ↔ NOW), earlier and later, each with what it is to this event. Relations are not necessarily causal; respect each relation's confidence.",
   get_border_at_date:
     'Look up which verified border geometry exists for a date. Returns the snapshot used, its distance from the date, certainty, and whether the named polity appears. If data is unavailable, say so — never invent borders.',
   get_frontline_at_date:

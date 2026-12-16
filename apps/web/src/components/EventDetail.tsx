@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import {
   parseIso,
+  relationLabel,
   resolutionFor,
   type ActionOption,
   type Framing,
@@ -15,17 +16,6 @@ import { relativeTime, safeExternalUrl, temporalWithPrecision } from '../lib/for
 import { useEventDetail, useRelated, useSources, useWikipedia } from '../hooks/useData';
 import { useAppStore } from '../state/store';
 import { Badge, ExternalLink, Icon, Notice, Section, Spinner } from './ui';
-
-const RELATION_LABEL: Record<string, string> = {
-  PRECEDED_BY: 'Earlier context',
-  LED_TO: 'Led to',
-  PART_OF: 'Part of',
-  RELATED_TO: 'Related',
-  RESPONSE_TO: 'Response to',
-  ESCALATION_OF: 'Escalation of',
-  TERRITORIAL_CHANGE: 'Territorial change',
-  PEACE_AGREEMENT: 'Peace agreement',
-};
 
 const RATING_ORDER: PoliticalRatingValue[] = [
   'LEFT',
@@ -605,10 +595,20 @@ function HistoricalContext({ id }: { id: string }) {
                 }}
                 data-testid="context-item"
               >
+                {/* The label reads from this card's side: a link into this event reads the
+                    other way round. A line too long for a phone wraps between its parts. */}
                 <span className="text-[11px] text-white/35">
-                  {temporalWithPrecision(r.event.time).label} ·{' '}
-                  {RELATION_LABEL[r.relation.type] ?? r.relation.type} · confidence{' '}
-                  {Math.round(r.relation.confidence * 100)}%
+                  <span className="whitespace-nowrap">
+                    {temporalWithPrecision(r.event.time).label}
+                  </span>{' '}
+                  ·{' '}
+                  <span className="whitespace-nowrap">
+                    {relationLabel(r.relation.type, r.direction)}
+                  </span>{' '}
+                  ·{' '}
+                  <span className="whitespace-nowrap">
+                    confidence {Math.round(r.relation.confidence * 100)}%
+                  </span>
                 </span>
                 <span className="block text-[13px] text-white/90">
                   {r.event.title} {r.event.isDemo && <Badge tone="demo">DEMO</Badge>}
