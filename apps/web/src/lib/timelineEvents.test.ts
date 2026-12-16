@@ -46,12 +46,31 @@ describe('events at the selected time', () => {
       'vienna',
     ]);
     // A range stays on screen for every day it covers.
-    expect(ids(eventsAt(loaded, 'historical', utcMs(1815, 6, 18), 'day'))).toEqual([
+    expect(ids(eventsAt(loaded, 'historical', utcMs(1813, 10, 19), 'day'))).toEqual(['leipzig']);
+    expect(ids(eventsAt(loaded, 'historical', utcMs(1815, 3, 1), 'day'))).toEqual(['vienna']);
+    expect(ids(eventsAt(loaded, 'historical', utcMs(1900), 'year'))).toEqual([]);
+  });
+
+  it('lists on a day only the events known to have been on it', () => {
+    // The year's response, still on screen when the timeline goes to 18 June 1815: a siege
+    // dated only "1815", and a congress dated only to June 1815 for its end (it closed on the
+    // 9th), are not that day's events; a siege of 28 May – 8 Aug 1815 is.
+    const year = response([
+      waterloo,
+      vienna,
+      event('fort-st-philip', '1815', undefined, 'year'),
+      event('gaeta', '1815-05-28', '1815-08-08'),
+    ]);
+    expect(ids(eventsAt(year, 'historical', utcMs(1815, 6, 18), 'day'))).toEqual([
+      'waterloo',
+      'gaeta',
+    ]);
+    expect(ids(eventsAt(year, 'historical', utcMs(1815, 6, 18), 'month'))).toEqual([
       'waterloo',
       'vienna',
+      'gaeta',
     ]);
-    expect(ids(eventsAt(loaded, 'historical', utcMs(1813, 10, 19), 'day'))).toEqual(['leipzig']);
-    expect(ids(eventsAt(loaded, 'historical', utcMs(1900), 'year'))).toEqual([]);
+    expect(eventsAt(year, 'historical', utcMs(1815, 6, 18), 'year')).toBe(year);
   });
 
   it('counts only what is shown', () => {
