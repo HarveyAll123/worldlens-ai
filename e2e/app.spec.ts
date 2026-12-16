@@ -1224,5 +1224,61 @@ test.describe('the compass and laptop touchpads', () => {
       // The drag opened nothing on the globe below.
       await expect(page.getByTestId('country-name')).toHaveCount(0);
     });
+
+    test('two fingers: a pinch only zooms, a clear twist turns, side by side and up they tilt', async ({
+      page,
+    }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await openApp(page);
+      const compass = page.getByTestId('compass');
+      const cdp = await page.context().newCDPSession(page);
+      const globe = (await page.getByTestId('globe').boundingBox())!;
+      const c = { x: globe.x + globe.width / 2, y: globe.y + globe.height * 0.42 };
+      type Finger = { x: number; y: number; id: number };
+      /** Two fingers `r` px either side of the middle, at `a`° (clockwise), `dy` px lower. */
+      const fingers = (r: number, a: number, dy = 0): Finger[] => {
+        const x = r * Math.cos((a * Math.PI) / 180);
+        const y = r * Math.sin((a * Math.PI) / 180);
+        return [
+          { x: c.x + x, y: c.y + dy + y, id: 1 },
+          { x: c.x - x, y: c.y + dy - y, id: 2 },
+        ];
+      };
+      /** Real touches, as a phone sends them: `n` frames of fingers from t = 0 to 1. */
+      const gesture = async (n: number, at: (t: number) => Finger[]) => {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+        for (let k = 1; k <= n; k++) {
+          await page.waitForTimeout(16);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(k / n) });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      /** Straight down and north up again (flights arrive so). */
+      const reset = async () => {
+        await above(page, 2, 22, 6000);
+        await expect(compass).toHaveAttribute('data-action', '3d');
+      };
+
+      // A pinch twisting 20° and drifting up 25 px (as a thumb and a finger do): a zoom — it
+      // used to turn the view as much as the fingers twisted.
+      await reset();
+      const before = (await camera(page)).altitudeKm;
+      await gesture(30, (t) => fingers(50 + 100 * t, 20 * t, -25 * t));
+      await expect.poll(async () => (await camera(page)).altitudeKm).toBeLessThan(before * 0.9);
+      await page.waitForTimeout(500);
+      await expect(compass).toHaveAttribute('data-action', '3d');
+
+      // A clear twist turns the view.
+      await reset();
+      await gesture(40, (t) => fingers(90, 60 * t));
+      await expect(compass).toHaveAttribute('data-action', 'north');
+      await expect(compass).toHaveAttribute('data-view', '2D');
+
+      // Two fingers side by side going up together tilt it.
+      await reset();
+      await gesture(30, (t) => fingers(75, 0, -150 * t));
+      await expect(compass).toHaveAttribute('data-view', '3D');
+      await expect(page.getByTestId('country-name')).toHaveCount(0);
+    });
   });
 });
