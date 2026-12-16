@@ -264,3 +264,241 @@ describe('copies stored before stories kept their ids', () => {
     expect(into.size).toBe(0);
   });
 });
+
+describe('earthquake stories', () => {
+  /** Where the live site stored the copies of 28 Nov – 2 Dec 2026, as a prior's fields. */
+  const at = (
+    lat: number,
+    lon: number,
+    precision: PriorEvent['precision'],
+    countryCode: string | null,
+    locationName: string,
+  ) => ({ lat, lon, precision, countryCode, locationName });
+  const MEXICO = at(23.92, -102.29, 'country', 'MEX', 'Mexico');
+  const MEXICO_HINT: PlaceHint = { name: 'Mexico', lat: 23.92, lon: -102.29, precision: 'country' };
+
+  it('a run’s story of a quake goes on with stored copies worded otherwise (M6.8, Mexico)', async () => {
+    // Stored by earlier runs: no article in common with this run and other headlines.
+    const first = prior('news-f96cba08b11575', ['art-x.com-1', 'art-x.com-2', 'art-x.com-3'], {
+      title: 'Powerful Magnitude 6.8 Earthquake Rocks Mexico',
+      startMs: NOW - 600 * MIN,
+      endMs: NOW - 345 * MIN,
+      ...MEXICO,
+    });
+    const chiapas = prior('news-4c20e467b1479b', ['art-y.com-4'], {
+      title:
+        'Powerful 6.8-magnitude earthquake rocks Chiapas in southern Mexico, US Geological Survey says',
+      startMs: NOW - 585 * MIN,
+      endMs: NOW - 585 * MIN,
+      ...MEXICO,
+    });
+    // Another quake the same afternoon, next door.
+    const guatemala = prior('news-cd3880336cc3d5', ['art-z.com-5'], {
+      title: 'M5.0 earthquake strikes near Tiquisate, Guatemala',
+      startMs: NOW - 450 * MIN,
+      endMs: NOW - 450 * MIN,
+      ...at(14.98, -90.5, 'country', 'GTM', 'Guatemala'),
+    });
+    const built = await run([
+      copy('apnews.com', 345, '6.8-magnitude earthquake strikes southern Mexico', MEXICO_HINT),
+      copy('nbcnews.com', 330, '6.8-magnitude earthquake strikes southern Mexico', MEXICO_HINT),
+      copy('reuters.com', 300, 'Magnitude 6.8 earthquake hits southern Mexico', MEXICO_HINT),
+    ]);
+    expect(built).toHaveLength(1);
+    const { events, mergedInto } = continueStories(built, [first, chiapas, guatemala]);
+    const e = events[0]!;
+    expect(e.event.id).toBe(first.id);
+    expect([...mergedInto]).toEqual([[chiapas.id, first.id]]);
+    expect(e.event.time.start).toBe(toIso(NOW - 600 * MIN));
+    expect(e.carriedArticleIds).toEqual([
+      'art-x.com-1',
+      'art-x.com-2',
+      'art-x.com-3',
+      'art-y.com-4',
+    ]);
+  });
+
+  it('a bot’s headline the next day is another quake; hours later it is the same report', async () => {
+    // A news bot's "M3.5 … Las Tablas" chained quakes of six days into one story.
+    const headline = 'M3.5 earthquake strikes near Las Tablas, Panama';
+    const panama: PlaceHint = { name: 'Panama', lat: 8.42, lon: -80.11, precision: 'country' };
+    const stored = (minutesAgo: number) =>
+      prior('news-cea8f91c5b138b', ['art-cedarnews.net-2000'], {
+        title: headline,
+        startMs: NOW - minutesAgo * MIN,
+        endMs: NOW - minutesAgo * MIN,
+        ...at(panama.lat, panama.lon, 'country', 'PAN', 'Panama'),
+      });
+    const [today] = await run([copy('cedarnews.net', 30, headline, panama)]);
+    expect(continueStories([today!], [stored(26 * 60)]).events[0]!.event.id).toBe(today!.event.id);
+    expect(continueStories([today!], [stored(5 * 60)]).events[0]!.event.id).toBe(
+      'news-cea8f91c5b138b',
+    );
+  });
+
+  it('copies stored on the live site are grouped by quake, however worded', () => {
+    const MEXICO_CITY = at(19.444, -99.133, 'city', 'MEX', 'Mexico City, Mexico');
+    // Chiapas, stored with Guatemala's country code.
+    const CHIAPAS = at(16.5, -91.75, 'city', 'GTM', 'Chiapas, Mexico');
+    const ALASKA = at(61.385, -152.268, 'region', 'USA', 'Alaska, United States');
+    const copyOf = (
+      id: string,
+      title: string,
+      start: string,
+      end: string | null,
+      where: ReturnType<typeof at>,
+      articles: number,
+    ) =>
+      prior(
+        id,
+        Array.from({ length: articles }, (_, i) => `art-${id}.com-${i}`),
+        { title, startMs: Date.parse(start), endMs: Date.parse(end ?? start), ...where },
+      );
+    const into = duplicateCopies([
+      // The M6.8 off Chiapas, 30 Nov 2026 14:15 UTC.
+      copyOf(
+        'news-f96cba08b11575',
+        'Powerful Magnitude 6.8 Earthquake Rocks Mexico',
+        '2026-11-30T14:15:00Z',
+        '2026-11-30T18:30:00Z',
+        MEXICO,
+        146,
+      ),
+      copyOf(
+        'news-778e5cd5dd941a',
+        '6.8-magnitude earthquake strikes southern Mexico',
+        '2026-11-30T18:30:00Z',
+        '2026-11-30T22:30:00Z',
+        MEXICO,
+        46,
+      ),
+      copyOf(
+        'news-db9b0ec7008da2',
+        'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro',
+        '2026-11-30T20:15:00Z',
+        null,
+        MEXICO_CITY,
+        1,
+      ),
+      copyOf(
+        'news-41f8e6d268785c',
+        'Mexico earthquake: Mexico earthquake: 6.8 magnitude quake rocks Mexico days after earthquakes in Alaska and California, tremors felt in Guatemala',
+        '2026-11-30T16:30:00Z',
+        null,
+        at(14.98, -90.5, 'country', 'GTM', 'Guatemala'),
+        2,
+      ),
+      copyOf(
+        'news-8be53134c7afa9',
+        'Deep Magnitude 6.8 Earthquake Shakes Chiapas, Injuring Seven and Forcing More Than 1,000 Evacuations',
+        '2026-12-01T17:45:00Z',
+        null,
+        CHIAPAS,
+        1,
+      ),
+      copyOf(
+        'news-926189d9dd2a8a',
+        '6.8-Magnitude Earthquake Strikes Southern Mexico as Seismic Activity Continues Along the Pacific Ring of Fire',
+        '2026-12-02T15:15:00Z',
+        null,
+        MEXICO,
+        1,
+      ),
+      // The M7.4 off Alaska's Aleutians, 30 Nov 2026 03:45 UTC: first reported as M7.5.
+      copyOf(
+        'news-b30cbed9bc69d9',
+        'Tsunami alerts cancelled for Alaska after magnitude 7.4 Aleutians quake, US warning centre says',
+        '2026-11-30T04:00:00Z',
+        '2026-11-30T13:30:00Z',
+        ALASKA,
+        116,
+      ),
+      copyOf(
+        'news-ed2b746308f399',
+        'No tsunami threat to B.C. after 7.4M earthquake southeast of Alaska',
+        '2026-11-30T04:30:00Z',
+        '2026-11-30T09:00:00Z',
+        ALASKA,
+        34,
+      ),
+      copyOf(
+        'news-d41af3c2a5d9b5',
+        'M7.5 earthquake strikes near Attu Station, Alaska',
+        '2026-11-30T03:45:00Z',
+        null,
+        ALASKA,
+        1,
+      ),
+      copyOf(
+        'news-17a46172b03c0d',
+        'M7.4 earthquake sparks tsunami alerts in western Aleutians, Attu to Samalga Pass',
+        '2026-11-30T09:00:00Z',
+        null,
+        at(52.938, 173.238, 'city', 'RUS', 'Attu, Alaska'),
+        1,
+      ),
+      copyOf(
+        'news-ec24cb69a1b7b3',
+        'Tsunami threat to Hawaii under evaluation after magnitude 7.4 earthquake hits off Alaska',
+        '2026-11-30T04:45:00Z',
+        null,
+        at(21.11, -157.531, 'region', 'USA', 'Hawaii, United States'),
+        1,
+      ),
+      // Other stories: no magnitude, several quakes, another quake.
+      copyOf(
+        'news-4dcdefcc80006f',
+        'Mexico earthquake: Pemex halts Salina Cruz refinery operations as thick smoke billows from plant | Watch',
+        '2026-11-30T15:30:00Z',
+        null,
+        MEXICO,
+        1,
+      ),
+      copyOf(
+        'news-97e7d9dd292780',
+        "Earthquakes have rattled California, Alaska and Mexico in 3 days. Here's what's going on",
+        '2026-12-01T05:15:00Z',
+        '2026-12-01T14:15:00Z',
+        MEXICO,
+        16,
+      ),
+      copyOf(
+        'news-e04a4f00550d05',
+        'M4.0 earthquake strikes near Coacotla, Mexico',
+        '2026-12-02T05:30:00Z',
+        '2026-12-04T10:15:00Z',
+        MEXICO,
+        18,
+      ),
+      copyOf(
+        'news-c23429574e0fbd',
+        "Magnitude 5.4 earthquake strikes Alaska's Rat Islands in the Aleutians",
+        '2026-11-30T04:30:00Z',
+        '2026-11-30T09:45:00Z',
+        at(51.788, 178.303, 'city', 'RUS', 'Rat Islands, Alaska'),
+        9,
+      ),
+      copyOf(
+        'news-89f4cd1d2825f3',
+        "Magnitude 6.2 earthquake strikes Russia's Kamchatka Peninsula",
+        '2026-11-29T02:30:00Z',
+        null,
+        at(58.25, 44.69, 'country', 'RUS', 'Russia'),
+        1,
+      ),
+    ]);
+    const mexico = 'news-f96cba08b11575';
+    const alaska = 'news-b30cbed9bc69d9';
+    expect(Object.fromEntries(into)).toEqual({
+      'news-778e5cd5dd941a': mexico,
+      'news-db9b0ec7008da2': mexico,
+      'news-41f8e6d268785c': mexico,
+      'news-8be53134c7afa9': mexico,
+      'news-926189d9dd2a8a': mexico,
+      'news-ed2b746308f399': alaska,
+      'news-d41af3c2a5d9b5': alaska,
+      'news-17a46172b03c0d': alaska,
+      'news-ec24cb69a1b7b3': alaska,
+    });
+  });
+});

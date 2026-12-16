@@ -4,6 +4,7 @@
  * SQL against PostgreSQL + PostGIS (`pnpm test:db`).
  */
 import { describe, expect, it } from 'vitest';
+import type { PlaceHint } from '../providers/gdelt';
 import { ProviderHealth } from '../providers/health';
 import { CONGRESS, copy, DC, ingestWindow, MIN, NOW, publisherOf } from '../testing/stories';
 import { MemoryRepository } from './memory-repository';
@@ -112,6 +113,38 @@ describe('PostgreSQL repository: one event per story', () => {
     expect((await repo.getEvent('news-stored-again', NOW))?.id).toBe('news-stored-first');
   });
 
+  it('also looks up stored stories of the run’s earthquakes, and continues one worded otherwise', async () => {
+    const mexico: PlaceHint = { name: 'Mexico', lat: 23.92, lon: -102.29, precision: 'country' };
+    const [story] = await ingestWindow([
+      copy('apnews.com', 345, '6.8-magnitude earthquake strikes southern Mexico', mexico),
+      copy('reuters.com', 300, 'Magnitude 6.8 earthquake hits southern Mexico', mexico),
+    ]);
+    // Stored by a run before a restart: no article in common, another headline.
+    const stored = {
+      ...storedCopy('news-f96cba08b11575', ['art-x.com-1', 'art-y.com-2'], NOW - 600 * MIN),
+      title: 'Powerful Magnitude 6.8 Earthquake Rocks Mexico',
+      time_end: new Date(NOW - 345 * MIN),
+      lat: mexico.lat,
+      lon: mexico.lon,
+      location_precision: 'country',
+      country_code: 'MEX',
+      location_name: 'Mexico',
+    };
+    const db = new FakeDb((text) => (text.includes('lower(e.title) = any') ? [stored] : []));
+    await repoOn(db).repo.replaceLiveNews([story!], NOW);
+    const lookup = db.queries.find((q) => q.text.includes('lower(e.title) = any'))!;
+    const magnitude = new RegExp(lookup.params![3] as string);
+    expect(magnitude.test(stored.title)).toBe(true);
+    expect(magnitude.test('M5.0 earthquake strikes near Tiquisate, Guatemala')).toBe(false);
+    expect(db.written('events').map((e) => e.id)).toEqual(['news-f96cba08b11575']);
+
+    // A run without an earthquake does not ask.
+    const [congress] = await ingestWindow([copy('kxan.com', 10)]);
+    const other = new FakeDb(() => []);
+    await repoOn(other).repo.replaceLiveNews([congress!], NOW);
+    expect(other.queries[0]!.params![3]).toBeNull();
+  });
+
   it('marks nothing when the stories are new', async () => {
     const [story] = await ingestWindow([copy('kxan.com', 10)]);
     const db = new FakeDb(() => []);
@@ -179,6 +212,42 @@ describe('PostgreSQL repository: tidying up copies stored earlier', () => {
     expect(json(2)).toEqual([{ id: 'news-copy', into_id: 'news-kept' }]);
   });
 
+  it('merges copies of one earthquake however worded, not another quake', async () => {
+    const quake = (id: string, title: string, minutesAgo: number, articleIds: string[]) => ({
+      ...storedCopy(id, articleIds, NOW - minutesAgo * MIN),
+      title,
+      time_end: new Date(NOW - minutesAgo * MIN),
+      lat: 23.92,
+      lon: -102.29,
+      location_precision: 'country',
+      country_code: 'MEX',
+      location_name: 'Mexico',
+    });
+    const db = new FakeDb((text) =>
+      isStoredNews(text)
+        ? [
+            quake('news-f96cba08b11575', 'Powerful Magnitude 6.8 Earthquake Rocks Mexico', 600, [
+              'art-a.com-1',
+              'art-b.com-2',
+              'art-c.com-3',
+            ]),
+            quake('news-778e5cd5dd941a', '6.8-magnitude earthquake strikes southern Mexico', 345, [
+              'art-d.com-4',
+              'art-e.com-5',
+            ]),
+            quake('news-e04a4f00550d05', 'M4.0 earthquake strikes near Coacotla, Mexico', 300, [
+              'art-f.com-6',
+            ]),
+          ]
+        : [],
+    );
+    expect(await repoOn(db).repo.mergeStoredCopies()).toEqual({ stories: 1, merged: 1 });
+    const [statements] = db.transactions;
+    expect(JSON.parse(statements![2]!.params![0] as string)).toEqual([
+      { id: 'news-778e5cd5dd941a', into_id: 'news-f96cba08b11575' },
+    ]);
+  });
+
   it('changes nothing when there are no copies', async () => {
     const db = new FakeDb((text) =>
       isStoredNews(text) ? [storedCopy('news-alone', ['art-kxan.com-10'], NOW - 10 * MIN)] : [],
@@ -202,6 +271,32 @@ describe('PostgreSQL repository: news stored by another instance (the Worker’s
     expect(loads()).toBe(1);
     await repo.search('Congress', { limit: 10, nowMs: NOW + 6 * MIN, includeDemo: false });
     expect(loads()).toBe(2);
+  });
+
+  it('search drops a copy the database has merged since it was loaded', async () => {
+    const [story] = await ingestWindow([copy('kxan.com', 10)]);
+    const kept = eventToRow(story!.event, NOW);
+    const other = { ...kept, id: 'news-other-copy' };
+    let merged = false;
+    const db = new FakeDb((text) =>
+      text.includes('events_in_window')
+        ? [
+            kept,
+            merged ? { ...other, provenance: { ...other.provenance, mergedInto: kept.id } } : other,
+          ]
+        : [],
+    );
+    const { repo } = repoOn(db);
+    const found = async (nowMs: number) =>
+      (await repo.search('Congress', { limit: 10, nowMs, includeDemo: false })).map(
+        (r) => r.eventId,
+      );
+    expect(await found(NOW)).toEqual(expect.arrayContaining([kept.id, other.id]));
+    // The tidy-up (or another instance's run) merged it: the next load lets it go.
+    merged = true;
+    const later = await found(NOW + 6 * MIN);
+    expect(later).toContain(kept.id);
+    expect(later).not.toContain(other.id);
   });
 
   it('a server that stored the latest news itself does not load it back', async () => {
