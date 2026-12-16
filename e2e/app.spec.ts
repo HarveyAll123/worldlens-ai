@@ -1048,6 +1048,26 @@ test.describe('the compass and laptop touchpads', () => {
       },
       { lat, lon, altitudeKm },
     );
+  /**
+   * One of Safari's own gesture events, at (x, y) on the globe: Safari sends them for a
+   * touchpad's pinch and turn (a Mac's, an iPad's) — and on an iPhone or iPad for fingers on the
+   * screen too, besides their touches. Chromium never does; these are made up.
+   */
+  const safari = (
+    page: Page,
+    type: 'gesturestart' | 'gesturechange' | 'gestureend',
+    at: { x: number; y: number },
+    scale: number,
+    rotation: number,
+  ) =>
+    page.evaluate(
+      ({ type, at, scale, rotation }) => {
+        const canvas = document.querySelector('[data-testid=globe] canvas')!;
+        const e = new Event(type, { bubbles: true, cancelable: true });
+        canvas.dispatchEvent(Object.assign(e, { scale, rotation, clientX: at.x, clientY: at.y }));
+      },
+      { type, at, scale, rotation },
+    );
 
   test('a click faces north, then switches 2D and 3D; dragged, it turns and tilts; keys too', async ({
     page,
@@ -1197,6 +1217,27 @@ test.describe('the compass and laptop touchpads', () => {
     expect((await camera(page)).altitudeKm).toBeCloseTo(before.altitudeKm, -2);
   });
 
+  test("Safari's touchpad pinch and turn (its own gesture events) zoom and turn the view", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    const compass = page.getByTestId('compass');
+    await expect(compass).toBeVisible();
+    await above(page, 10, 20, 6000);
+    await expect.poll(async () => (await camera(page)).altitudeKm).toBeCloseTo(6000, -2);
+    await expect(compass).toHaveAttribute('data-action', '3d');
+    const globe = (await page.getByTestId('globe').boundingBox())!;
+    const at = { x: globe.x + globe.width * 0.5, y: globe.y + globe.height * 0.5 };
+    // Fingers apart (twice the scale) and turned 30° clockwise.
+    await safari(page, 'gesturestart', at, 1, 0);
+    for (let k = 1; k <= 20; k++)
+      await safari(page, 'gesturechange', at, 1 + k / 20, (30 * k) / 20);
+    await safari(page, 'gestureend', at, 2, 30);
+    await expect(compass).toHaveAttribute('aria-label', /facing north-west/);
+    await expect.poll(async () => (await camera(page)).altitudeKm).toBeLessThan(6000 * 0.6);
+  });
+
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -1235,14 +1276,19 @@ test.describe('the compass and laptop touchpads', () => {
       const globe = (await page.getByTestId('globe').boundingBox())!;
       const c = { x: globe.x + globe.width / 2, y: globe.y + globe.height * 0.42 };
       type Finger = { x: number; y: number; id: number };
-      /** Two fingers `r` px either side of the middle, at `a`° (clockwise), `dy` px lower. */
-      const fingers = (r: number, a: number, dy = 0): Finger[] => {
+      /** Two fingers `r` px either side of `at`, at `a`° (clockwise), `dy` px lower. */
+      const fingers = (r: number, a: number, dy = 0, at = c): Finger[] => {
         const x = r * Math.cos((a * Math.PI) / 180);
         const y = r * Math.sin((a * Math.PI) / 180);
         return [
-          { x: c.x + x, y: c.y + dy + y, id: 1 },
-          { x: c.x - x, y: c.y + dy - y, id: 2 },
+          { x: at.x + x, y: at.y + dy + y, id: 1 },
+          { x: at.x - x, y: at.y + dy - y, id: 2 },
         ];
+      };
+      /** How far the camera moved (degrees of latitude and longitude). */
+      const movedFrom = async (from: { lat: number; lon: number }) => {
+        const now = await camera(page);
+        return Math.hypot(now.lat - from.lat, now.lon - from.lon);
       };
       /** Real touches, as a phone sends them: `n` frames of fingers from t = 0 to 1. */
       const gesture = async (n: number, at: (t: number) => Finger[]) => {
@@ -1268,17 +1314,110 @@ test.describe('the compass and laptop touchpads', () => {
       await page.waitForTimeout(500);
       await expect(compass).toHaveAttribute('data-action', '3d');
 
-      // A clear twist turns the view.
+      // A clear twist turns the view with the fingers (clockwise: north goes left), about the
+      // middle of the view from this far out — about the fingers, the whole globe swung round.
       await reset();
+      const far = await camera(page);
       await gesture(40, (t) => fingers(90, 60 * t));
       await expect(compass).toHaveAttribute('data-action', 'north');
+      await expect(compass).toHaveAttribute('aria-label', /facing north-west/);
       await expect(compass).toHaveAttribute('data-view', '2D');
+      await compass.tap(); // north again, about the middle (and the camera is reported)
+      await expect(compass).toHaveAttribute('data-action', '3d');
+      expect(await movedFrom(far)).toBeLessThan(0.05);
 
-      // Two fingers side by side going up together tilt it.
+      // Close to the ground it turns about the ground between the fingers, as a map does.
+      await above(page, 2, 22, 300);
+      await expect(compass).toHaveAttribute('data-action', '3d');
+      const near = await camera(page);
+      const below = { x: c.x, y: globe.y + globe.height / 2 + 150 };
+      await gesture(40, (t) => fingers(90, 60 * t, 0, below));
+      await expect(compass).toHaveAttribute('data-action', 'north');
+      await expect.poll(() => movedFrom(near)).toBeGreaterThan(0.2);
+
+      // Two fingers side by side going up together tilt it, and do not turn it — even set off
+      // quickly (60 px at once: each finger's move alone made them look twisted by 22°).
       await reset();
-      await gesture(30, (t) => fingers(75, 0, -150 * t));
+      await gesture(10, (t) => fingers(75, 0, t === 0 ? 0 : -(50 + 100 * t)));
       await expect(compass).toHaveAttribute('data-view', '3D');
+      await expect(compass).toHaveAttribute('data-action', '2d');
       await expect(page.getByTestId('country-name')).toHaveCount(0);
+    });
+
+    test("Safari's own pinch events: a touchpad's turn the view; with a finger on the screen, they are ignored", async ({
+      page,
+    }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await openApp(page);
+      const compass = page.getByTestId('compass');
+      const cdp = await page.context().newCDPSession(page);
+      const globe = (await page.getByTestId('globe').boundingBox())!;
+      const c = { x: globe.x + globe.width / 2, y: globe.y + globe.height * 0.42 };
+      const finger = (type: 'touchStart' | 'touchEnd') =>
+        cdp.send('Input.dispatchTouchEvent', {
+          type,
+          touchPoints: type === 'touchStart' ? [{ ...c, id: 1 }] : [],
+        });
+      const turn30 = async () => {
+        await safari(page, 'gesturechange', c, 1, 30);
+        await safari(page, 'gestureend', c, 1, 30);
+      };
+      const reset = async () => {
+        await above(page, 2, 22, 6000);
+        await expect(compass).toHaveAttribute('data-action', '3d');
+      };
+
+      // No finger on the screen: an iPad's touchpad. It turns the view.
+      await reset();
+      await safari(page, 'gesturestart', c, 1, 0);
+      await turn30();
+      await expect(compass).toHaveAttribute('data-action', 'north');
+
+      // A finger on the screen, in either order (Safari's gesturestart first, or the finger's
+      // touch): the finger's gestures, not these — they turned the view a second time.
+      for (const gestureFirst of [true, false]) {
+        await reset();
+        if (gestureFirst) await safari(page, 'gesturestart', c, 1, 0);
+        await finger('touchStart');
+        if (!gestureFirst) await safari(page, 'gesturestart', c, 1, 0);
+        await turn30();
+        await page.waitForTimeout(600); // held: not a tap
+        await finger('touchEnd');
+        await page.waitForTimeout(300);
+        await expect(compass).toHaveAttribute('data-action', '3d');
+      }
+      await expect(page.getByTestId('country-name')).toHaveCount(0);
+    });
+
+    test("fingers landing during a flight let it land, even when Safari's gesturestart comes first", async ({
+      page,
+    }) => {
+      await openApp(page); // flights move: no reduced motion here
+      const cdp = await page.context().newCDPSession(page);
+      const globe = (await page.getByTestId('globe').boundingBox())!;
+      const c = { x: globe.x + globe.width / 2, y: globe.y + globe.height * 0.42 };
+      await above(page, 2, 22, 6000);
+      await expect.poll(async () => (await camera(page)).altitudeKm).toBeCloseTo(6000, -2);
+      // To Paris; two fingers land on the way, Safari's gesturestart before their touches.
+      await above(page, 48.85, 2.35, 3000);
+      await page.waitForTimeout(300);
+      await safari(page, 'gesturestart', c, 1, 0);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [
+          { x: c.x - 80, y: c.y, id: 1 },
+          { x: c.x + 80, y: c.y, id: 2 },
+        ],
+      });
+      await page.waitForTimeout(50);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await safari(page, 'gestureend', c, 1, 0);
+      await expect
+        .poll(async () => {
+          const now = await camera(page);
+          return Math.hypot(now.lat - 48.85, now.lon - 2.35);
+        })
+        .toBeLessThan(0.5);
     });
   });
 });

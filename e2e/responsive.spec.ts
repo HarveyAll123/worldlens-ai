@@ -12,6 +12,11 @@ const WIDTHS: Array<[string, number, number]> = [
   ['ultrawide', 2560, 1080],
 ];
 
+// LIVE tick labels fall where the clock puts them, so it is fixed. At this time the hour view
+// kept its last label ("16 Dec", 4.5 h before now) and drew it past the end of the track at
+// fold-inner: the width estimate missed the tick line and was short for some letters.
+const LAYOUT_TIME = new Date('2026-12-16T04:29:00Z');
+
 for (const [name, width, height] of WIDTHS) {
   test(`layout at ${name} (${width}×${height})`, async ({ browser }) => {
     const mobile = width < 768;
@@ -21,6 +26,7 @@ for (const [name, width, height] of WIDTHS) {
       isMobile: mobile,
     });
     const page = await context.newPage();
+    await page.clock.setFixedTime(LAYOUT_TIME);
     await openApp(page);
     await noHorizontalOverflow(page);
     await expect(page.getByTestId('temporal-navigator')).toBeVisible();
@@ -38,7 +44,9 @@ for (const [name, width, height] of WIDTHS) {
       expect(compass.x + compass.width).toBeLessThanOrEqual(card.x);
     }
     // Hour then Day: Day zooms in while LIVE (it used to fall back to the 1800–now overview), and
-    // tick labels neither overlap nor run off the track (they piled up on phones).
+    // tick labels neither overlap nor run off the track (they piled up on phones). Measured in
+    // the app's font, not a fallback still showing while it loads.
+    await page.evaluate(() => document.fonts.ready);
     const zoom = page.getByRole('group', { name: 'Time resolution' });
     for (const name of [/^(H|Hour)$/, /^(D|Day)$/]) {
       const button = zoom.getByRole('button', { name });

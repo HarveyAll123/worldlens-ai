@@ -4,11 +4,15 @@ import {
   TILT_RAD_PER_PX,
   TURN_EXTRA_ZOOMING,
   TURN_START_MIN,
+  TURN_START_PX,
   TwoFingers,
 } from './twoFingers';
 
 type Pt = { x: number; y: number };
 const DEG = Math.PI / 180;
+/** The twist a turn starts at, for fingers `spread` px apart at their closest (radians). */
+const threshold = (spread: number, zooming = false) =>
+  Math.max(TURN_START_MIN, (2 * TURN_START_PX) / spread) + (zooming ? TURN_EXTRA_ZOOMING : 0);
 
 /** Two fingers about a centre: `r` from it each, at angle `a` (deg, clockwise on the screen). */
 function pair(cx: number, cy: number, r: number, a: number): [Pt, Pt] {
@@ -23,11 +27,18 @@ function pair(cx: number, cy: number, r: number, a: number): [Pt, Pt] {
 /**
  * Puts two fingers down at the first frame and moves them through the rest: each frame, one
  * finger's move and then the other's (as browsers report them; `secondFirst` swaps them), then
- * a step, `ms` apart. The turn and tilt it made in all.
+ * a step, `ms` apart — none for frames `held` (a busy page: their moves are read with the next
+ * step). The turn and tilt it made in all.
  */
 function run(
   frames: [Pt, Pt][],
-  o: { f?: TwoFingers; ms?: number; down?: boolean; secondFirst?: boolean } = {},
+  o: {
+    f?: TwoFingers;
+    ms?: number;
+    down?: boolean;
+    secondFirst?: boolean;
+    held?: (frame: number) => boolean;
+  } = {},
 ) {
   const f = o.f ?? new TwoFingers();
   const ms = o.ms ?? 16;
@@ -42,6 +53,7 @@ function run(
     if (o.secondFirst) f.fingerMove(2, q.x, q.y);
     f.fingerMove(1, p.x, p.y);
     if (!o.secondFirst) f.fingerMove(2, q.x, q.y);
+    if (o.held?.(i + 1)) return;
     const m = f.step((i + 1) * ms);
     turn += m?.turn ?? 0;
     tilt += m?.tilt ?? 0;
@@ -105,10 +117,25 @@ describe('two fingers on a touch screen', () => {
   it('a clear twist turns the view with the fingers, from where the turn starts', () => {
     // 180 px apart: the threshold is about 16° (25 px along their circle); 1° a frame.
     const cw = run(path((t) => pair(200, 400, 90, 60 * t), 60));
-    expect(cw.turn / DEG).toBeCloseTo(45, 6);
+    expect(cw.turn).toBeCloseTo(60 * DEG - threshold(180), 9);
     const ccw = run(path((t) => pair(200, 400, 90, -60 * t), 60));
-    expect(ccw.turn).toBeCloseTo(-cw.turn, 6);
+    expect(ccw.turn).toBeCloseTo(-cw.turn, 9);
     expect(cw.tilt).toBe(0);
+  });
+
+  it('how far the view turns does not depend on how late the frames come', () => {
+    // A twist, and a zoom with a bigger twist: read every frame, or with the frames that cross
+    // the threshold held up (a busy phone) and their moves read together after.
+    const twist = path((t) => pair(200, 400, 90, 60 * t), 60);
+    const smooth = run(twist);
+    const late = run(twist, { held: (k) => k >= 10 && k <= 25 });
+    expect(late.turn).toBeCloseTo(smooth.turn, 9);
+    expect(smooth.turn).toBeCloseTo(60 * DEG - threshold(180), 9);
+    const zoomTwist = path((t) => pair(200, 400, 50 + 80 * t, 80 * t), 60);
+    const zoomSmooth = run(zoomTwist);
+    const zoomLate = run(zoomTwist, { held: (k) => k >= 30 && k <= 45 });
+    expect(zoomLate.turn).toBeCloseTo(zoomSmooth.turn, 9);
+    expect(zoomSmooth.turn).toBeCloseTo(80 * DEG - threshold(100, true), 9);
   });
 
   it('no turn below the threshold, however slowly the fingers twist', () => {
@@ -129,25 +156,24 @@ describe('two fingers on a touch screen', () => {
     const zoomed = run([...spread, ...twist40]);
     expect(zoomed.turn).toBe(0);
     expect(run(path((t) => pair(200, 400, 100, 40 * t), 40)).turn).toBeGreaterThan(0);
-    // …but past the raised threshold (28.6° for 100 px, + 25°) it turns, 1° a frame from there.
+    // …but past the raised threshold (28.6° for 100 px, + 25°) it turns, by what lies past it.
     const twist80 = path((t) => pair(200, 400, 100, 80 * t), 80).slice(1);
     const turned = run([...spread, ...twist80]);
-    const threshold = (2 * 25) / 100 + TURN_EXTRA_ZOOMING;
-    expect(turned.turn / DEG).toBeCloseTo(80 - Math.floor(threshold / DEG), 6);
+    expect(turned.turn).toBeCloseTo(80 * DEG - threshold(100, true), 9);
   });
 
   it('once turning, the view keeps turning with the fingers even as they zoom', () => {
     const twist = path((t) => pair(200, 400, 90, 30 * t), 30);
     const pinchTwist = path((t) => pair(200, 400, 90 + 100 * t, 30 + 20 * t), 20).slice(1);
     const r = run([...twist, ...pinchTwist]);
-    // 15° of the first twist (from 16°), then all 20° of the second.
-    expect(r.turn / DEG).toBeCloseTo(35, 6);
+    // The first twist past the threshold (about 14°), then all 20° of the second.
+    expect(r.turn).toBeCloseTo(50 * DEG - threshold(180), 9);
   });
 
   it('a turn going through ±180° stays smooth', () => {
     // The line between the fingers goes from 140° to 200° (-160°): through 180° while turning.
     const r = run(path((t) => pair(200, 400, 90, -40 + 60 * t), 60));
-    expect(r.turn / DEG).toBeCloseTo(45, 6);
+    expect(r.turn).toBeCloseTo(60 * DEG - threshold(180), 9);
   });
 
   it('two fingers side by side going up together tilt towards the horizon; down, back', () => {
@@ -206,6 +232,35 @@ describe('two fingers on a touch screen', () => {
     const r = run(path((t) => pair(200, 500 - 200 * t, 80, 40 * t), 40));
     expect(r.turn).toBe(0);
     expect(r.tilt).toBeGreaterThan(0);
+  });
+
+  it('a turn locks out the tilt: fingers going up together after a quick twist do not tilt', () => {
+    const f = new TwoFingers();
+    f.fingerDown(1, 130, 500, true);
+    f.fingerDown(2, 280, 500, false);
+    let turn = 0;
+    let tilt = 0;
+    const add = (m: ReturnType<TwoFingers['step']>) => {
+      turn += m?.turn ?? 0;
+      tilt += m?.tilt ?? 0;
+    };
+    // Finger 2 sweeps 30° round finger 1 in 5 frames: the turn starts before the tilt is told…
+    const q = (k: number) => ({
+      x: 130 + 150 * Math.cos(-6 * k * DEG),
+      y: 500 + 150 * Math.sin(-6 * k * DEG),
+    });
+    for (let k = 1; k <= 5; k++) {
+      f.fingerMove(2, q(k).x, q(k).y);
+      add(f.step(k * 16));
+    }
+    // …then both go up together: no tilt.
+    for (let k = 1; k <= 20; k++) {
+      f.fingerMove(1, 130, 500 - 5 * k);
+      f.fingerMove(2, q(5).x, q(5).y - 5 * k);
+      add(f.step((5 + k) * 16));
+    }
+    expect(turn).toBeCloseTo(-(30 * DEG - threshold(150)), 9);
+    expect(tilt).toBe(0);
   });
 
   it('fingers one above the other going up together: no tilt', () => {

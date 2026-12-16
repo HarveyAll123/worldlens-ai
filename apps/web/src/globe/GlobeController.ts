@@ -892,8 +892,8 @@ export class GlobeController {
   setScrollMode(mode: ScrollMode): void {
     this.wheelSorter.mode = mode;
   }
-  /** Safari's pinch or turn under way: its scale and rotation so far. */
-  private safariGesture: { scale: number; rotation: number } | null = null;
+  /** Safari's pinch or turn under way: its scale and rotation so far, and whether it took the view. */
+  private safariGesture: { scale: number; rotation: number; taken: boolean } | null = null;
   private orientationListeners = new Set<(o: ViewOrientation) => void>();
   private shownOrientation: ViewOrientation = { heading: Number.NaN, pitch: Number.NaN };
   /** The app's flight under way (its number in `flights`), or 0. */
@@ -1068,13 +1068,9 @@ export class GlobeController {
     if (e.type === 'gesturestart') {
       // On an iPhone or iPad, Safari reports a pinch of fingers on the screen this way too, and
       // the globe already follows those fingers (Cesium's touch handling): only a touchpad's
-      // pinch and turn are taken from here.
-      if (this.touch.touching()) {
-        this.safariGesture = null;
-        return;
-      }
-      this.safariGesture = { scale: 1, rotation: 0 };
-      this.takeView();
+      // pinch and turn are taken from here. The view is taken at the first change, not now:
+      // fingers whose own events come after this one would have cut a flight short.
+      this.safariGesture = this.touch.touching() ? null : { scale: 1, rotation: 0, taken: false };
       return;
     }
     if (e.type === 'gestureend') {
@@ -1087,6 +1083,10 @@ export class GlobeController {
     if (!g || this.touch.touching()) {
       this.safariGesture = null;
       return;
+    }
+    if (!g.taken) {
+      g.taken = true;
+      this.takeView();
     }
     const r = this.viewer.scene.canvas.getBoundingClientRect();
     if (e.scale > 0 && g.scale > 0)
@@ -1211,8 +1211,9 @@ export class GlobeController {
    * Turns (heading) and tilts (pitch) the view about the ground in its middle, which stays put
    * (or about the ground at `about`, CSS px on the globe, where that is ground).
    * Positive: heading clockwise (the view turns right), pitch towards the horizon. The tilt stops
-   * at straight down and short of the horizon. Where the middle is sky, the camera turns and
-   * tilts where it is (about the ground below it, it swung through the air).
+   * at straight down and short of the horizon, and with 3D terrain the camera stays above the
+   * ground (keepAboveGround). Where the middle is sky, the camera turns and tilts where it is
+   * (about the ground below it, it swung through the air).
    */
   orbit(dHeading: number, dPitch: number, about?: { x: number; y: number }): void {
     if (dHeading === 0 && dPitch === 0) return;
@@ -1242,6 +1243,54 @@ export class GlobeController {
     if (dHeading !== 0) camera.rotateLeft(dHeading);
     if (Math.abs(dp) >= 1e-6) camera.rotateUp(dp);
     camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+    this.keepAboveGround(target);
+  }
+
+  /**
+   * After a turn or tilt about `target` (the ground it went about): with 3D terrain, a camera
+   * that ended closer to the ground below it than the closest zoom is turned back up about
+   * `target` until it is not (a few rounds at most), as Cesium's own tilt does; `target` keeps
+   * its place in the view. Otherwise a quick tilt or twist by a cliff drew the camera inside the
+   * rock until Cesium lifted it, frames later — at once when the fingers had stopped there.
+   */
+  private keepAboveGround(target: Cesium.Cartesian3): void {
+    const scene = this.viewer.scene;
+    const limits = scene.screenSpaceCameraController;
+    if (this.terrainKind === 'ellipsoid' || !limits.enableCollisionDetection) return;
+    const camera = scene.camera;
+    for (let round = 0; round < 3; round++) {
+      const at = camera.positionCartographic;
+      if (at.height >= limits.minimumCollisionTerrainHeight) return;
+      const ground = scene.globe.getHeight(at);
+      if (ground === undefined) return;
+      const lowest = ground + limits.minimumZoomDistance;
+      if (at.height >= lowest) return;
+      // Straight up to the lowest allowed, then back to the same distance from `target`: a turn
+      // up about it.
+      const from = Cesium.Cartesian3.subtract(camera.position, target, new Cesium.Cartesian3());
+      const to = Cesium.Cartesian3.subtract(
+        Cesium.Cartesian3.fromRadians(at.longitude, at.latitude, lowest, scene.globe.ellipsoid),
+        target,
+        new Cesium.Cartesian3(),
+      );
+      const distance = Cesium.Cartesian3.magnitude(from);
+      const lifted = Cesium.Cartesian3.magnitude(to);
+      if (lifted > distance) Cesium.Cartesian3.multiplyByScalar(to, distance / lifted, to);
+      const axis = Cesium.Cartesian3.cross(from, to, new Cesium.Cartesian3());
+      if (Cesium.Cartesian3.magnitude(axis) < 1e-9) return;
+      const turn = Cesium.Matrix3.fromQuaternion(
+        Cesium.Quaternion.fromAxisAngle(
+          Cesium.Cartesian3.normalize(axis, axis),
+          Cesium.Cartesian3.angleBetween(from, to),
+        ),
+      );
+      // The camera turned with its place: `target` stays where it was in the view.
+      Cesium.Cartesian3.add(target, to, camera.position);
+      Cesium.Matrix3.multiplyByVector(turn, camera.direction, camera.direction);
+      Cesium.Matrix3.multiplyByVector(turn, camera.up, camera.up);
+      Cesium.Cartesian3.cross(camera.direction, camera.up, camera.right);
+      Cesium.Cartesian3.cross(camera.right, camera.direction, camera.up);
+    }
   }
 
   /** The user turns and tilts the view (the compass dragged, or its arrow keys): see orbit. */

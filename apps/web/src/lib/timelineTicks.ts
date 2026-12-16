@@ -14,11 +14,51 @@ export interface Tick {
   label: string;
 }
 
-/** Labels are 10 px Inter, 4 px right of their tick (widths measured, rounded up). */
-const INSET_PX = 4;
+/** Labels sit 4 px right of their tick's 1 px line, so they start 5 px right of the tick. */
+const INSET_PX = 5;
 const GAP_PX = 8;
 /** However wide the track, at most this many labels (the density wide screens always had). */
 const MAX_LABELS = 10;
+
+/**
+ * Advance widths, in px, of the characters labels use: Inter at 10 px with tabular figures,
+ * measured in Chromium and rounded up. Kerning only narrows these labels, so the sum is never
+ * short of the drawn width. Rougher guesses (every capital 7 px, but "M" is 9.05) and a
+ * missing pixel for the tick line let "16 Dec" end past the track at some times of day.
+ */
+const GLYPH_PX: Record<string, number> = {
+  ...Object.fromEntries([...'0123456789'].map((digit) => [digit, 6.49])),
+  ' ': 2.69,
+  ':': 2.69,
+  A: 6.91,
+  B: 6.55,
+  C: 7.32,
+  D: 7.22,
+  E: 6.02,
+  F: 5.91,
+  J: 5.72,
+  M: 9.05,
+  N: 7.55,
+  O: 7.66,
+  S: 6.43,
+  a: 5.63,
+  b: 6.13,
+  c: 5.72,
+  e: 5.85,
+  g: 6.15,
+  l: 2.43,
+  n: 5.93,
+  o: 6,
+  p: 6.13,
+  r: 3.77,
+  s: 5.29,
+  t: 3.29,
+  u: 5.93,
+  v: 5.63,
+  y: 5.63,
+};
+/** Any other character counts as an em, wider than any of those above. */
+const EM_PX = 10;
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -39,10 +79,10 @@ const LADDERS: Record<Resolution, Step[]> = {
   hour: [3, 6, 12, 24].map((every) => ({ unit: 'hour', every })),
 };
 
+/** Room a label takes from its tick to its last glyph. */
 export function labelWidth(label: string): number {
   let px = INSET_PX;
-  for (const ch of label)
-    px += /\d/.test(ch) ? 6.5 : /[A-Z]/.test(ch) ? 7 : /[a-z]/.test(ch) ? 5.6 : 2.8;
+  for (const ch of label) px += GLYPH_PX[ch] ?? EM_PX;
   return px;
 }
 
