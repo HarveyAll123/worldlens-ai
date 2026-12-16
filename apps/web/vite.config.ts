@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -6,9 +6,20 @@ import tailwindcss from '@tailwindcss/vite';
 // scripts/copy-cesium.mjs (predev/prebuild); CESIUM_BASE_URL tells Cesium where they are.
 const cesiumBaseUrl = 'cesium';
 
-export default defineConfig({
+/**
+ * The site's public address, for link previews (Open Graph: LinkedIn, WhatsApp, X), which need
+ * absolute URLs: VITE_SITE_URL from the environment or an apps/web/.env file, else the live site.
+ * Vite writes it into index.html wherever it says %VITE_SITE_URL%.
+ */
+function siteUrl(mode: string): string {
+  const url = loadEnv(mode, import.meta.dirname, 'VITE_').VITE_SITE_URL;
+  return (url || 'https://worldlens.noema-labs.workers.dev').replace(/\/+$/, '');
+}
+
+export default defineConfig(({ mode }) => ({
   define: {
     CESIUM_BASE_URL: JSON.stringify(`/${cesiumBaseUrl}`),
+    'import.meta.env.VITE_SITE_URL': JSON.stringify(siteUrl(mode)),
   },
   plugins: [react(), tailwindcss()],
   server: {
@@ -42,4 +53,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
