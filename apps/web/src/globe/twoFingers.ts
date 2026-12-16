@@ -130,13 +130,16 @@ export class TwoFingers {
       const threshold =
         Math.max(TURN_START_MIN, (2 * TURN_START_PX) / Math.max(1, g.minSpread)) +
         (g.zooming ? TURN_EXTRA_ZOOMING : 0);
-      if (Math.abs(wrap(angle - g.startAngle)) >= threshold) {
+      const twist = wrap(angle - g.startAngle);
+      if (Math.abs(twist) >= threshold) {
         g.turning = true;
         g.tilt = false;
+        // From the threshold on: what the fingers turned up to it is not made up in one jump —
+        // however late this frame came, however far they turned since the last one.
+        g.lastAngle = g.startAngle + Math.sign(twist) * threshold;
       }
     }
-    // Turning: the view turns with the fingers from here on (what they turned before is not
-    // made up in one jump either).
+    // Turning: the view turns with the fingers from here on.
     const turn = g.turning ? wrap(angle - g.lastAngle) : 0;
 
     g.last = [{ ...p }, { ...q }];
