@@ -29,6 +29,7 @@
     "data:build": "tsx scripts/build-geodata.ts",
     "data:battles": "tsx scripts/build-battles.ts",
     "data:ohm": "tsx scripts/build-ohm-borders.ts",
+    "data:ohm-labels": "tsx scripts/build-ohm-borders.ts --labels",
     "data:flags": "tsx scripts/build-flags.ts",
     "data:succession": "tsx scripts/build-succession.ts",
     "data:audit-borders": "tsx scripts/audit-ohm-borders.ts",

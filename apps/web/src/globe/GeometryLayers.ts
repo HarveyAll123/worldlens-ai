@@ -13,7 +13,7 @@
  * So is a marked city's pin.
  */
 import * as Cesium from 'cesium';
-import type { Frontline } from '@worldlens/shared';
+import { poleOfInaccessibility, type Frontline, type LonLat, type Poly } from '@worldlens/shared';
 import {
   PIN,
   PIN_HEIGHT,
@@ -266,6 +266,26 @@ function ringArea(ring: Ring): number {
   return Math.abs(a / 2);
 }
 
+/** Parts smaller than this (degrees²) get no name. */
+const LABEL_MIN_AREA = 4;
+
+/** Label points by polygon, kept while its geometry lives (sets come back on every redraw). */
+const labelPoints = new WeakMap<Ring[], LonLat>();
+
+/**
+ * Where a part's name goes: its pole of inaccessibility — inside it and well away from its
+ * edges whatever its shape (the mean of its vertices fell in the sea for Norway, Croatia or
+ * Cuba, and outside a country's own outline for others).
+ */
+function labelAt(poly: Ring[]): LonLat {
+  let at = labelPoints.get(poly);
+  if (!at) {
+    at = poleOfInaccessibility(poly as unknown as Poly, 5);
+    labelPoints.set(poly, at);
+  }
+  return at;
+}
+
 /**
  * A polyline owns (and destroys) its material, so each polyline gets a fresh instance.
  * PolylineCollection batches by material type + uniforms, so this costs no extra draw calls.
@@ -460,18 +480,9 @@ export class BordersLayer {
             /* skip degenerate polygon */
           }
         }
-        let sx = 0;
-        let sy = 0;
-        for (const [lon, lat] of outer) {
-          sx += lon!;
-          sy += lat!;
-        }
-        labelCandidates.push({
-          name: f.properties.name,
-          area,
-          lon: sx / outer.length,
-          lat: sy / outer.length,
-        });
+        // A feature's name goes on its largest part (setLabels keeps one per name).
+        const [lon, lat] = area >= LABEL_MIN_AREA ? labelAt(poly) : [outer[0]![0]!, outer[0]![1]!];
+        labelCandidates.push({ name: f.properties.name, area, lon, lat });
       }
     }
     this.lines.set(strokes, opts.clampToGround);
@@ -518,7 +529,7 @@ export class BordersLayer {
     const seen = new Set<string>();
     for (const c of [...candidates].sort((a, b) => b.area - a.area)) {
       if (this.names.length >= budget) break;
-      if (seen.has(c.name) || c.area < 4) continue;
+      if (seen.has(c.name) || c.area < LABEL_MIN_AREA) continue;
       seen.add(c.name);
       this.names.push({
         text: c.name,
