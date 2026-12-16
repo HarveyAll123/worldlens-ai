@@ -7,7 +7,7 @@ import {
   poleOfInaccessibility,
   polygonAreaKm2,
   ringAreaKm2,
-  unwrapRing,
+  unwrapLonLatRing,
   wrapLon,
   type LonLat,
   type Poly,
@@ -47,7 +47,7 @@ describe('label points', () => {
 
   it('unwraps a ring across ±180 and wraps longitudes back', () => {
     expect(
-      unwrapRing([
+      unwrapLonLatRing([
         [179, 0],
         [-179, 0],
         [-179, 1],
