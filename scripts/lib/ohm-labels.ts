@@ -36,7 +36,7 @@ import {
   poleOfInaccessibility,
   ringAreaKm2,
   unwrapPolygon,
-  unwrapRing,
+  unwrapLonLatRing,
   wrapLon,
   type LonLat,
   type Poly,
@@ -114,7 +114,7 @@ export function polygonsFromRings(rings: LonLat[][]): Poly[] {
   const items = rings
     .filter((r) => r.length >= 4)
     .map((r) => {
-      const ring = unwrapRing(r);
+      const ring = unwrapLonLatRing(r);
       return { ring, area: ringAreaKm2(ring), box: boxOf(ring) };
     })
     .filter((it) => it.area > 0)

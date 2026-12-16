@@ -187,7 +187,7 @@ const nearLon = (lon: number, ref: number) => lon + 360 * Math.round((ref - lon)
  * The ring with continuous longitudes: no step of more than 180° between neighbours, so a ring
  * across the antimeridian (Chukotka, Fiji) runs past ±180 instead of jumping across the map.
  */
-export function unwrapRing(ring: LonLat[]): LonLat[] {
+export function unwrapLonLatRing(ring: LonLat[]): LonLat[] {
   const out: LonLat[] = [];
   let shift = 0;
   for (let i = 0; i < ring.length; i++) {
@@ -216,16 +216,16 @@ export function ringAreaKm2(ring: LonLat[]): number {
 }
 
 /**
- * A polygon with continuous longitudes (unwrapRing) and its holes on the same turn of the
+ * A polygon with continuous longitudes (unwrapLonLatRing) and its holes on the same turn of the
  * globe as its outline.
  */
 export function unwrapPolygon(poly: Poly): Poly {
-  const outline = unwrapRing(poly[0] ?? []);
+  const outline = unwrapLonLatRing(poly[0] ?? []);
   const ref = outline[0]?.[0] ?? 0;
   return [
     outline,
     ...poly.slice(1).map((hole) => {
-      const h = unwrapRing(hole);
+      const h = unwrapLonLatRing(hole);
       const shift = h[0] ? nearLon(h[0][0], ref) - h[0][0] : 0;
       return shift ? h.map(([x, y]) => [x + shift, y] as LonLat) : h;
     }),
