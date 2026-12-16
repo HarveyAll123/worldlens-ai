@@ -400,7 +400,7 @@ export function AssistantPanel() {
               </button>
             </div>
           ) : (
-            <ul className="scroll-thin min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
+            <ul className="scroll-thin relative min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
               {ordered.map((chat) => {
                 const isActive = chat.id === activeId;
                 const when = relativeTime(new Date(chat.updatedAt).toISOString());
@@ -504,7 +504,7 @@ export function AssistantPanel() {
         <>
           <div
             ref={listRef}
-            className="scroll-thin min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3"
+            className="scroll-thin relative min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3"
             aria-live="polite"
           >
             {turns.length === 0 && (

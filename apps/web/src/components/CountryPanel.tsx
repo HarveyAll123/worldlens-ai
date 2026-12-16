@@ -44,7 +44,7 @@ export function CountryPanel({
 
   return (
     <article
-      className="scroll-thin flex h-full flex-col overflow-y-auto"
+      className="scroll-thin relative flex h-full flex-col overflow-y-auto"
       data-testid="country-panel"
     >
       <div className="px-4 pt-3">

@@ -272,7 +272,9 @@ export function LayersPanel() {
           <span className="tabular ml-1.5 text-white/30">{shown}</span>
         </h2>
       </div>
-      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
+      {/* relative: the toggles' screen-reader-only inputs stay inside the scrolling list, so
+          focus scrolls the list, not the whole app (see App.tsx). */}
+      <div className="scroll-thin relative min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
         <LayerSettings sheet />
       </div>
     </div>

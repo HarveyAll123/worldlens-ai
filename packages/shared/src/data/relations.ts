@@ -142,7 +142,7 @@ export const RELATIONS: EventRelation[] = [
     'TERRITORIAL_CHANGE',
     'hist-berlin-declaration-1945',
     0.6,
-    'Ended the post-war division that began with Allied occupation.',
+    'Reunification ended the post-war division that began with the Allied occupation.',
   ),
   // Korea
   r('hist-korean-war', 'PRECEDED_BY', 'hist-division-of-korea', 0.9),
@@ -151,7 +151,7 @@ export const RELATIONS: EventRelation[] = [
     'PEACE_AGREEMENT',
     'hist-korean-war',
     0.9,
-    'An armistice, not a peace treaty.',
+    'The 1953 agreement was an armistice, not a peace treaty.',
   ),
   r('hist-division-of-korea', 'PRECEDED_BY', 'hist-japan-annexes-korea', 0.6),
   // Ukraine
