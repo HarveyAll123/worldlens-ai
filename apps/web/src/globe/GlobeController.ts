@@ -1270,10 +1270,10 @@ export class GlobeController {
 
   /**
    * After a turn or tilt about `target` (the ground it went about): with 3D terrain, a camera
-   * that ended closer to the ground below it than the closest zoom is turned back up about
-   * `target` until it is not (a few rounds at most), as Cesium's own tilt does; `target` keeps
-   * its place in the view. Otherwise a quick tilt or twist by a cliff drew the camera inside the
-   * rock until Cesium lifted it, frames later — at once when the fingers had stopped there.
+   * that ended closer to the ground below it than the closest zoom is tilted back up about
+   * `target` until it is not (a few rounds at most), as Cesium's own tilt does. Otherwise a
+   * quick tilt or twist by a cliff drew the camera inside the rock until Cesium lifted it,
+   * frames later — at once when the fingers had stopped there.
    */
   private keepAboveGround(target: Cesium.Cartesian3): void {
     const scene = this.viewer.scene;
@@ -1287,31 +1287,38 @@ export class GlobeController {
       if (ground === undefined) return;
       const lowest = ground + limits.minimumZoomDistance;
       if (at.height >= lowest) return;
-      // Straight up to the lowest allowed, then back to the same distance from `target`: a turn
-      // up about it.
+      // As far round as lifting the camera straight up to the lowest allowed would take it, seen
+      // from `target`…
       const from = Cesium.Cartesian3.subtract(camera.position, target, new Cesium.Cartesian3());
-      const to = Cesium.Cartesian3.subtract(
+      const lifted = Cesium.Cartesian3.subtract(
         Cesium.Cartesian3.fromRadians(at.longitude, at.latitude, lowest, scene.globe.ellipsoid),
         target,
         new Cesium.Cartesian3(),
       );
-      const distance = Cesium.Cartesian3.magnitude(from);
-      const lifted = Cesium.Cartesian3.magnitude(to);
-      if (lifted > distance) Cesium.Cartesian3.multiplyByScalar(to, distance / lifted, to);
-      const axis = Cesium.Cartesian3.cross(from, to, new Cesium.Cartesian3());
-      if (Cesium.Cartesian3.magnitude(axis) < 1e-9) return;
-      const turn = Cesium.Matrix3.fromQuaternion(
-        Cesium.Quaternion.fromAxisAngle(
-          Cesium.Cartesian3.normalize(axis, axis),
-          Cesium.Cartesian3.angleBetween(from, to),
-        ),
+      const angle = Cesium.Cartesian3.angleBetween(from, lifted);
+      // …about the line through `target` along the camera's own right: a tilt — the heading and
+      // the level horizon as they were, `target` where it was in the view (about any other line
+      // through it, the horizon leant over when `target` was off to a side).
+      const axis = camera.right;
+      const vertical = scene.globe.ellipsoid.geodeticSurfaceNormal(
+        camera.position,
+        new Cesium.Cartesian3(),
       );
-      // The camera turned with its place: `target` stays where it was in the view.
-      Cesium.Cartesian3.add(target, to, camera.position);
+      const rises = Cesium.Cartesian3.dot(
+        vertical,
+        Cesium.Cartesian3.cross(axis, from, new Cesium.Cartesian3()),
+      );
+      if (angle < 1e-9 || Math.abs(rises) < 1e-9) return;
+      const turn = Cesium.Matrix3.fromQuaternion(
+        Cesium.Quaternion.fromAxisAngle(axis, Math.sign(rises) * angle),
+      );
+      Cesium.Cartesian3.add(
+        target,
+        Cesium.Matrix3.multiplyByVector(turn, from, from),
+        camera.position,
+      );
       Cesium.Matrix3.multiplyByVector(turn, camera.direction, camera.direction);
       Cesium.Matrix3.multiplyByVector(turn, camera.up, camera.up);
-      Cesium.Cartesian3.cross(camera.direction, camera.up, camera.right);
-      Cesium.Cartesian3.cross(camera.right, camera.direction, camera.up);
     }
   }
 
