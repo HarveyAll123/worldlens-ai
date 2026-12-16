@@ -5,6 +5,7 @@
  */
 import {
   floorTo,
+  inPeriod,
   intersects,
   parseIso,
   periodAt,
@@ -107,13 +108,20 @@ export class MemoryRepository implements EventRepository {
         ? { startMs: q.nowMs - TEMPORAL_CONFIG.liveWindowHours * HOUR, endMs: q.nowMs + HOUR }
         : periodAt(q.timeMs, q.resolution);
     const minImportance = q.mode === 'live' ? 1 : minImportanceFor(q.resolution);
+    // A period of the timeline lists a record only where its date says it was: a battle known
+    // only to the year is not on each day of that year (inPeriod). The LIVE window is the last
+    // hours of news, not a calendar period.
+    const inWindow =
+      q.mode === 'live'
+        ? (e: WorldEvent) => intersects(temporalSpan(e.time), window)
+        : (e: WorldEvent) => inPeriod(e.time, window, q.resolution);
     const matches: WorldEvent[] = [];
     for (const e of this.allEvents(q.nowMs)) {
       if (!q.kinds.includes(e.kind)) continue;
       if (e.isDemo && !q.includeDemo) continue;
       if (q.includeBattles === false && isBattleLayerEvent(e)) continue;
       if (e.importance < minImportance) continue;
-      if (!intersects(temporalSpan(e.time), window)) continue;
+      if (!inWindow(e)) continue;
       if (q.bbox && !bboxContains(q.bbox, e.location.lat, e.location.lon)) continue;
       matches.push(e);
     }
