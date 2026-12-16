@@ -94,7 +94,8 @@ step "Website settings apps/web/.env.production.local (yours only, mode 600)"
 WEB_ENV="$APP/apps/web/.env.production.local"
 if [ ! -f "$WEB_ENV" ]; then
   install -m 600 /dev/null "$WEB_ENV"
-  printf 'VITE_API_BASE_URL=\nVITE_MAPTILER_API_KEY=\n' >"$WEB_ENV"
+  # VITE_SITE_URL: this server's address in the link previews (Open Graph tags).
+  printf 'VITE_API_BASE_URL=\nVITE_MAPTILER_API_KEY=\nVITE_SITE_URL=https://%s\n' "$DOMAIN" >"$WEB_ENV"
   echo "Created. Add your MapTiler key with:  nano $WEB_ENV"
 fi
 

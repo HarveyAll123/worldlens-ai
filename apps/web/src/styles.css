@@ -1,4 +1,7 @@
 @import 'tailwindcss';
+/* Tests are not part of the page: a word in one (styles.test.ts names backdrop-filter) would
+   otherwise become a utility class in the shipped CSS. */
+@source not './**/*.test.{ts,tsx}';
 
 @theme {
   --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
@@ -78,19 +81,26 @@ body,
   vertical-align: middle;
 }
 
+/*
+ * Glass: -webkit-backdrop-filter first, the standard backdrop-filter last. The build's CSS
+ * minifier (Lightning CSS) takes the two for one property and keeps only the later line: an
+ * unprefixed one gets back the -webkit- copy Safari and iOS before 18 need, a prefixed one stays
+ * alone. Written the other way round, the build shipped only -webkit-backdrop-filter, which
+ * Chrome, Edge and Brave ignore: no blur there (styles.test.ts).
+ */
 .glass {
   background: var(--color-panel);
   /* Darken what is behind so bright globe labels cannot bleed through the text. */
-  backdrop-filter: blur(28px) brightness(0.4) saturate(1.05);
   -webkit-backdrop-filter: blur(28px) brightness(0.4) saturate(1.05);
+  backdrop-filter: blur(28px) brightness(0.4) saturate(1.05);
   border: var(--line-width) solid var(--color-line);
 }
 
 .glass-chrome {
   background: var(--color-chrome);
   /* Over bright satellite imagery the chrome must stay dark enough to read. */
-  backdrop-filter: blur(20px) brightness(0.6) saturate(1.05);
   -webkit-backdrop-filter: blur(20px) brightness(0.6) saturate(1.05);
+  backdrop-filter: blur(20px) brightness(0.6) saturate(1.05);
   border: var(--line-width) solid var(--color-line);
 }
 
