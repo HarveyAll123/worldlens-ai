@@ -13,6 +13,7 @@ import {
 import { api, type PublisherPlace, type SourcesResponse } from '../lib/api';
 import { eventPrompts } from '../lib/askPrompts';
 import { relativeTime, safeExternalUrl, temporalWithPrecision } from '../lib/format';
+import { scrollToSection } from '../lib/sectionScroll';
 import { useEventDetail, useRelated, useSources, useWikipedia } from '../hooks/useData';
 import { useAppStore } from '../state/store';
 import { Badge, ExternalLink, Icon, Notice, Section, Spinner } from './ui';
@@ -903,11 +904,11 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
             <button
               key={sid}
               type="button"
-              onClick={() =>
-                scrollRef.current
-                  ?.querySelector(`#${sid}`)
-                  ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-              }
+              onClick={() => {
+                const list = scrollRef.current;
+                const section = list?.querySelector<HTMLElement>(`#${sid}`);
+                if (list && section) scrollToSection(list, section);
+              }}
               className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white/90"
             >
               {SECTION_INDEX.find(([s]) => s === sid)?.[1]}
@@ -915,7 +916,13 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
           ))}
         </nav>
       )}
-      <div ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-6">
+      {/* Positioned, so the links' screen-reader text is laid out in this list: it reached past
+          the phone's bottom sheet, which does not clip, and let the app's root be scrolled. */}
+      <div
+        ref={scrollRef}
+        className="scroll-thin relative min-h-0 flex-1 overflow-y-auto pb-6"
+        data-testid="event-detail-body"
+      >
         {q.isLoading && (
           <div className="p-4">
             <Spinner />
