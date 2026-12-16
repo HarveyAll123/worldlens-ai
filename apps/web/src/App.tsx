@@ -159,7 +159,10 @@ export function App() {
   }, [cardOpen, sheetExpanded, mobile, assistantOpen, docked, notice, config.isError]);
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
+    // overflow-clip, not hidden: an overflow-hidden root can still be scrolled by focus and
+    // scrollIntoView when screen-reader-only text reaches past a panel, which slid the whole app
+    // up on phones. Scrolling lists are `relative` so that text stays inside them.
+    <div className="relative h-full w-full overflow-clip">
       <a href="#event-list" className="skip-link">
         Skip to events list
       </a>
