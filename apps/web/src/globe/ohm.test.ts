@@ -295,6 +295,12 @@ describe('country names on the bundled snapshot', () => {
     expect(within(label('New Zealand', '1989-11-09'), [166, -47.5, 178.6, -34])).toBe(true);
     expect(within(label('Ecuador', '1989-11-09'), [-81, -5, -75.2, 1.5])).toBe(true);
     expect(within(label('Chile', '1960-01-01'), [-76, -56, -66.4, -17.5])).toBe(true);
+    // Not on a colony that outlasted the home under the same name (scripts/lib/ohm-labels.ts).
+    expect(within(label('French State', '1941-06-01'), france)).toBe(true);
+    expect(within(label('Denmark–Norway', '1800-01-01'), [4.5, 54.5, 31.5, 71.2])).toBe(true);
+    // On the mainland it then held (to Santa Fe and California), not on Cuba.
+    const newSpain = [-125, 14, -86, 42];
+    expect(within(label('Viceroyalty of New Spain', '1800-01-01'), newSpain)).toBe(true);
   });
 });
 
