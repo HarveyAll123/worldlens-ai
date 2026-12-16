@@ -666,6 +666,27 @@ describe('what happened in a period', () => {
   });
 });
 
+describe('linked events (THEN ↔ NOW)', () => {
+  it('says what each linked event is to this one, later events included', async () => {
+    const r = await runServerTool(
+      'get_historical_context',
+      { event_id: 'hist-fall-of-berlin-wall' },
+      ctx(),
+    );
+    const related = (
+      r.result as { related: Array<{ title: string; relation: string; link: string }> }
+    ).related;
+    // German reunification PRECEDED_BY the Fall of the Wall: from the Wall's side it came later.
+    expect(related.find((x) => x.title === 'German reunification')).toMatchObject({
+      relation: 'Later development',
+      link: 'it PRECEDED_BY this event',
+    });
+    expect(related.find((x) => x.title === 'Construction of the Berlin Wall begins')).toMatchObject(
+      { relation: 'Earlier context', link: 'this event PRECEDED_BY it' },
+    );
+  });
+});
+
 describe('the assistant knows the app and its limits', () => {
   it('both modes: the app guide, news since 2000, and account settings it only points to', () => {
     for (const p of [AGENT_SYSTEM_PROMPT, CHAT_SYSTEM_PROMPT]) {

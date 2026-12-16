@@ -33,6 +33,8 @@ Ingestion writes `news_sources`, `events` and `articles` as upserts by id (`on c
 
 `from_id TYPE to_id` with `confidence`, `source`, `notes`. Types: `PRECEDED_BY, LED_TO, PART_OF, RELATED_TO, RESPONSE_TO, ESCALATION_OF, TERRITORIAL_CHANGE, PEACE_AGREEMENT`. Only `LED_TO` asserts causation and is used sparingly; the UI and AI say “relevant context, not proven causation”.
 
+`GET /api/events/:id/context` returns the links on both sides of an event, newest first, each with its `direction`: `out` when the event is the link's `from`, `in` when it is its `to`. The card's "Then ↔ Now" rows and the assistant's `get_historical_context` label each link from the event's side (`relationLabel` in `packages/shared/src/relation-labels.ts`): `A PRECEDED_BY B` is “Earlier context” on A's card and “Later development” on B's; `PART_OF` is “Part of” / “Includes”, `LED_TO` “Led to” / “Led to this”, `RESPONSE_TO` “Response to” / “Drew a response”, `ESCALATION_OF` “Escalation of” / “Escalated into”, `PEACE_AGREEMENT` “Peace agreement for” / “Peace agreement”; `RELATED_TO` and `TERRITORIAL_CHANGE` read the same both ways. A link's notes show on both cards, so they name the event they describe.
+
 ## Sources and perspectives
 
 `news_sources`: publisher, domain, country, `source_type` (wire agency, public broadcaster, state media, commercial, nonprofit, reader-funded, …), ownership, national perspective. A publisher's identity is its `id`: `domain` has a plain index (`news_sources_domain_idx`) but is not unique, so a curated registry entry and an earlier automatic source (`src-auto-…`) may share a domain.

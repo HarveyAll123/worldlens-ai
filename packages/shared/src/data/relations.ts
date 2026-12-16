@@ -4,6 +4,9 @@
  *   LED_TO       – reserved for well-established causal links (used sparingly).
  *   ESCALATION_OF / RESPONSE_TO / PART_OF / PEACE_AGREEMENT / TERRITORIAL_CHANGE / RELATED_TO.
  * Confidence reflects how standard the connection is in reference works, not certainty of history.
+ * Each edge shows on both events' cards, labelled from that card's side (../relation-labels.ts):
+ * `A PRECEDED_BY B` is "Earlier context" on A's card and "Later development" on B's. Notes show
+ * on both cards too, so a note names the event it describes.
  */
 import type { EventRelation } from '../schemas';
 
@@ -34,7 +37,7 @@ export const RELATIONS: EventRelation[] = [
     'PRECEDED_BY',
     'hist-third-taiwan-strait-crisis',
     0.7,
-    'Earlier period of missile tests and exercises near Taiwan.',
+    'The 1995–96 crisis was an earlier period of missile tests and exercises near Taiwan.',
   ),
   r('demo-news-taiwan-strait-drills', 'PRECEDED_BY', 'hist-second-taiwan-strait-crisis', 0.6),
   r('demo-news-taiwan-strait-drills', 'PRECEDED_BY', 'hist-first-taiwan-strait-crisis', 0.6),
@@ -43,14 +46,14 @@ export const RELATIONS: EventRelation[] = [
     'RELATED_TO',
     'hist-roc-retreat-to-taiwan',
     0.7,
-    'Origin of separate governance across the Strait.',
+    'The 1949 retreat began separate governance across the Strait.',
   ),
   r(
     'demo-news-taiwan-strait-drills',
     'RELATED_TO',
     'hist-treaty-of-san-francisco',
     0.5,
-    "Frequently cited in debates about Taiwan's status.",
+    "The treaty is frequently cited in debates about Taiwan's status.",
   ),
   r(
     'demo-news-taiwan-strait-drills',
@@ -77,7 +80,7 @@ export const RELATIONS: EventRelation[] = [
     'PRECEDED_BY',
     'hist-scarborough-shoal-standoff-2012',
     0.8,
-    'Earlier standoff at the same shoal.',
+    'The 2012 standoff was an earlier one at the same shoal.',
   ),
   r('demo-news-scs-shoal-standoff', 'PRECEDED_BY', 'hist-johnson-south-reef-skirmish', 0.5),
   r('demo-news-scs-shoal-standoff', 'PRECEDED_BY', 'hist-battle-of-paracel-islands', 0.5),
@@ -113,7 +116,7 @@ export const RELATIONS: EventRelation[] = [
   r('hist-invasion-of-poland', 'PRECEDED_BY', 'hist-memel-1939', 0.6),
   r(
     'hist-battle-of-berlin',
-    'PART_OF',
+    'RELATED_TO',
     'hist-invasion-of-poland',
     0.3,
     'Both part of the Second World War in Europe.',
@@ -186,7 +189,7 @@ export const RELATIONS: EventRelation[] = [
     'RELATED_TO',
     'hist-2004-indian-ocean-tsunami',
     0.4,
-    'Earlier major earthquake disaster in Indonesia.',
+    'The 2004 earthquake and tsunami were an earlier major disaster in Indonesia.',
   ),
   r(
     'demo-news-sulawesi-quake-relief',

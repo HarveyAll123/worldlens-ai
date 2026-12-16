@@ -8,6 +8,7 @@ import type {
   Frontline,
   Granularity,
   NewsSource,
+  RelationDirection,
   Resolution,
   SearchResult,
   WorldEvent,
@@ -39,7 +40,8 @@ export interface ListEventsResult {
 
 export interface RelatedEvent {
   relation: EventRelation;
-  direction: 'out' | 'in';
+  /** 'out': the asked-for event is the relation's `from`; 'in': its `to` (relationLabel). */
+  direction: RelationDirection;
   event: EventSummary;
 }
 

@@ -19,6 +19,7 @@ import {
   periodAt,
   placeNameMatch,
   precisionLabel,
+  relationLabel,
   serverToolSchemas,
   temporalSpan,
   toIso,
@@ -577,12 +578,18 @@ export async function runServerTool(
         result: {
           related: related.map((r) => ({
             ...eventBrief(r.event),
-            relation: r.direction === 'out' ? r.relation.type : `inverse of ${r.relation.type}`,
+            // As the event card labels it, from this event's side: a link into this event
+            // reads the other way round ("Later development", not "Earlier context").
+            relation: relationLabel(r.relation.type, r.direction),
+            link:
+              r.direction === 'out'
+                ? `this event ${r.relation.type} it`
+                : `it ${r.relation.type} this event`,
             confidence: r.relation.confidence,
             notes: r.relation.notes ?? null,
             source: r.relation.source,
           })),
-          note: 'Relations indicate relevant context; they do not assert strict causation unless typed LED_TO.',
+          note: 'relation: how the event card labels each linked event, from this event\'s side ("Earlier context", "Later development"; "Includes": this event includes it). link: the curated link, "it" being that event. Relations indicate relevant context; they do not assert strict causation unless the link is LED_TO.',
         },
         citations,
       };

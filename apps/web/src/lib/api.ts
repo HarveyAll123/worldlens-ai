@@ -11,6 +11,7 @@ import type {
   Granularity,
   NewsSource,
   PaymentRecord,
+  RelationDirection,
   Resolution,
   SearchResult,
   WorldEvent,
@@ -127,7 +128,7 @@ export interface SourcesResponse {
 }
 
 export interface RelatedResponse {
-  related: Array<{ relation: EventRelation; direction: 'out' | 'in'; event: EventSummary }>;
+  related: Array<{ relation: EventRelation; direction: RelationDirection; event: EventSummary }>;
 }
 
 export interface WikipediaResponse {

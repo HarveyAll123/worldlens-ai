@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockPayPalSdk, openApp } from './helpers';
 
 test.describe('globe, time and events', () => {
@@ -192,6 +192,52 @@ test.describe('history and search', () => {
     await expect(page.getByTestId('search-result').first()).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('historical-time')).toHaveText('1945');
+  });
+
+  /** The Fall of the Berlin Wall's card, opened from search: its THEN ↔ NOW rows. */
+  async function berlinWallLinks(page: Page, o: { phone?: boolean } = {}) {
+    await openApp(page);
+    if (o.phone) await page.getByRole('button', { name: 'Search', exact: true }).click();
+    await page.getByTestId('search-input').fill('Berlin Wall');
+    await page
+      .getByTestId('search-result')
+      .filter({ hasText: 'Fall of the Berlin Wall' })
+      .first()
+      .click();
+    // Phones: the pick steps the sheet down so the flight shows; its handle opens the card.
+    if (o.phone) await page.getByTestId('sheet-handle').click();
+    await expect(page.getByTestId('event-title')).toHaveText('Fall of the Berlin Wall');
+    return page.getByTestId('historical-context').getByTestId('context-item');
+  }
+
+  /**
+   * German reunification (3 Oct 1990) is linked as "reunification PRECEDED_BY the fall of the
+   * Wall" (9 Nov 1989): on the Wall's card that reads the other way round. It was labelled
+   * "Earlier context".
+   */
+  async function expectLaterAndEarlier(links: Locator) {
+    const reunification = links.filter({ hasText: 'German reunification' });
+    await expect(reunification).toContainText('3 Oct 1990 · Later development');
+    await expect(reunification).not.toContainText('Earlier context');
+    await expect(links.filter({ hasText: 'Construction of the Berlin Wall begins' })).toContainText(
+      '13 Aug 1961 · Earlier context',
+    );
+  }
+
+  test('THEN ↔ NOW labels a link from the card’s side: a later event is not earlier context', async ({
+    page,
+  }) => {
+    await expectLaterAndEarlier(await berlinWallLinks(page));
+  });
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('THEN ↔ NOW labels in the sheet: a later event is not earlier context', async ({
+      page,
+    }) => {
+      await expectLaterAndEarlier(await berlinWallLinks(page, { phone: true }));
+    });
   });
 });
 
