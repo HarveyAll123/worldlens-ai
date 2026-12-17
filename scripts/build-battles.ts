@@ -359,11 +359,18 @@ export const DATE_OVERRIDES: Record<string, { start: string; end?: string; why: 
  * A start and an end as Wikidata would state them — "1932-11-07" a day, "1933-02" a month,
  * "1933" a year — read as dateOfRow reads a statement, so a date set by hand is stored the way
  * the rules store Wikidata's (ends known to different precisions as the part that is certain).
+ * A day that is not in the calendar ("1942-02-30") is refused: stored as written, it would be
+ * read as a day of the next month, and the data test, comparing the record with this date,
+ * would carry the same typo on both sides.
  */
 export function statedDate(start: string, end?: string): BattleDate {
   const statement = (iso: string) => {
     const m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$/.exec(iso);
     if (!m) throw new Error(`not a day, a month or a year: ${iso}`);
+    const [year, month, day] = [Number(m[1]), Number(m[2] ?? 1), Number(m[3] ?? 1)];
+    const at = new Date(Date.UTC(year, month - 1, day));
+    if (at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day)
+      throw new Error(`not a day of the calendar: ${iso}`);
     return {
       time: { value: `${m[1]}-${m[2] ?? '01'}-${m[3] ?? '01'}T00:00:00Z` },
       prec: { value: m[3] ? '11' : m[2] ? '10' : '9' },
