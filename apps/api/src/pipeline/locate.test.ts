@@ -349,12 +349,31 @@ describe('the clustered story', () => {
     });
     // Without them Chiapas is unknown, and Mexico City is where it was felt: Mexico.
     expect(mix(() => [])).toMatchObject({ name: 'Mexico', precision: 'country' });
-    // A story placed only where its quake was felt stays there (live, 1 Dec 2026).
+    // A story placed only where its quake was felt stays there (live, 1 Dec 2026), its country
+    // named or not: a small quake is felt where it struck.
     const felt = 'Tremors From 3.6-Magnitude Earthquake Felt in Gannavaram';
-    const [gannavaram] = clusterArticles(normalizeGdelt([article(felt, [GKG.gannavaram])]));
-    expect(buildEventFromCluster(gannavaram!, NOW)!.event.location).toMatchObject({
-      name: 'Gannavaram, India',
-      countryCode: 'IND',
+    const india = { name: 'India', lat: 20, lon: 77, precision: 'country' as const };
+    const gannavaram = { name: 'Gannavaram, Andhra Pradesh, India', lat: 16.54, lon: 80.8 };
+    for (const places of [[gannavaram], [gannavaram, india]]) {
+      const hints = places.map((p) => ({ precision: 'city' as const, ...p }));
+      const [story] = clusterArticles(normalizeGdelt([{ ...article(felt, []), places: hints }]));
+      expect(buildEventFromCluster(story!, NOW)!.event.location).toMatchObject({
+        name: 'Gannavaram, India',
+        countryCode: 'IND',
+      });
+    }
+    // A tsunami is feared where a quake strikes too: Kamchatka, not Russia's label point.
+    const warning = 'Tsunami warning for Kamchatka after magnitude 7.0 quake';
+    const strikes = "Magnitude 7.0 earthquake strikes off Russia's Kamchatka";
+    const kamchatka = clusterArticles(
+      normalizeGdelt([
+        ...[0, 1, 2].map((i) => article(strikes, [GKG.russia, GKG.kamchatka], i)),
+        ...[0, 1, 2, 3, 4, 5].map((i) => article(warning, [GKG.kamchatka], 10 + i)),
+      ]),
+    );
+    expect(kamchatka).toHaveLength(1);
+    expect(buildEventFromCluster(kamchatka[0]!, NOW)!.event.location).toMatchObject({
+      name: 'Kamchatka, Russia',
     });
   });
 

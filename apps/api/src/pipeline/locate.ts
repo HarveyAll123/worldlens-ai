@@ -4,7 +4,13 @@
  * reliable about where it happened. Unresolvable stories stay unlocated (not on the globe).
  */
 import type { EventLocation } from '@worldlens/shared';
-import { COUNTRIES, countryByIso3, findCountry, normalizeName } from '@worldlens/shared/geo-data';
+import {
+  COUNTRIES,
+  countryByIso3,
+  findCountry,
+  normalizeName,
+  resolvePlace,
+} from '@worldlens/shared/geo-data';
 import type { PlaceHint } from '../providers/gdelt';
 import { INSTITUTION_PLACES, type Entities } from './entities';
 
@@ -205,6 +211,17 @@ export function locationCandidates(e: Entities): LocationCandidate[] {
   return out;
 }
 
+/**
+ * The places a text's own words name (`e`: its entities): its candidates without the country an
+ * agency's name gives a text that names no other (entities.ts), which places it but names no
+ * place: "Tremors felt in Gannavaram, says India Meteorological Department".
+ */
+export const namedPlaces = (e: Entities): LocationCandidate[] =>
+  locationCandidates(e).filter(
+    ({ location: l }) =>
+      l.precision !== 'country' || !e.agencyCountries.includes(l.countryCode ?? ''),
+  );
+
 /** A confidence from a place's own and the share of the votes or articles behind it. */
 export const placeConfidence = (own: number, share: number): number =>
   Math.round(Math.max(0.2, Math.min(0.95, own * (0.6 + 0.4 * share))) * 100) / 100;
@@ -279,16 +296,38 @@ export function storyLocation(
 }
 
 /** The states a US place's name ends with: cleanName drops "United States" after them. */
-const US_STATES = new Set(
-  `Alabama, Alaska, Arizona, Arkansas, California, Colorado, Connecticut, Delaware, Florida,
-  Georgia, Hawaii, Idaho, Illinois, Indiana, Iowa, Kansas, Kentucky, Louisiana, Maine, Maryland,
-  Massachusetts, Michigan, Minnesota, Mississippi, Missouri, Montana, Nebraska, Nevada,
+const STATE_NAMES =
+  `Alabama, Alaska, Arizona, Arkansas, California, Colorado, Connecticut, Delaware,
+  Florida, Georgia, Hawaii, Idaho, Illinois, Indiana, Iowa, Kansas, Kentucky, Louisiana, Maine,
+  Maryland, Massachusetts, Michigan, Minnesota, Mississippi, Missouri, Montana, Nebraska, Nevada,
   New Hampshire, New Jersey, New Mexico, New York, North Carolina, North Dakota, Ohio, Oklahoma,
   Oregon, Pennsylvania, Rhode Island, South Carolina, South Dakota, Tennessee, Texas, Utah,
   Vermont, Virginia, Washington, West Virginia, Wisconsin, Wyoming, District of Columbia, D.C.`
     .split(',')
-    .map(normalizeName),
-);
+    .map((s) => s.trim());
+const US_STATES = new Set(STATE_NAMES.map(normalizeName));
+/** States the gazetteer does not read as something else (Georgia, New York, Washington). */
+const STATES_UNREAD = STATE_NAMES.filter((s) => !resolvePlace(s) && s !== 'D.C.');
+
+/**
+ * The US states a headline names, as places somewhere in the United States (its label point):
+ * the gazetteer knows none, and GDELT's hints, which name them, are not stored with a story.
+ * For reading where a stored title says a quake struck: "Tsunami threat to Hawaii under
+ * evaluation after magnitude 7.4 earthquake hits off Alaska" (continuity.ts). Any place the
+ * gazetteer finds outvotes them: "…quake rocks Mexico days after earthquakes in Alaska and
+ * California" is of a quake in Mexico.
+ */
+export function stateCandidates(headline: string): LocationCandidate[] {
+  const words = ` ${normalizeName(headline)} `;
+  const usa = countryByIso3('USA');
+  if (!usa?.label) return [];
+  const [lon, lat] = usa.label;
+  return STATES_UNREAD.filter((s) => words.includes(` ${normalizeName(s)} `)).map((name) => ({
+    key: `state:${normalizeName(name)}`,
+    score: 0.25,
+    location: { name, lat, lon, precision: 'country', countryCode: 'USA', confidence: 0.5 },
+  }));
+}
 
 /**
  * The country a place's stored name ends with: "Chiapas, Mexico" → MEX, "Okinawa, Japan" → JPN,

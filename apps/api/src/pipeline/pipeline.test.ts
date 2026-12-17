@@ -459,6 +459,7 @@ describe('clustering earthquake reports by their magnitude', () => {
   });
 
   it('a great quake’s reports from where its tsunami was feared join it, an ocean away', () => {
+    // Kamchatka, 29 July 2025: its tsunami was feared and arrived across the Pacific.
     const HAWAII = at('Hawaii, United States', 21.1098, -157.531, 'region');
     const HONOLULU = at('Honolulu, Hawaii, United States', 21.3069, -157.858, 'city');
     const USA = at('United States', 39.83, -98.58, 'country');
@@ -525,7 +526,14 @@ describe('clustering earthquake reports by their magnitude', () => {
       ),
     ];
     const clusters = clusterArticles(normalizeGdelt(kamchatka));
-    expect(clusters.map(titles)).toHaveLength(1);
+    // Those that say where it struck join it. One that names only where its tsunami was feared
+    // may be of a quake that struck there ("Tsunami warning for Alaska after magnitude 8.0
+    // quake"), and stays apart, as before.
+    expect(clusters.map(titles).sort((a, b) => b.length - a.length)).toEqual([
+      [0, 1, 2, 4, 5].map((i) => kamchatka[i]!.title),
+      [kamchatka[3]!.title],
+      [kamchatka[6]!.title],
+    ]);
     // Another great quake of that magnitude, struck in Hawaii, stays apart.
     const hilo = placed(
       art('Magnitude 8.8 earthquake strikes near Hilo, Hawaii', 'usgs.example', 260),
@@ -535,6 +543,34 @@ describe('clustering earthquake reports by their magnitude', () => {
     expect(two.map(titles).sort((a, b) => b.length - a.length)).toEqual([
       kamchatka.slice(0, 3).map((a) => a.title),
       ['Magnitude 8.8 earthquake strikes near Hilo, Hawaii'],
+    ]);
+  });
+
+  it('two great quakes of one magnitude a day apart are two, though one’s tsunami is feared', () => {
+    const PERU = at('Peru', -9.18, -75.02, 'country');
+    const LIMA = at('Lima, Lima, Peru', -12.05, -77.05, 'city');
+    const peru = [0, 1, 2].map((i) =>
+      placed(
+        art('Magnitude 8.0 earthquake strikes Peru, buildings damaged in Lima', `news${i}.pe`, i),
+        PERU,
+        LIMA,
+      ),
+    );
+    // A day on: its reports name Alaska only where its tsunami was feared, or prepares.
+    const alaska = [
+      placed(
+        art('Tsunami warning for Alaska after magnitude 8.0 quake', 'apnews.com', 1440),
+        ALASKA,
+      ),
+      placed(
+        art('Alaska orders evacuations after 8.0 quake triggers tsunami warning', 'ktuu.com', 1460),
+        ALASKA,
+      ),
+    ];
+    const clusters = clusterArticles(normalizeGdelt([...peru, ...alaska]));
+    expect(clusters.map(titles).sort((a, b) => b.length - a.length)).toEqual([
+      peru.map((a) => a.title),
+      alaska.map((a) => a.title),
     ]);
   });
 

@@ -9,8 +9,7 @@ import {
 import { countryByIso3 } from '@worldlens/shared/geo-data';
 import { fnv1a64 } from '../lib/cache';
 import { clusterConfidence, representative, type ArticleFeatures, type Cluster } from './cluster';
-import { storyLocation, type LocationCandidate } from './locate';
-import { namedAs } from './quake';
+import { storyLocation } from './locate';
 
 export interface BuiltEvent {
   event: WorldEvent;
@@ -25,23 +24,23 @@ export interface BuiltEvent {
 }
 
 /**
- * An earthquake story's places without those named only as where the quake was felt: a place
- * an article names in "triggers alarm in Mexico City" or "felt in Guatemala City" (namedAs in
- * quake.ts), and one more of the reports giving its magnitude name that way than as where it
- * struck. The M6.8 off Chiapas (30 Nov 2026) had 35 copies of "…shakes southern Mexico, triggers
- * alarm in Mexico City" and one of "…shakes Mexico city, tremors felt across southern states".
+ * An earthquake story's places without those named only as where the quake was felt: a place a
+ * report names in "…shakes southern Mexico, triggers alarm in Mexico City" (its `struck`, from
+ * feltPlaces in quake.ts), and one more of the reports giving its magnitude name that way than
+ * otherwise. The M6.8 off Chiapas (30 Nov 2026) had 35 copies of "…shakes southern Mexico,
+ * triggers alarm in Mexico City" and one of "…shakes Mexico city, tremors felt across southern
+ * states". A report that names no other place keeps it: "Tsunami warning for Kamchatka after
+ * magnitude 7.0 quake" is of a quake off Kamchatka.
  */
 function struckAt(reports: readonly ArticleFeatures[]) {
-  const felt = (m: ArticleFeatures, x: LocationCandidate) =>
-    x.location.precision !== 'country' && namedAs(m.article.headline, x.location.name) === 'felt';
-  // Per place: reports naming it where the quake was felt, less those naming it where it struck.
+  // Per place: reports naming it only where the quake was felt, less those naming it otherwise.
   const balance = new Map<string, number>();
-  for (const m of reports)
-    for (const x of new Map(m.candidates.map((x) => [x.key, x])).values())
-      if (x.location.precision !== 'country')
-        balance.set(x.key, (balance.get(x.key) ?? 0) + (felt(m, x) ? 1 : -1));
-  return (m: ArticleFeatures) =>
-    m.candidates.filter((x) => !felt(m, x) && (balance.get(x.key) ?? 0) <= 0);
+  for (const m of reports) {
+    const struck = new Set(m.struck.map((x) => x.key));
+    for (const key of new Set(m.candidates.map((x) => x.key)))
+      balance.set(key, (balance.get(key) ?? 0) + (struck.has(key) ? -1 : 1));
+  }
+  return (m: ArticleFeatures) => m.struck.filter((x) => (balance.get(x.key) ?? 0) <= 0);
 }
 
 /**

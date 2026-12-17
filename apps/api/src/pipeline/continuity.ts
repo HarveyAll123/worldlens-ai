@@ -26,10 +26,18 @@ import {
 } from '@worldlens/shared';
 import { fnv1a64 } from '../lib/cache';
 import { importanceFor, type BuiltEvent } from './build-events';
-import { countryInName, placeConfidence } from './locate';
+import { extractEntities } from './entities';
 import {
+  countryInName,
+  namedPlaces,
+  placeConfidence,
+  resolveLocation,
+  stateCandidates,
+  type LocationCandidate,
+} from './locate';
+import {
+  feltPlaces,
   namedAs,
-  placedWhereFelt,
   quakeMagnitude,
   sameQuake,
   storyMagnitudes,
@@ -192,11 +200,36 @@ function oneStory(a: Whereabouts, b: Whereabouts): boolean {
   );
 }
 
+/** The places a headline names, US states too: a story keeps only its words, not GDELT's hints. */
+const placesIn = (headline: string): LocationCandidate[] => [
+  ...namedPlaces(extractEntities(headline)),
+  ...stateCandidates(headline),
+];
+
+/**
+ * Where a quake story's reports say it struck, when they name the place it is placed at
+ * (`name`) only as where the quake was felt and name another where it struck (feltPlaces):
+ * "Tsunami threat to Hawaii under evaluation after magnitude 7.4 earthquake hits off Alaska"
+ * was stored in Hawaii, 4,400 km from the quake. Null: it struck there, as far as they tell.
+ */
+function struckElsewhere(name: string | undefined, reports: readonly string[]) {
+  if (!name) return null;
+  const struck: LocationCandidate[][] = [];
+  for (const h of reports) {
+    if (namedAs(h, name) === null) continue;
+    const places = placesIn(h);
+    const felt = feltPlaces(h, [name, ...places.map((c) => c.location.name)]);
+    if (!felt.has(name)) return null;
+    struck.push(places.filter((c) => !felt.has(c.location.name)));
+  }
+  return struck.length ? resolveLocation(struck) : null;
+}
+
 /**
  * What a story tells of an earthquake (quake.ts), or null when it gives no magnitude: the
- * magnitudes its title and articles give, its place, and when the articles that give the
- * magnitude came out (its whole span when they are not at hand: a stored event's articles are
- * not loaded).
+ * magnitudes its title and articles give, where they say it struck, and when the articles that
+ * give the magnitude came out (its whole span when they are not at hand: a stored event's
+ * articles are not loaded).
  */
 function storyQuake(
   title: string,
@@ -219,9 +252,13 @@ function storyQuake(
       reports.push(a.headline);
     }
   if (startMs > endMs) ({ startMs, endMs } = where);
-  const { lat, lon, precision, countryCode } = where;
-  const feltOnly = name !== undefined && placedWhereFelt(magnitudes, { name, precision }, reports);
-  return { magnitudes, location: { lat, lon, precision, countryCode }, feltOnly, startMs, endMs };
+  const { lat, lon, precision, countryCode } = struckElsewhere(name, reports) ?? where;
+  return {
+    magnitudes,
+    location: { lat, lon, precision, countryCode: countryCode ?? null },
+    startMs,
+    endMs,
+  };
 }
 
 const priorQuake = (p: PriorEvent) =>
@@ -487,7 +524,8 @@ export interface KeptPlace {
  * articles name most. The copies of the M6.8 off Chiapas (30 Nov 2026) are kept in the one with
  * the most articles, on Mexico's label point, 1,400 km from Chiapas; another was placed in
  * Chiapas. As where a run shows a quake (build-events.ts), a quake's copy placed where its title
- * says the quake was felt does not count ("…, Temporarily Disrupting Mexico City Metro"), and
+ * says the quake was felt, while it names another place where it struck, does not count
+ * ("Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro"), and
  * places named alike leave it in its country, as does a copy placed in another country. Its
  * confidence is the place's share of the story's articles (locate.ts). Null: it stays where it is.
  */
@@ -499,8 +537,7 @@ export function keptPlace(kept: PriorEvent, copies: readonly PriorEvent[]): Kept
   for (const p of [kept, ...copies]) {
     for (const a of p.articleIds) all.add(a);
     if (p.precision === 'country' || placed(p).countryCode !== country) continue;
-    const felt =
-      quakeMagnitude(p.title) !== null && namedAs(p.title, p.locationName ?? '') === 'felt';
+    const felt = quakeMagnitude(p.title) !== null && struckElsewhere(p.locationName, [p.title]);
     if (felt) continue;
     const key = `${p.precision} ${p.lat.toFixed(3)} ${p.lon.toFixed(3)}`;
     const v = places.get(key) ?? { p, articles: new Set<string>() };
