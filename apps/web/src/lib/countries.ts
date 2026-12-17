@@ -68,8 +68,37 @@ export async function identifyCountry(qc: QueryClient, lon: number, lat: number)
   s.announce(`${p.name}`);
 }
 
-/** A country from the viewing history: its period on the timeline if needed, fly, open. */
-export function reopenCountry(c: CountrySelection): void {
+/** "1941", "1941-04" or "1941-04-14" as the first day it names. */
+const firstDay = (d: string) => (d.length === 4 ? `${d}-01-01` : d.length === 7 ? `${d}-01` : d);
+
+/**
+ * The polity a saved selection stands for, as the borders index has it now. A country in the
+ * viewing history keeps the label point and way indices of the data it was saved with, and a
+ * rebuild may have changed them (the Kingdom of the Netherlands' name was once over the Bay of
+ * Biscay): the same version — its name and Wikidata id, or either, with its start — else the
+ * same country's version in force on that start; null if the index has neither.
+ */
+export function currentPolity(c: CountrySelection, polities: OhmPolity[]): OhmPolity | null {
+  const sameCountry = (p: OhmPolity) =>
+    c.wikidata && p.wikidata ? p.wikidata === c.wikidata : p.name === c.name;
+  const sameStart = polities.filter((p) => p.start === c.start);
+  return (
+    sameStart.find((p) => p.name === c.name && p.wikidata === c.wikidata) ??
+    sameStart.find((p) => p.name === c.name) ??
+    sameStart.find(sameCountry) ??
+    activeOn(polities, firstDay(c.start)).find(sameCountry) ??
+    null
+  );
+}
+
+/**
+ * A country from the viewing history, as the borders index has it now (currentPolity): its
+ * period on the timeline if needed, fly, open.
+ */
+export async function reopenCountry(qc: QueryClient, saved: CountrySelection): Promise<void> {
+  const index = await qc.ensureQueryData(ohmIndexQuery).catch(() => null);
+  const now = index && currentPolity(saved, index.polities);
+  const c = now ? toSelection(now) : saved;
   const s = useAppStore.getState();
   const day = currentDay();
   if (day < c.start || (c.end !== null && day >= c.end)) {

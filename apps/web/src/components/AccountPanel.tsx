@@ -8,6 +8,7 @@ import { parseIso, passwordProblem, type Resolution, type SearchResult } from '@
 import { account, authClient, authMessage, type HistoryItem } from '../lib/account';
 import { reopenCountry } from '../lib/countries';
 import { LIVE_WINDOW_MS, relativeTime } from '../lib/format';
+import { queryClient } from '../lib/queryClient';
 import { useAccount, type AccountPanel as Tab, type AccountSection } from '../state/account';
 import { useAppStore, type CountrySelection, type SearchPick } from '../state/store';
 import { applySearchResult } from './TopBar';
@@ -727,12 +728,13 @@ function reopenEvent(id: string, d: Record<string, unknown>) {
 
 /** Back to what a history item showed: the search's chosen result, the event or the country. */
 function reopen(item: HistoryItem) {
-  if (item.kind === 'country') return reopenCountry(item.detail as unknown as CountrySelection);
+  if (item.kind === 'country')
+    return void reopenCountry(queryClient, item.detail as unknown as CountrySelection);
   if (item.kind === 'event') return reopenEvent(item.ref, item.detail);
   const pick = item.detail.result as SearchPick | undefined;
   if (!pick) return;
   if (pick.type === 'COUNTRY' && 'country' in pick)
-    return reopenCountry(pick.country as CountrySelection);
+    return void reopenCountry(queryClient, pick.country as CountrySelection);
   applySearchResult(pick as unknown as SearchResult);
 }
 
