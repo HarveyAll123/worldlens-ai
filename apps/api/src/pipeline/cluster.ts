@@ -30,10 +30,16 @@ import {
 } from '@worldlens/shared';
 import { categorize, categoryAffinity } from './categorize';
 import { entityKeys, extractEntities, type Entities } from './entities';
-import { locationCandidates, resolveLocation, withHints, type LocationCandidate } from './locate';
+import {
+  locationCandidates,
+  namedPlaces,
+  resolveLocation,
+  withHints,
+  type LocationCandidate,
+} from './locate';
 import type { NormalizedArticle } from './normalize';
 import {
-  placedWhereFelt,
+  feltPlaces,
   quakeMagnitude,
   quakeNewsMs,
   sameQuake,
@@ -79,6 +85,11 @@ export interface ArticleFeatures {
   specific: Set<string>;
   broad: Set<string>;
   candidates: LocationCandidate[];
+  /**
+   * The candidates of a quake's report without the places it names only as where the quake was
+   * felt (feltPlaces in quake.ts): where it says the quake struck. Its candidates otherwise.
+   */
+  struck: LocationCandidate[];
   location: EventLocation | null;
   category: EventCategory;
   categoryConfidence: number;
@@ -99,6 +110,8 @@ export interface Cluster {
   linkScores: number[];
   /** Earthquake magnitudes its articles give (tenths); empty when they give none. */
   magnitudes: number[];
+  /** Where its articles say a quake struck (their `struck`): `location` when none says felt. */
+  struckLocation: EventLocation | null;
 }
 
 export interface ClusterOptions {
@@ -123,6 +136,7 @@ export function buildFeatures(articles: NormalizedArticle[]): ArticleFeatures[] 
     const { specific, broad } = entityKeys(entities);
     const candidates = withHints(article.placeHints, locationCandidates(entities), entities);
     const { category, confidence } = categorize(article.headline);
+    const magnitude = quakeMagnitude(article.headline);
     return {
       article,
       tokens,
@@ -131,47 +145,62 @@ export function buildFeatures(articles: NormalizedArticle[]): ArticleFeatures[] 
       specific,
       broad,
       candidates,
+      struck:
+        magnitude === null
+          ? candidates
+          : struckCandidates(article.headline, candidates, namedPlaces(entities)),
       location: resolveLocation([candidates]),
       category,
       categoryConfidence: confidence,
-      magnitude: quakeMagnitude(article.headline),
+      magnitude,
     };
   });
 }
 
-/** An article as a report of an earthquake, for sameQuake: its magnitude, place and time. */
-function articleQuake(a: ArticleFeatures): QuakeReport {
-  const magnitudes = a.magnitude === null ? [] : [a.magnitude];
-  return {
-    magnitudes,
-    location: a.location,
-    feltOnly: placedWhereFelt(magnitudes, a.location, [a.article.headline]),
-    startMs: a.article.publishedAtMs,
-    endMs: a.article.publishedAtMs,
-  };
+/**
+ * A quake's report's candidates without the places it names only as where the quake was felt
+ * (feltPlaces), and then with every other place its words name (`named`): GDELT's "Mexico City"
+ * leaves out the "southern Mexico" of "…shakes southern Mexico, triggers alarm in Mexico City"
+ * (withHints), which is where it says the quake struck.
+ */
+function struckCandidates(
+  headline: string,
+  candidates: LocationCandidate[],
+  named: LocationCandidate[],
+): LocationCandidate[] {
+  const all = [...candidates, ...named.filter((n) => !candidates.some((c) => c.key === n.key))];
+  const felt = feltPlaces(
+    headline,
+    all.map((c) => c.location.name),
+  );
+  return felt.size ? all.filter((c) => !felt.has(c.location.name)) : candidates;
 }
+
+/** Where an article says its quake struck: its place, without those it names only as felt. */
+const struckLocation = (a: ArticleFeatures) =>
+  a.struck === a.candidates ? a.location : resolveLocation([a.struck]);
+
+/** An article as a report of an earthquake, for sameQuake: its magnitude, place and time. */
+const articleQuake = (a: ArticleFeatures): QuakeReport => ({
+  magnitudes: a.magnitude === null ? [] : [a.magnitude],
+  location: struckLocation(a),
+  startMs: a.article.publishedAtMs,
+  endMs: a.article.publishedAtMs,
+});
 
 /**
  * A cluster as the story of an earthquake: the magnitudes and times of the articles that give
- * one (others may have joined it by their words), and its place.
+ * one (others may have joined it by their words), and where they say it struck.
  */
 function clusterQuake(c: Cluster): QuakeReport {
   let startMs = Infinity;
   let endMs = -Infinity;
-  const headlines: string[] = [];
   for (const m of c.members)
     if (m.magnitude !== null) {
       startMs = Math.min(startMs, m.article.publishedAtMs);
       endMs = Math.max(endMs, m.article.publishedAtMs);
-      headlines.push(m.article.headline);
     }
-  return {
-    magnitudes: c.magnitudes,
-    location: c.location,
-    feltOnly: placedWhereFelt(c.magnitudes, c.location, headlines),
-    startMs,
-    endMs,
-  };
+  return { magnitudes: c.magnitudes, location: c.struckLocation, startMs, endMs };
 }
 
 /** Headlines this alike are the same report again (syndicated, or a bot's repeat). */
@@ -291,6 +320,9 @@ function addToCluster(c: Cluster, a: ArticleFeatures, score: number): void {
   c.lastMs = Math.max(c.lastMs, a.article.publishedAtMs);
   if (a.magnitude !== null && !c.magnitudes.includes(a.magnitude)) c.magnitudes.push(a.magnitude);
   c.location = resolveLocation(c.members.map((m) => m.candidates));
+  c.struckLocation = c.members.some((m) => m.struck !== m.candidates)
+    ? resolveLocation(c.members.map((m) => m.struck))
+    : c.location;
   const cats = new Map<EventCategory, number>();
   for (const m of c.members)
     cats.set(m.category, (cats.get(m.category) ?? 0) + m.categoryConfidence);
@@ -314,6 +346,7 @@ function newCluster(a: ArticleFeatures): Cluster {
     lastMs: a.article.publishedAtMs,
     linkScores: [],
     magnitudes: a.magnitude === null ? [] : [a.magnitude],
+    struckLocation: struckLocation(a),
   };
 }
 

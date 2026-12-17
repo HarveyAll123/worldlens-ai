@@ -311,7 +311,8 @@ describe.skipIf(!url)('PostgreSQL repository (integration)', () => {
   it('the tidy-up merges stored copies of one quake into the one with most articles, shown where they place it', async () => {
     // Copies of the M6.8 off Chiapas (30 Nov 2026) as the live site stored them before stories
     // kept their ids: the one with most articles on Mexico's label point, one in Chiapas (with
-    // Guatemala's code, from before hintCountry), one in Mexico City, one placed in Guatemala.
+    // Guatemala's code, from before hintCountry), one in Mexico City, one placed in Guatemala,
+    // where its title says the quake was felt.
     await sql.query(
       "insert into news_sources (id, name, domain) values ('src-tidy-wire', 'Tidy wire', 'tidy-wire.example.org') on conflict do nothing",
     );
@@ -414,21 +415,25 @@ describe.skipIf(!url)('PostgreSQL repository (integration)', () => {
        from events where id like 'news-tidy-%' order by id`,
     );
     const by = Object.fromEntries(rows.map((r) => [r.id, r]));
-    for (const id of ['news-tidy-southern', 'news-tidy-metro', 'news-tidy-chiapas'])
+    for (const id of [
+      'news-tidy-southern',
+      'news-tidy-metro',
+      'news-tidy-chiapas',
+      'news-tidy-guatemala',
+    ])
       expect(by[id]!.merged_into).toBe('news-tidy-mexico');
-    expect(by['news-tidy-guatemala']!.merged_into).toBeNull();
     expect(by['news-tidy-mexico']).toMatchObject({
       merged_into: null,
       location_name: 'Chiapas, Mexico',
       location_precision: 'city',
       country_code: 'MEX',
-      article_count: 11,
+      article_count: 13,
     });
     expect(by['news-tidy-mexico']!.lat).toBeCloseTo(16.5, 5);
     expect(by['news-tidy-mexico']!.lon).toBeCloseTo(-91.75, 5);
-    // One article in eleven names Chiapas: 0.8 × (0.6 + 0.4 / 11).
-    expect(by['news-tidy-mexico']!.location_confidence).toBeCloseTo(0.51, 5);
-    // A copy placed in Guatemala keeps its place.
+    // One article in thirteen names Chiapas: 0.8 × (0.6 + 0.4 / 13).
+    expect(by['news-tidy-mexico']!.location_confidence).toBeCloseTo(0.5, 5);
+    // The copy placed in Guatemala does not move it there, and keeps its own place.
     expect(by['news-tidy-guatemala']).toMatchObject({ country_code: 'GTM' });
     // Running it again changes nothing.
     await repo.mergeStoredCopies();

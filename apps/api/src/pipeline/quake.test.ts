@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  feltPlaces,
   magnitudePattern,
   namedAs,
-  placedWhereFelt,
   quakeMagnitude,
   sameQuake,
   type QuakeReport,
@@ -190,6 +190,36 @@ describe('how a report names a place: where its quake struck, or only where it w
     expect(namedAs(cancelled, 'Alaska, United States')).toBe('struck');
     expect(namedAs('Hawaii orders evacuations as floods rise', 'Hawaii')).toBe('struck');
   });
+
+  it('only felt there when it names another place as where the quake struck', () => {
+    const threat =
+      'Tsunami threat to Hawaii under evaluation after magnitude 7.4 earthquake hits off Alaska';
+    const hawaii = 'Hawaii, United States';
+    expect(feltPlaces(threat, [hawaii, 'Alaska, United States'])).toEqual(new Set([hawaii]));
+    expect(feltPlaces(ALARM, ['Mexico City, Mexico', 'Mexico'])).toEqual(
+      new Set(['Mexico City, Mexico']),
+    );
+    // "Mexico City" is no "Mexico": the alarm's city tells nothing of where it struck.
+    const metro = 'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro';
+    expect(feltPlaces(metro, ['Mexico City, Mexico'])).toEqual(new Set());
+    expect(feltPlaces(metro, ['Mexico City, Mexico', 'Mexico'])).toEqual(
+      new Set(['Mexico City, Mexico']),
+    );
+    // Named alone, it may be where the quake struck: a tsunami is feared near it, and it is
+    // felt hardest there (a near-field warning; India's agency on a quake by Vijayawada).
+    const none = new Set();
+    const kamchatka = 'Tsunami warning for Kamchatka after magnitude 7.0 quake';
+    expect(feltPlaces(kamchatka, ['Kamchatka, Russia'])).toEqual(none);
+    expect(feltPlaces('Tsunami warning for Alaska after 7.2 quake', ['Alaska'])).toEqual(none);
+    expect(feltPlaces(TSUNAMI_JAPAN, ['Japan'])).toEqual(none);
+    const gannavaram = 'Tremors felt in Gannavaram after 3.6 earthquake';
+    expect(feltPlaces(gannavaram, ['Gannavaram, India', 'India'])).toEqual(none);
+    // Named also as where it struck, it is no felt place.
+    const hilo = 'Magnitude 7.4 earthquake strikes near Hilo, Hawaii, tsunami threat to Hawaii';
+    expect(feltPlaces(hilo, ['Hilo, Hawaii', hawaii])).toEqual(none);
+    const delhi = 'Tremors felt in Delhi after 5.8 quake hits Afghanistan';
+    expect(feltPlaces(delhi, ['Delhi, India', 'Afghanistan'])).toEqual(new Set(['Delhi, India']));
+  });
 });
 
 describe('two reports of the same earthquake', () => {
@@ -284,27 +314,12 @@ describe('two reports of the same earthquake', () => {
     expect(sameQuake(report(74, 0, ALASKA), report(74, 1, null))).toBe(true);
   });
 
-  it('a great quake’s report placed where it was felt or its tsunami feared has no place', () => {
-    // Stored in Hawaii, 4,400 km from the M7.4 off Alaska (30 Nov 2026).
-    const hawaii = at(21.11, -157.53, 'region', 'USA');
-    const threat =
-      'Tsunami threat to Hawaii under evaluation after magnitude 7.4 earthquake hits off Alaska';
-    const where = { name: 'Hawaii, United States', precision: 'region' as const };
-    expect(placedWhereFelt([74], where, [threat])).toBe(true);
-    const fromHawaii = { ...report(74, 1, hawaii), feltOnly: true };
-    expect(sameQuake(report(74, 0, ALASKA), fromHawaii)).toBe(true);
-    expect(sameQuake(report(74, 0, ALASKA), report(74, 1, hawaii))).toBe(false);
-    // Another magnitude, or three days on, is still another quake.
-    expect(sameQuake(report(62, 0, ALASKA), fromHawaii)).toBe(false);
-    expect(sameQuake(report(74, -80, ALASKA), fromHawaii)).toBe(false);
-    // A smaller quake's place is kept: without one it could not be matched at all.
-    expect(placedWhereFelt([68], { name: 'Mexico City', precision: 'city' }, [ALARM])).toBe(false);
-    // A report that says it struck there, or placed by its country only, is placed.
-    const struck = 'Magnitude 7.4 earthquake strikes near Hilo, Hawaii, tsunami threat to Hawaii';
-    expect(placedWhereFelt([74], where, [threat, struck])).toBe(false);
-    expect(placedWhereFelt([74], { name: 'Japan', precision: 'country' }, [TSUNAMI_JAPAN])).toBe(
-      false,
-    );
+  it('two great quakes of one magnitude, a day and an ocean apart, are two', () => {
+    // A Peru M8.0 and an Alaska M8.0: each report placed where its tsunami was feared is placed
+    // where it says it struck, or there (feltPlaces), never nowhere.
+    const PERU = at(-12.05, -77.05, 'city', 'PER');
+    expect(sameQuake(report(80, 0, PERU), report(80, 20, ALASKA))).toBe(false);
+    expect(sameQuake(report(80, 0, ALASKA), report(80, 1, ALASKA))).toBe(true);
   });
 });
 
