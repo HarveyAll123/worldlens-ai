@@ -262,6 +262,28 @@ describe('placing a story where it happens', () => {
     expect(country('Deep magnitude 6.8 earthquake shakes Chiapas', GKG.chiapas)).toBe('MEX');
     expect(country('M2.8 earthquake strikes near Jal, New Mexico', GKG.jal)).toBe('USA');
   });
+
+  it('New Mexico is a US state, not Mexico', () => {
+    const jal = 'M2.8 earthquake strikes near Jal, New Mexico';
+    expect(grouped([jal, []])).toMatchObject({ countryCode: 'USA', precision: 'country' });
+    expect(extractEntities(jal).countries).toEqual(['USA']);
+    // So a bot's small quake there does not take in reports of the M6.8 in Mexico that give
+    // no magnitude (live, 30 Nov 2026): they stay with each other.
+    const mexico = [
+      'Earthquake hits southern Mexico',
+      'Strong earthquake struck southern Mexico',
+      'Earthquake shakes southern Mexico',
+    ];
+    const clusters = clusterArticles(
+      normalizeGdelt([
+        article(jal, [GKG.jal]),
+        ...mexico.map((h, i) => article(h, [GKG.mexico], 30 + 10 * i)),
+      ]),
+    );
+    expect(clusters.map((c) => c.members.map((m) => m.article.headline).sort())).toEqual(
+      expect.arrayContaining([[jal], [...mexico].sort()]),
+    );
+  });
 });
 
 describe('the clustered story', () => {

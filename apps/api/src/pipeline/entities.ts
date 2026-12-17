@@ -140,6 +140,8 @@ const ALIASES: Record<string, string> = {
   syria: 'SYR',
   iran: 'IRN',
   bosnia: 'BIH',
+  // A US state, not Mexico: "M2.8 earthquake strikes near Jal, New Mexico".
+  'new mexico': 'USA',
 };
 
 const ORGANIZATIONS: Record<string, string> = {
