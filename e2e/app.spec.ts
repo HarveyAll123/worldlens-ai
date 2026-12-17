@@ -298,6 +298,37 @@ test.describe('history and search', () => {
     }) => {
       await expectLaterAndEarlier(await berlinWallLinks(page, { phone: true }));
     });
+
+    test('results open under the field when typing starts as the sheet opens', async ({ page }) => {
+      // The search is answered at once, and the sheet grows for 3 s instead of 300 ms, so the
+      // results surely come while it moves. The list stayed where the field was then: on a
+      // fast connection, at the foot of the screen with a row or two showing.
+      const answer = await (await page.request.get('/api/search?q=Berlin')).text();
+      await page.route('**/api/search?*', (route) =>
+        route.fulfill({ contentType: 'application/json', body: answer }),
+      );
+      await openApp(page);
+      await page.addStyleTag({
+        content: '#bottom-sheet { transition-duration: 3000ms !important; }',
+      });
+      await page.getByRole('button', { name: 'Search', exact: true }).click();
+      const field = page.getByTestId('search-input');
+      await field.fill('Berlin');
+      const list = page.getByTestId('search-results');
+      await expect(list).toBeVisible();
+      // The list showed while the sheet was still on its way up (the field ends at 388 px)…
+      expect((await field.boundingBox())!.y).toBeGreaterThan(400);
+      const sheet = page.getByTestId('bottom-sheet');
+      const sheetTop = async () => (await sheet.boundingBox())!.y;
+      await expect.poll(sheetTop, { timeout: 10_000 }).toBeLessThan(320);
+      // …and once the sheet is open it sits 8 px under the field.
+      await expect
+        .poll(async () => {
+          const f = (await field.boundingBox())!;
+          return Math.round((await list.boundingBox())!.y - (f.y + f.height));
+        })
+        .toBe(8);
+    });
   });
 });
 

@@ -248,19 +248,35 @@ export function SearchBox({
       const vw = window.innerWidth;
       const width = Math.min(vw - 24, Math.max(r.width, 360));
       const top = r.bottom + 8;
-      setPlace({
+      const next = {
         left: Math.max(12, Math.min(r.left, vw - 12 - width)),
         top,
         width,
         maxHeight: Math.max(160, Math.min(440, window.innerHeight - top - 16)),
-      });
+      };
+      setPlace((p) =>
+        p &&
+        p.left === next.left &&
+        p.top === next.top &&
+        p.width === next.width &&
+        p.maxHeight === next.maxHeight
+          ? p
+          : next,
+      );
     };
     measure();
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
+    // The field also moves when a panel holding it changes size: on phones the sheet grows for
+    // 300 ms as Search opens it, and results that came meanwhile stayed where the field had
+    // been, down to the bottom of the screen.
+    const panels = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    for (let el = boxRef.current?.parentElement; el && el !== document.body; el = el.parentElement)
+      panels?.observe(el);
     return () => {
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
+      panels?.disconnect();
     };
   }, [listShown]);
   // Globe labels move out from under the list.
