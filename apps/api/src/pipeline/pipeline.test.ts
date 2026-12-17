@@ -366,6 +366,50 @@ describe('clustering earthquake reports by their magnitude', () => {
   });
 });
 
+describe('amounts next to "quake" are no magnitude', () => {
+  it('a story of an earthquake’s toll and aid stays one story', () => {
+    // Updates over 20 hours; the third also counts survivors.
+    const toll = clusterArticles(
+      normalizeGdelt([
+        art(
+          'Turkey earthquake death toll rises above 2,000 as rescuers search rubble',
+          'bbc.com',
+          300,
+        ),
+        art(
+          'Turkey earthquake death toll rises above 5,000 as rescuers search rubble in cold',
+          'cnn.com',
+          600,
+        ),
+        art(
+          'Turkey earthquake death toll rises above 8,000; 1.5 million quake survivors in cold',
+          'aljazeera.com',
+          900,
+        ),
+        art(
+          'Turkey earthquake death toll rises above 12,000 as rescuers search rubble in cold',
+          'reuters.com',
+          900 + 13 * 60,
+        ),
+        art(
+          'Turkey earthquake death toll rises above 15,000 as rescuers search rubble',
+          'apnews.com',
+          900 + 20 * 60,
+        ),
+      ]),
+    );
+    expect(toll).toHaveLength(1);
+    expect(toll[0]!.magnitudes).toEqual([]);
+    const aid = clusterArticles(
+      normalizeGdelt([
+        art('UN says 2.3 million earthquake victims in Turkey need aid', 'un.org', 0),
+        art('Turkey earthquake: 1.5 million quake survivors in tents', 'aljazeera.com', 200),
+      ]),
+    );
+    expect(aid).toHaveLength(1);
+  });
+});
+
 describe('ingestion run', () => {
   it('survives provider failure and records the error', async () => {
     const failing: NewsProvider = {
