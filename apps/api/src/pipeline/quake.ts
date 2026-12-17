@@ -140,6 +140,42 @@ export function storyMagnitudes(title: string, headlines: readonly string[] = []
   return [...out].sort((a, b) => a - b);
 }
 
+/** Before a place: it is where the quake was felt or warned of ("triggers alarm in", "felt in"). */
+const FELT_BEFORE =
+  /\b(?:felt|alarms?|alerts?|sirens?)(?:\s+[a-z]+){0,2}\s+(?:in|across|throughout|around|as\s+far\s+as)\s+(?:the\s+)?$/;
+/** After a place: its alarms, its metro ("Sets Off Mexico City Alarms", "…Mexico City Metro"). */
+const FELT_AFTER = /^\s*(?:seismic\s+)?(?:alarms?|alerts?|sirens?|metro|subway)\b/;
+/** A place that starts a clause and feels the quake: "Mexico City feels strong 7.1 quake…". */
+const CLAUSE_START = /(?:^|[,;:.!?]\s*|\b(?:as|and|while)\s+)$/;
+const FEELS = /^\s*(?:feels?|felt)\b/;
+
+/**
+ * How a quake's report names a place: 'felt' when only as where the quake was felt or warned of
+ * ("Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City", "…,
+ * Temporarily Disrupting Mexico City Metro", "tremors felt in Guatemala City"), 'struck' when
+ * anyhow else ("4.8 quake near Silver Springs felt widely"), null when the headline does not name
+ * it (`place`: its name, "Mexico City, Mexico").
+ */
+export function namedAs(headline: string, place: string): 'felt' | 'struck' | null {
+  const text = foldDiacritics(headline).toLowerCase();
+  const name = foldDiacritics(place.split(',')[0]!).trim().toLowerCase();
+  if (!name) return null;
+  let named: 'felt' | null = null;
+  for (const m of text.matchAll(
+    new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'),
+  )) {
+    const before = text.slice(0, m.index);
+    const after = text.slice(m.index + m[0].length);
+    const felt =
+      FELT_BEFORE.test(before) ||
+      FELT_AFTER.test(after) ||
+      (CLAUSE_START.test(before) && FEELS.test(after));
+    if (!felt) return 'struck';
+    named = 'felt';
+  }
+  return named;
+}
+
 /**
  * A regular expression for the database (PostgreSQL's ~) that a title giving one of these
  * magnitudes, or one a big quake's reports may differ by, matches: it narrows the stored

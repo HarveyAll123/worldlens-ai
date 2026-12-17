@@ -8,8 +8,9 @@ import {
 } from '@worldlens/shared';
 import { countryByIso3 } from '@worldlens/shared/geo-data';
 import { fnv1a64 } from '../lib/cache';
-import { clusterConfidence, representative, type Cluster } from './cluster';
-import { storyLocation } from './locate';
+import { clusterConfidence, representative, type ArticleFeatures, type Cluster } from './cluster';
+import { storyLocation, type LocationCandidate } from './locate';
+import { namedAs } from './quake';
 
 export interface BuiltEvent {
   event: WorldEvent;
@@ -23,14 +24,36 @@ export interface BuiltEvent {
 }
 
 /**
+ * An earthquake story's places without those named only as where the quake was felt: a place
+ * an article names in "triggers alarm in Mexico City" or "felt in Guatemala City" (namedAs in
+ * quake.ts), and one more of the reports giving its magnitude name that way than as where it
+ * struck. The M6.8 off Chiapas (30 Nov 2026) had 35 copies of "…shakes southern Mexico, triggers
+ * alarm in Mexico City" and one of "…shakes Mexico city, tremors felt across southern states".
+ */
+function struckAt(reports: readonly ArticleFeatures[]) {
+  const felt = (m: ArticleFeatures, x: LocationCandidate) =>
+    x.location.precision !== 'country' && namedAs(m.article.headline, x.location.name) === 'felt';
+  // Per place: reports naming it where the quake was felt, less those naming it where it struck.
+  const balance = new Map<string, number>();
+  for (const m of reports)
+    for (const x of new Map(m.candidates.map((x) => [x.key, x])).values())
+      if (x.location.precision !== 'country')
+        balance.set(x.key, (balance.get(x.key) ?? 0) + (felt(m, x) ? 1 : -1));
+  return (m: ArticleFeatures) =>
+    m.candidates.filter((x) => !felt(m, x) && (balance.get(x.key) ?? 0) <= 0);
+}
+
+/**
  * Where to show a cluster's story (locate.ts). Inside an earthquake's country, the place is the
- * one the reports that give its magnitude name: they tell where it struck, others where it was
- * felt ("Earthquake rocks Mexico City" of a quake off Chiapas).
+ * one the reports that give its magnitude say it struck: other articles tell where it was felt
+ * ("Earthquake rocks Mexico City" of a quake off Chiapas), and so do some reports (struckAt).
+ * A story placed only where it was felt is shown where clustering placed it.
  */
 function shownAt(c: Cluster): WorldEvent['location'] | null {
-  const all = c.members.map((m) => m.candidates);
-  const reports = c.members.filter((m) => m.magnitude !== null).map((m) => m.candidates);
-  return storyLocation(all, reports.length > 0 ? reports : all);
+  const reports = c.members.filter((m) => m.magnitude !== null);
+  if (reports.length === 0) return storyLocation(c.members.map((m) => m.candidates));
+  const struck = struckAt(reports);
+  return storyLocation(c.members.map(struck), reports.map(struck));
 }
 
 /** 1–5 from how many outlets reported a story: 1 → 2, 3 → 3, 7 → 4, 15 or more → 5. */
