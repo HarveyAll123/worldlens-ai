@@ -36,6 +36,7 @@ const GKG = {
   japan: '1#Japan#JA#JA##36#138#JA#100',
   russia: '1#Russia#RS#RS##60#100#RS#500',
   kamchatka: '5#Kamchatka, Russia#RS#RS92##56#160#RS92#300',
+  gannavaram: '4#Gannavaram, Andhra Pradesh, India#IN#IN02##16.5412#80.8022#-1#100',
 };
 const ROCKS_MEXICO = 'Powerful Magnitude 6.8 Earthquake Rocks Mexico';
 const ROCKS_CHIAPAS =
@@ -287,6 +288,74 @@ describe('the clustered story', () => {
     expect(clusters[0]!.members).toHaveLength(8);
     const built = buildEventFromCluster(clusters[0]!, NOW)!;
     expect(built.event.location).toMatchObject({ name: 'Chiapas, Mexico', confidence: 0.53 });
+  });
+
+  it('a quake is not shown where its reports say it was felt', () => {
+    // The live site's headlines of the M6.8 that name a place in Mexico, as many as it had,
+    // with two of those that name only the country. Most name Mexico City for its alarm.
+    const mix = (gkg: (place: 'mexico' | 'chiapas' | 'mexicoCity') => string[]) => {
+      const live: [number, string, string[]][] = [
+        [
+          35,
+          'Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City',
+          gkg('mexicoCity'),
+        ],
+        [
+          29,
+          'Powerful 6.8 earthquake rocks southern Mexico, with no immediate damage reported',
+          [],
+        ],
+        [10, '6.8-magnitude earthquake strikes southern Mexico', []],
+        [7, ROCKS_CHIAPAS, gkg('chiapas')],
+        [
+          1,
+          'Magnitude 6.8 Earthquake Rocks Chiapas, Sets Off Mexico City Alarms and Cracks Historic Churches',
+          [...gkg('chiapas'), ...gkg('mexicoCity')],
+        ],
+        [
+          1,
+          'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro',
+          gkg('mexicoCity'),
+        ],
+        [
+          1,
+          'BREAKING: 6.8 earthquake hits southern Mexico. Deep quake rattles Chiapas and triggers alarms in Mexico City.',
+          [...gkg('chiapas'), ...gkg('mexicoCity')],
+        ],
+        [
+          1,
+          '6.8-magnitude earthquake shakes Mexico city, tremors felt across southern states',
+          gkg('mexicoCity'),
+        ],
+      ];
+      let minutes = 0;
+      const clusters = clusterArticles(
+        normalizeGdelt(
+          live.flatMap(([copies, headline, places]) =>
+            Array.from({ length: copies }, () =>
+              article(headline, [...gkg('mexico'), ...places], (minutes += 2)),
+            ),
+          ),
+        ),
+      );
+      expect(clusters).toHaveLength(1);
+      return buildEventFromCluster(clusters[0]!, NOW)!.event.location;
+    };
+    // With GDELT's places: the 10 reports that name Chiapas, not the 38 of Mexico City's alarm
+    // and metro, nor the one that says it shook Mexico City.
+    expect(mix((place) => [GKG[place]])).toMatchObject({
+      name: 'Chiapas, Mexico',
+      countryCode: 'MEX',
+    });
+    // Without them Chiapas is unknown, and Mexico City is where it was felt: Mexico.
+    expect(mix(() => [])).toMatchObject({ name: 'Mexico', precision: 'country' });
+    // A story placed only where its quake was felt stays there (live, 1 Dec 2026).
+    const felt = 'Tremors From 3.6-Magnitude Earthquake Felt in Gannavaram';
+    const [gannavaram] = clusterArticles(normalizeGdelt([article(felt, [GKG.gannavaram])]));
+    expect(buildEventFromCluster(gannavaram!, NOW)!.event.location).toMatchObject({
+      name: 'Gannavaram, India',
+      countryCode: 'IND',
+    });
   });
 
   it('a story that names other towns in the country stays one story', () => {

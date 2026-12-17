@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { magnitudePattern, quakeMagnitude, sameQuake, type QuakeReport } from './quake';
+import { magnitudePattern, namedAs, quakeMagnitude, sameQuake, type QuakeReport } from './quake';
 
 const HOUR = 3_600_000;
 /** The M6.8 off Chiapas, Mexico (30 Nov 2026), as the first reports had it. */
@@ -100,6 +100,43 @@ function report(magnitude: number, hoursAfter: number, location: QuakeReport['lo
     endMs: T + hoursAfter * HOUR,
   } satisfies QuakeReport;
 }
+
+describe('how a report names a place: where its quake struck, or only where it was felt', () => {
+  it('felt: for its alarm, its metro or its tremors', () => {
+    // The first three are live headlines of the M6.8 off Chiapas, 30 Nov 2026.
+    const alarm = 'Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City';
+    expect(namedAs(alarm, 'Mexico City, Mexico')).toBe('felt');
+    expect(namedAs(alarm, 'Mexico')).toBe('struck');
+    const churches =
+      'Magnitude 6.8 Earthquake Rocks Chiapas, Sets Off Mexico City Alarms and Cracks Historic Churches';
+    expect(namedAs(churches, 'Mexico City, Mexico')).toBe('felt');
+    expect(namedAs(churches, 'Chiapas, Mexico')).toBe('struck');
+    const metro = 'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro';
+    expect(namedAs(metro, 'Mexico City, Mexico')).toBe('felt');
+    const guatemala = 'Earthquake shakes southern Mexico, tremors felt in Guatemala City';
+    expect(namedAs(guatemala, 'Guatemala City, Guatemala')).toBe('felt');
+    const delhi = 'Tremors felt in Delhi after 5.8 quake hits Afghanistan';
+    expect(namedAs(delhi, 'Delhi, India')).toBe('felt');
+    expect(namedAs(delhi, 'New Delhi, India')).toBeNull();
+    const puebla = 'Mexico City feels strong 7.1 quake centred in Puebla';
+    expect(namedAs(puebla, 'Mexico City')).toBe('felt');
+    expect(namedAs('7.1 quake hits Puebla; Mexico City seismic alarm sounds', 'Mexico City')).toBe(
+      'felt',
+    );
+  });
+
+  it('struck: anyhow else, once is enough', () => {
+    const shakes =
+      '6.8-magnitude earthquake shakes Mexico city, tremors felt across southern states';
+    expect(namedAs(shakes, 'Mexico City, Mexico')).toBe('struck');
+    const hokkaido = 'Tsunami alert in Hokkaido after 6.9 quake off Hokkaido';
+    expect(namedAs(hokkaido, 'Hokkaido')).toBe('struck');
+    // The quake was near Silver Springs, and felt widely (live, 2 Dec 2026).
+    const tahoe = 'Lake Tahoe Earthquake: 4.8 quake near Silver Springs felt widely';
+    expect(namedAs(tahoe, 'Silver Springs, Nevada')).toBe('struck');
+    expect(namedAs('Alert issued after 6.8 quake in Chiapas', 'Chiapas, Mexico')).toBe('struck');
+  });
+});
 
 describe('two reports of the same earthquake', () => {
   const mexico = report(68, 0, MEXICO);
