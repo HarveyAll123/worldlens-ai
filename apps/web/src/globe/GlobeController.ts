@@ -1667,12 +1667,15 @@ export class GlobeController {
   /**
    * Place names on screen and what they must leave free (event markers and titles — battles
    * are events too — country names, the marked place), with every overlap between them: none
-   * expected, in a settled view or a moving one.
+   * expected, in a settled view or a moving one. And the country names written, with any two
+   * of them that overlap.
    */
   labelCheck(): {
     names: number;
     obstacles: number;
     overlaps: { name: string; with: 'name' | 'event' | 'country name' }[];
+    countries: number;
+    countryOverlaps: { name: string; with: string }[];
   } {
     const names = this.places.boxes();
     const events = this.events.obstacles();
@@ -1687,7 +1690,19 @@ export class GlobeController {
       if (others.some((o) => hit(n, o))) overlaps.push({ name: n.name, with: 'country name' });
       if (names.some((m, j) => j > i && hit(n, m))) overlaps.push({ name: n.name, with: 'name' });
     });
-    return { names: names.length, obstacles: events.length + others.length, overlaps };
+    const countries = this.borders.drawnNames();
+    const countryOverlaps: { name: string; with: string }[] = [];
+    countries.forEach((a, i) => {
+      for (const b of countries.slice(i + 1))
+        if (hit(a, b)) countryOverlaps.push({ name: a.text, with: b.text });
+    });
+    return {
+      names: names.length,
+      obstacles: events.length + others.length,
+      overlaps,
+      countries: countries.length,
+      countryOverlaps,
+    };
   }
 
   /** The event titles on screen and where they are (CSS px), for diagnostics and tests. */
