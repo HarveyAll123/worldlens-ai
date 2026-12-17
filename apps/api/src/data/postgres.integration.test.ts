@@ -308,6 +308,136 @@ describe.skipIf(!url)('PostgreSQL repository (integration)', () => {
     expect(health.get('database').state).toBe('ok');
   });
 
+  it('the tidy-up merges stored copies of one quake into the one with most articles, shown where they place it', async () => {
+    // Copies of the M6.8 off Chiapas (30 Nov 2026) as the live site stored them before stories
+    // kept their ids: the one with most articles on Mexico's label point, one in Chiapas (with
+    // Guatemala's code, from before hintCountry), one in Mexico City, one placed in Guatemala.
+    await sql.query(
+      "insert into news_sources (id, name, domain) values ('src-tidy-wire', 'Tidy wire', 'tidy-wire.example.org') on conflict do nothing",
+    );
+    const stored = async (
+      id: string,
+      title: string,
+      start: string,
+      [name, precision, confidence, country, lat, lon]: [
+        string,
+        string,
+        number,
+        string,
+        number,
+        number,
+      ],
+      articles: number,
+    ) => {
+      await sql.query(
+        `insert into events (id, kind, title, category, time_start, date_precision, location_name,
+           location_precision, location_confidence, country_code, geom, provenance, article_count,
+           source_count)
+         values ($1, 'news', $2, 'disaster', $3, 'hour', $4, $5, $6, $7,
+           st_setsrid(st_makepoint($9, $8), 4326)::geography, '{"provider":"gdelt"}', $10, 1)`,
+        [id, title, start, name, precision, confidence, country, lat, lon, articles],
+      );
+      for (let i = 0; i < articles; i++) {
+        const a = `art-${id}-${i}`;
+        await sql.query(
+          `insert into articles (id, source_id, headline, url, published_at)
+           values ($1, 'src-tidy-wire', $2, $3, $4)`,
+          [a, title, `https://tidy-wire.example.org/${a}`, start],
+        );
+        await sql.query('insert into event_articles (event_id, article_id) values ($1, $2)', [
+          id,
+          a,
+        ]);
+      }
+    };
+    const MEXICO: [string, string, number, string, number, number] = [
+      'Mexico',
+      'country',
+      0.56,
+      'MEX',
+      23.92,
+      -102.29,
+    ];
+    await stored(
+      'news-tidy-mexico',
+      'Powerful Magnitude 6.8 Earthquake Rocks Mexico',
+      '2026-11-30T14:15:00Z',
+      MEXICO,
+      6,
+    );
+    await stored(
+      'news-tidy-southern',
+      '6.8-magnitude earthquake strikes southern Mexico',
+      '2026-11-30T18:30:00Z',
+      MEXICO,
+      3,
+    );
+    await stored(
+      'news-tidy-metro',
+      'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro',
+      '2026-11-30T20:15:00Z',
+      ['Mexico City, Mexico', 'city', 0.75, 'MEX', 19.444, -99.133],
+      1,
+    );
+    await stored(
+      'news-tidy-chiapas',
+      'Deep Magnitude 6.8 Earthquake Shakes Chiapas, Injuring Seven and Forcing More Than 1,000 Evacuations',
+      '2026-12-01T17:45:00Z',
+      ['Chiapas, Mexico', 'city', 0.8, 'GTM', 16.5, -91.75],
+      1,
+    );
+    await stored(
+      'news-tidy-guatemala',
+      'Mexico earthquake: 6.8 magnitude quake rocks Mexico, tremors felt in Guatemala',
+      '2026-11-30T16:30:00Z',
+      ['Guatemala', 'country', 0.46, 'GTM', 14.98, -90.5],
+      2,
+    );
+
+    const { repo } = freshReader();
+    // It throws when the database fails.
+    expect((await repo.mergeStoredCopies()).merged).toBeGreaterThanOrEqual(3);
+    const rows = await sql.query<{
+      id: string;
+      merged_into: string | null;
+      location_name: string;
+      location_precision: string;
+      location_confidence: number;
+      country_code: string;
+      lat: number;
+      lon: number;
+      article_count: number;
+    }>(
+      `select id, provenance->>'mergedInto' as merged_into, location_name, location_precision,
+         location_confidence, country_code, st_y(geom::geometry) as lat, st_x(geom::geometry) as lon,
+         article_count
+       from events where id like 'news-tidy-%' order by id`,
+    );
+    const by = Object.fromEntries(rows.map((r) => [r.id, r]));
+    for (const id of ['news-tidy-southern', 'news-tidy-metro', 'news-tidy-chiapas'])
+      expect(by[id]!.merged_into).toBe('news-tidy-mexico');
+    expect(by['news-tidy-guatemala']!.merged_into).toBeNull();
+    expect(by['news-tidy-mexico']).toMatchObject({
+      merged_into: null,
+      location_name: 'Chiapas, Mexico',
+      location_precision: 'city',
+      country_code: 'MEX',
+      article_count: 11,
+    });
+    expect(by['news-tidy-mexico']!.lat).toBeCloseTo(16.5, 5);
+    expect(by['news-tidy-mexico']!.lon).toBeCloseTo(-91.75, 5);
+    // One article in eleven names Chiapas: 0.8 × (0.6 + 0.4 / 11).
+    expect(by['news-tidy-mexico']!.location_confidence).toBeCloseTo(0.51, 5);
+    // A copy placed in Guatemala keeps its place.
+    expect(by['news-tidy-guatemala']).toMatchObject({ country_code: 'GTM' });
+    // Running it again changes nothing.
+    await repo.mergeStoredCopies();
+    const again = await sql.query<{ location_name: string }>(
+      "select location_name from events where id = 'news-tidy-mexico'",
+    );
+    expect(again[0]!.location_name).toBe('Chiapas, Mexico');
+  });
+
   it('degrades to memory and reports the database as down when queries fail', async () => {
     const health = new ProviderHealth();
     health.register('database', true);
