@@ -514,7 +514,8 @@ describe('earthquake stories', () => {
     const mexico = 'news-f96cba08b11575';
     const alaska = 'news-b30cbed9bc69d9';
     // Not merged, as before: the copy placed in Guatemala (Mexico reaches Guatemala, so its place
-    // cannot tell) and the one placed in Hawaii, 4,400 km from Alaska.
+    // cannot tell). The one placed in Hawaii, 4,400 km from Alaska, is placed where the tsunami
+    // was feared: its place tells nothing, and a great quake's report without one joins.
     expect(Object.fromEntries(into)).toEqual({
       'news-778e5cd5dd941a': mexico,
       'news-db9b0ec7008da2': mexico,
@@ -523,6 +524,7 @@ describe('earthquake stories', () => {
       'news-ed2b746308f399': alaska,
       'news-d41af3c2a5d9b5': alaska,
       'news-17a46172b03c0d': alaska,
+      'news-ec24cb69a1b7b3': alaska,
     });
   });
 

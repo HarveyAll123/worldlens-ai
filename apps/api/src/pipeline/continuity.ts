@@ -27,7 +27,14 @@ import {
 import { fnv1a64 } from '../lib/cache';
 import { importanceFor, type BuiltEvent } from './build-events';
 import { countryInName, placeConfidence } from './locate';
-import { namedAs, quakeMagnitude, sameQuake, storyMagnitudes, type QuakeReport } from './quake';
+import {
+  namedAs,
+  placedWhereFelt,
+  quakeMagnitude,
+  sameQuake,
+  storyMagnitudes,
+  type QuakeReport,
+} from './quake';
 
 /** An event stored by an earlier run. */
 export interface PriorEvent {
@@ -191,6 +198,7 @@ function storyQuake(
   title: string,
   articles: readonly Pick<Article, 'headline' | 'publishedAt'>[],
   where: Whereabouts,
+  name: string | undefined,
 ): QuakeReport | null {
   const magnitudes = storyMagnitudes(
     title,
@@ -199,18 +207,23 @@ function storyQuake(
   if (magnitudes.length === 0) return null;
   let startMs = Infinity;
   let endMs = -Infinity;
+  const reports = [title];
   for (const a of articles)
     if (quakeMagnitude(a.headline) !== null) {
       startMs = Math.min(startMs, parseIso(a.publishedAt));
       endMs = Math.max(endMs, parseIso(a.publishedAt));
+      reports.push(a.headline);
     }
   if (startMs > endMs) ({ startMs, endMs } = where);
   const { lat, lon, precision, countryCode } = where;
-  return { magnitudes, location: { lat, lon, precision, countryCode }, startMs, endMs };
+  const feltOnly = name !== undefined && placedWhereFelt(magnitudes, { name, precision }, reports);
+  return { magnitudes, location: { lat, lon, precision, countryCode }, feltOnly, startMs, endMs };
 }
 
-const priorQuake = (p: PriorEvent) => storyQuake(p.title, p.articles ?? [], placed(p));
-const builtQuake = (b: BuiltEvent) => storyQuake(b.event.title, b.articles, whereabouts(b));
+const priorQuake = (p: PriorEvent) =>
+  storyQuake(p.title, p.articles ?? [], placed(p), p.locationName);
+const builtQuake = (b: BuiltEvent) =>
+  storyQuake(b.event.title, b.articles, whereabouts(b), placeOf(b).name);
 
 /** Most shared articles first, then the same headline, the same quake, then the bigger story. */
 const stronger = (a: Match, b: Match) =>
