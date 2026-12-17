@@ -141,6 +141,37 @@ describe('a country reopened from the viewing history', () => {
     expect(savedCountry({ kind: 'event', detail: { title: 'Taiwan Strait' } })).toBe(null);
   });
 
+  it('reopens an entry saved without an end, and passes over one it cannot show', async () => {
+    // The app saves every field of a selection, but an entry from an older or another client
+    // may lack its end or Wikidata id. The State of Burma saved without its end, or while it
+    // was in force, comes back as the version that lasted, not the one the index lists first.
+    const short = polity('State of Burma', '1943-08-01', '1943-08-18', 'Q704358', [96, 21.65]);
+    const long = polity('State of Burma', '1943-08-01', '1945-08-19', 'Q704358', [95.84, 21.63]);
+    const { end: _end, ...noEnd } = toSelection(long);
+    const read = savedCountry({ kind: 'country', detail: noEnd });
+    expect(read).toEqual({ ...toSelection(long), end: null });
+    expect(currentPolity(read!, [short, long])).toBe(long);
+    expect(currentPolity({ ...toSelection(long), end: null }, [short, long])).toBe(long);
+    const { wikidata: _id, ...noId } = noEnd;
+    expect(savedCountry({ kind: 'country', detail: noId })).toMatchObject({ wikidata: null });
+    const qc = new QueryClient();
+    qc.setQueryData(ohmIndexQuery.queryKey, index([short, long]));
+    useAppStore.getState().setTime(Date.UTC(1944, 2, 1), 'day');
+    await reopenCountry(qc, read!);
+    expect(useAppStore.getState().selectedCountry).toMatchObject({ end: '1945-08-19' });
+    // Nothing to find it by, or to show it with: not a country to reopen.
+    for (const detail of [
+      {},
+      { name: 'State of Burma' },
+      { ...noEnd, start: 1943 },
+      { ...noEnd, label: null },
+      { ...noEnd, ways: ['7'] },
+    ])
+      expect(savedCountry({ kind: 'country', detail })).toBe(null);
+    const pick = { type: 'COUNTRY', title: 'State of Burma', country: { name: 'State of Burma' } };
+    expect(savedCountry({ kind: 'search', detail: { result: pick } })).toBe(null);
+  });
+
   it('gives way to what the user did while the index was loading', async () => {
     // The index loads on first use: in LIVE mode a reopen waits for it. What the user picks
     // meanwhile stays, and of two reopens only the later one acts.
