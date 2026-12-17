@@ -431,8 +431,11 @@ async function loadSeats(): Promise<(wikidata: string | null) => LonLat[]> {
   const read = async <T>(file: string): Promise<T | null> => {
     try {
       return JSON.parse(await readFile(path.join(root, file), 'utf8')) as T;
-    } catch {
-      console.warn(`no ${file}: islands are labelled by their size, not their capital`);
+    } catch (err) {
+      // A file that is there but does not parse (cut short) is not a missing one.
+      const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+      const why = missing ? `no ${file}` : `could not read ${file} (${(err as Error).message})`;
+      console.warn(`${why}: islands are labelled by their size, not their capital`);
       return null;
     }
   };
