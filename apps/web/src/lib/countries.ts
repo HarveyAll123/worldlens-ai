@@ -105,8 +105,13 @@ export async function identifyCountry(qc: QueryClient, lon: number, lat: number)
 /** "1941", "1941-04" or "1941-04-14" as the first day it names. */
 const firstDay = (d: string) => (d.length === 4 ? `${d}-01-01` : d.length === 7 ? `${d}-01` : d);
 
-/** When a version ends (ms); one still in force ends after every date. */
-const endMs = (end: string | null) => (end === null ? Infinity : Date.parse(firstDay(end)));
+/**
+ * When a version ends (ms). One still in force ends after every date, yet not at Infinity: one
+ * saved while in force is then nearest to the version that lasted longest, not equally far from
+ * all.
+ */
+const endMs = (end: string | null) =>
+  end === null ? Number.MAX_SAFE_INTEGER : Date.parse(firstDay(end));
 
 /** Of versions with one start, the one that ends when the saved one does, else nearest to it. */
 function endingNearest(c: CountrySelection, versions: OhmPolity[]): OhmPolity | undefined {
@@ -139,17 +144,47 @@ export function currentPolity(c: CountrySelection, polities: OhmPolity[]): OhmPo
   );
 }
 
+/** How OpenHistoricalMap writes a date: "1941", "1941-04" or "1941-04-14". */
+const OHM_DATE = /^\d{4}(-\d\d){0,2}$/;
+
+const numbers = (v: unknown, length?: number): v is number[] =>
+  Array.isArray(v) &&
+  (length === undefined || v.length === length) &&
+  v.every((x) => typeof x === 'number' && Number.isFinite(x));
+
+/**
+ * A country as the viewing history keeps it (the selection as opened), or null. An entry saved
+ * by an older or another client may lack its end or Wikidata id, read as none; it cannot lack
+ * the name and start that find it in the borders index, nor the label point, extent and ways
+ * that show it without the index.
+ */
+function asSelection(d: unknown): CountrySelection | null {
+  if (typeof d !== 'object' || d === null) return null;
+  const { name, start, end, wikidata, label, bbox, ways } = d as Record<string, unknown>;
+  if (typeof name !== 'string' || typeof start !== 'string' || !OHM_DATE.test(start)) return null;
+  if (!numbers(label, 2) || !numbers(bbox, 4) || !numbers(ways)) return null;
+  return {
+    name,
+    start,
+    end: typeof end === 'string' && OHM_DATE.test(end) ? end : null,
+    wikidata: typeof wikidata === 'string' ? wikidata : null,
+    label: label as [number, number],
+    bbox: bbox as [number, number, number, number],
+    ways,
+  };
+}
+
 /**
  * The country a viewing-history item reopens: one opened, or one picked in a search (its
- * result); null for any other item.
+ * result); null for any other item, or one that does not hold a country (asSelection).
  */
 export function savedCountry(item: {
   kind: string;
   detail: Record<string, unknown>;
 }): CountrySelection | null {
-  if (item.kind === 'country') return item.detail as unknown as CountrySelection;
+  if (item.kind === 'country') return asSelection(item.detail);
   const pick = item.kind === 'search' ? (item.detail.result as SearchPick | undefined) : undefined;
-  return pick?.type === 'COUNTRY' && 'country' in pick ? (pick.country as CountrySelection) : null;
+  return pick?.type === 'COUNTRY' && 'country' in pick ? asSelection(pick.country) : null;
 }
 
 /**
