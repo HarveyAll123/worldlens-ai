@@ -278,16 +278,35 @@ export function storyLocation(
   return { ...location, confidence: placeConfidence(location.confidence, first.articles / placed) };
 }
 
+/** The states a US place's name ends with: cleanName drops "United States" after them. */
+const US_STATES = new Set(
+  `Alabama, Alaska, Arizona, Arkansas, California, Colorado, Connecticut, Delaware, Florida,
+  Georgia, Hawaii, Idaho, Illinois, Indiana, Iowa, Kansas, Kentucky, Louisiana, Maine, Maryland,
+  Massachusetts, Michigan, Minnesota, Mississippi, Missouri, Montana, Nebraska, Nevada,
+  New Hampshire, New Jersey, New Mexico, New York, North Carolina, North Dakota, Ohio, Oklahoma,
+  Oregon, Pennsylvania, Rhode Island, South Carolina, South Dakota, Tennessee, Texas, Utah,
+  Vermont, Virginia, Washington, West Virginia, Wisconsin, Wyoming, District of Columbia, D.C.`
+    .split(',')
+    .map(normalizeName),
+);
+
 /**
- * The country a place's stored name ends with, when that country's box holds the place:
- * "Chiapas, Mexico" → MEX. Stories stored before hintCountry carry the box lookup's country
- * (Guatemala there). Not "Atlanta, Georgia": the country Georgia's box is far away.
+ * The country a place's stored name ends with: "Chiapas, Mexico" → MEX, "Okinawa, Japan" → JPN,
+ * and a US state's places are in the United States ("Rat Islands, Alaska"). Georgia is both:
+ * the country when its box holds the place. Stories stored before hintCountry carry the box
+ * lookup's country: Guatemala for Chiapas, Mexico for Texas, Canada for Washington's coast,
+ * China for Okinawa (outside Japan's box) and Russia, whose box spans the globe, for the
+ * Aleutians west of 180°.
  */
 export function countryInName(name: string | undefined, lat: number, lon: number): string | null {
   const parts = (name ?? '').split(',');
   if (parts.length < 2) return null;
-  const c = findCountry(parts[parts.length - 1]!);
-  if (!c) return null;
-  const [w, s, e, n] = c.bbox;
-  return lat >= s && lat <= n && lon >= w && lon <= e ? c.iso3 : null;
+  const last = parts[parts.length - 1]!;
+  const state = US_STATES.has(normalizeName(last));
+  const c = findCountry(last);
+  if (c) {
+    const [w, s, e, n] = c.bbox;
+    if (!state || (lat >= s && lat <= n && lon >= w && lon <= e)) return c.iso3;
+  }
+  return state ? 'USA' : null;
 }
