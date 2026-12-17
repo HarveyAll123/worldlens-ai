@@ -231,11 +231,7 @@ export function linkScore(a: ArticleFeatures, c: Cluster, opts: ClusterOptions):
       return null;
     const coarse = a.location.precision === 'country' || c.location.precision === 'country';
     geo = d <= 100 ? 1 : d <= 400 ? 0.6 : d <= 900 ? 0.25 : 0;
-    // A country and a place in it agree however far the place is from the country's label
-    // point ("Earthquake rocks Mexico" and a story placed in Chiapas, 1,300 km from it).
-    const sameCountry =
-      !!a.location.countryCode && a.location.countryCode === c.location.countryCode;
-    if (coarse) geo = sameCountry ? 0.5 : Math.min(geo, 0.5);
+    if (coarse) geo = Math.min(geo, 0.5);
   }
 
   const affinity = categoryAffinity(a.category, c.category);

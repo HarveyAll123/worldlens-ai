@@ -4,14 +4,14 @@ import { placesInHeadline } from '../providers/gdelt-files';
 import { buildEventFromCluster } from './build-events';
 import { clusterArticles } from './cluster';
 import { extractEntities } from './entities';
-import { locationCandidates, resolveLocation, withHints } from './locate';
+import { locationCandidates, resolveLocation, storyLocation, withHints } from './locate';
 import { normalizeGdelt } from './normalize';
 
 /**
  * GKG 2.1 enhanced locations (type#name#country#adm1#adm2#lat#lon#feature#offset) for the
  * magnitude 6.8 earthquake in Chiapas on 30 Nov 2026. GDELT typed Chiapas as a town at
  * (16.5, -91.75), a point inside Guatemala's bounding box; WorldLens showed the story on
- * Mexico's label point, 1,000 km away.
+ * Mexico's label point, 1,400 km away.
  */
 const GKG = {
   mexico: '1#Mexico#MX#MX##23#-102#MX#120',
@@ -23,6 +23,9 @@ const GKG = {
   california: '2#California, United States#US#USCA##36.17#-119.746#CA#600',
   alaska: '2#Alaska, United States#US#USAK##61.385#-152.268#AK#700',
   jal: '3#Jal, New Mexico, United States#US#USNM##32.11#-103.19#1#800',
+  pakistan: '1#Pakistan#PK#PK##30#70#PK#100',
+  karachi: '4#Karachi, Sindh, Pakistan#PK#PK05##24.8667#67.05#-1#200',
+  lahore: '4#Lahore, Punjab, Pakistan#PK#PK04##31.5497#74.3436#-1#300',
 };
 const ROCKS_MEXICO = 'Powerful Magnitude 6.8 Earthquake Rocks Mexico';
 const ROCKS_CHIAPAS =
@@ -33,7 +36,11 @@ function candidates(headline: string, gkg: string[]) {
   const e = extractEntities(headline);
   return withHints(placesInHeadline(gkg.join(';'), headline), locationCandidates(e), e);
 }
+/** Where a story of these articles is shown. */
 const locate = (...articles: [string, string[]][]) =>
+  storyLocation(articles.map(([headline, gkg]) => candidates(headline, gkg)));
+/** Where clustering places it. */
+const grouped = (...articles: [string, string[]][]) =>
   resolveLocation(articles.map(([headline, gkg]) => candidates(headline, gkg)));
 
 let n = 0;
@@ -70,12 +77,16 @@ describe('placing a story where it happens', () => {
 
   it('copies that name only the country agree with the one that names the place', () => {
     // The run that placed the live story: five radio stations' copies and one ABC copy.
-    const where = locate(
+    const live: [string, string[]][] = [
       ...Array.from({ length: 5 }, (): [string, string[]] => [ROCKS_MEXICO, [GKG.mexico]]),
       [ROCKS_CHIAPAS, [GKG.mexico, GKG.chiapas]],
-    );
+    ];
+    const where = locate(...live);
     expect(where).toMatchObject({ name: 'Chiapas, Mexico', lat: 16.5, lon: -91.75 });
-    expect(where!.confidence).toBeGreaterThanOrEqual(0.6);
+    // Its confidence is its own: one article in six names it (0.8 × (0.6 + 0.4 / 6)).
+    expect(where!.confidence).toBe(0.53);
+    // Clustering keeps the country, so articles naming other places in it still join.
+    expect(grouped(...live)).toMatchObject({ name: 'Mexico', precision: 'country' });
     // A town named once, the country in the rest: the town.
     expect(
       locate(
@@ -120,17 +131,34 @@ describe('placing a story where it happens', () => {
     ).toMatchObject({ name: 'Chiapas, Mexico', countryCode: 'MEX' });
   });
 
-  it('places in the country that disagree: the most named, with less confidence', () => {
+  it('places in the country that disagree: the most named, else the country', () => {
     const chiapas: [string, string[]] = [ROCKS_CHIAPAS, [GKG.mexico, GKG.chiapasState]];
     const mexico: [string, string[]] = [ROCKS_MEXICO, [GKG.mexico]];
-    const alone = locate(chiapas, chiapas, mexico, mexico, mexico);
-    const disputed = locate(chiapas, chiapas, mexico, mexico, [
+    const mexicoCity: [string, string[]] = [
       'Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City',
       [GKG.mexico, GKG.mexicoCity],
-    ]);
-    expect(alone).toMatchObject({ name: 'Chiapas, Mexico' });
+    ];
+    const disputed = locate(chiapas, chiapas, mexico, mexico, mexicoCity);
     expect(disputed).toMatchObject({ name: 'Chiapas, Mexico' });
-    expect(disputed!.confidence).toBeLessThan(alone!.confidence);
+    // Two articles of five name it.
+    expect(disputed!.confidence).toBe(0.61);
+    expect(locate(chiapas, mexico, mexico, mexicoCity)).toMatchObject({
+      name: 'Mexico',
+      precision: 'country',
+    });
+    // Pakistan's floods, with one article naming Karachi and one Lahore, stay in Pakistan.
+    const floods = (headline: string, ...gkg: string[]): [string, string[]] => [
+      headline,
+      [GKG.pakistan, ...gkg],
+    ];
+    expect(
+      locate(
+        floods('Pakistan floods kill dozens as monsoon rains lash country'),
+        floods('Pakistan floods: dozens killed as monsoon rains lash Karachi', GKG.karachi),
+        floods('Pakistan floods: monsoon rains kill dozens, Lahore streets submerged', GKG.lahore),
+        floods('Pakistan monsoon floods death toll rises to 80'),
+      ),
+    ).toMatchObject({ name: 'Pakistan', precision: 'country' });
   });
 
   it('a hinted place is in the country GDELT names, not the nearest label', () => {
@@ -144,7 +172,7 @@ describe('placing a story where it happens', () => {
 });
 
 describe('the clustered story', () => {
-  it('is placed where its articles say it happened, not on the country label', () => {
+  it('is shown where its articles say it happened, not on the country label', () => {
     const clusters = clusterArticles(
       normalizeGdelt([
         ...[0, 30, 45, 60, 75].map((m) => article(ROCKS_MEXICO, [GKG.mexico], m)),
@@ -152,20 +180,61 @@ describe('the clustered story', () => {
       ]),
     );
     expect(clusters).toHaveLength(1);
-    const event = buildEventFromCluster(clusters[0]!, NOW)!.event;
-    expect(event.location).toMatchObject({ name: 'Chiapas, Mexico', countryCode: 'MEX' });
-    expect(event.location.precision).not.toBe('country');
+    const built = buildEventFromCluster(clusters[0]!, NOW)!;
+    expect(built.event.location).toMatchObject({ name: 'Chiapas, Mexico', countryCode: 'MEX' });
+    expect(built.event.location.precision).not.toBe('country');
+    // Story continuity compares it by the cluster's place.
+    expect(built.clusterLocation).toMatchObject({ name: 'Mexico', precision: 'country' });
   });
 
-  it('still takes in articles that name only the country once it is placed inside it', () => {
+  it('a quake is shown where the reports of its magnitude place it, not where it was felt', () => {
+    // Bug 3's story: 6 reports of the M6.8, and two articles from Mexico City, 850 km away.
     const clusters = clusterArticles(
       normalizeGdelt([
-        article(ROCKS_CHIAPAS, [GKG.mexico, GKG.chiapas], 0),
-        article('Earthquake shakes southern Mexico', [GKG.mexico], 15),
+        ...[0, 30, 45, 60, 75].map((m) => article(ROCKS_MEXICO, [GKG.mexico], m)),
+        article(ROCKS_CHIAPAS, [GKG.mexico, GKG.chiapas], 50),
+        article(
+          'Powerful earthquake rocks Mexico City, buildings evacuated',
+          [GKG.mexico, GKG.mexicoCity],
+          90,
+        ),
+        article(
+          'Earthquake rocks Mexico City: metro halted, buildings evacuated',
+          [GKG.mexico, GKG.mexicoCity],
+          100,
+        ),
       ]),
     );
     expect(clusters).toHaveLength(1);
-    expect(clusters[0]!.location).toMatchObject({ name: 'Chiapas, Mexico' });
+    expect(clusters[0]!.members).toHaveLength(8);
+    const built = buildEventFromCluster(clusters[0]!, NOW)!;
+    expect(built.event.location).toMatchObject({ name: 'Chiapas, Mexico', confidence: 0.53 });
+  });
+
+  it('a story that names other towns in the country stays one story', () => {
+    // Pakistan's floods: the article naming Lahore joins the one naming Karachi.
+    const clusters = clusterArticles(
+      normalizeGdelt([
+        article('Pakistan floods kill dozens as monsoon rains lash country', [GKG.pakistan], 0),
+        article('Monsoon floods in Pakistan kill dozens, thousands displaced', [GKG.pakistan], 15),
+        article(
+          'Pakistan floods: dozens killed as monsoon rains lash Karachi',
+          [GKG.karachi, GKG.pakistan],
+          40,
+        ),
+        article(
+          'Pakistan floods: monsoon rains kill dozens, Lahore streets submerged',
+          [GKG.lahore, GKG.pakistan],
+          90,
+        ),
+        article('Pakistan monsoon floods death toll rises to 80', [GKG.pakistan], 300),
+        article('Pakistan floods: army deployed as death toll rises', [GKG.pakistan], 400),
+      ]),
+    );
+    expect(clusters).toHaveLength(1);
+    const built = buildEventFromCluster(clusters[0]!, NOW)!;
+    expect(built.event.location).toMatchObject({ name: 'Pakistan', confidence: 0.47 });
+    expect(built.clusterLocation).toBeUndefined();
   });
 
   it('never uses the publisher country', () => {

@@ -83,22 +83,29 @@ export function headlineKey(title: string): string | null {
   return words.length >= MIN_HEADLINE_WORDS ? words.join(' ') : null;
 }
 
+/**
+ * Where clustering placed a story: stories are compared there, not where one is shown when that
+ * is more precise (build-events.ts), as clustering compared their articles.
+ */
+const placeOf = (b: BuiltEvent): EventLocation => b.clusterLocation ?? b.event.location;
+
 /** An event held in memory, as a prior for the next run. */
 export function priorOf(b: BuiltEvent): PriorEvent {
   const e = b.event;
+  const at = placeOf(b);
   return {
     id: e.id,
     title: e.title,
     startMs: parseIso(e.time.start),
     endMs: parseIso(e.time.end ?? e.time.start),
-    lat: e.location.lat,
-    lon: e.location.lon,
-    precision: e.location.precision,
-    countryCode: e.location.countryCode ?? null,
+    lat: at.lat,
+    lon: at.lon,
+    precision: at.precision,
+    countryCode: at.countryCode ?? null,
     articleIds: new Set(b.articles.map((a) => a.id)),
     sourceIds: new Set([...b.sources.map((s) => s.id), ...b.articles.map((a) => a.sourceId)]),
     articles: b.articles,
-    locationName: e.location.name,
+    locationName: at.name,
   };
 }
 
@@ -140,10 +147,10 @@ type Whereabouts = Pick<
 const whereabouts = (b: BuiltEvent): Whereabouts => ({
   startMs: parseIso(b.event.time.start),
   endMs: parseIso(b.event.time.end ?? b.event.time.start),
-  lat: b.event.location.lat,
-  lon: b.event.location.lon,
-  precision: b.event.location.precision,
-  countryCode: b.event.location.countryCode ?? null,
+  lat: placeOf(b).lat,
+  lon: placeOf(b).lon,
+  precision: placeOf(b).precision,
+  countryCode: placeOf(b).countryCode ?? null,
 });
 
 /** When and where an earlier event is, in the country its place's name gives (when it does). */
