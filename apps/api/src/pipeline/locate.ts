@@ -308,6 +308,8 @@ const STATE_NAMES =
     .split(',')
     .map((s) => s.trim());
 const US_STATES = new Set(STATE_NAMES.map(normalizeName));
+/** Whether a name is a US state's ("alaska", "New Mexico"). */
+export const isUsState = (name: string): boolean => US_STATES.has(normalizeName(name));
 /** States the gazetteer does not read as something else (Georgia, New York, Washington). */
 const STATES_UNREAD = STATE_NAMES.filter((s) => !resolvePlace(s) && s !== 'D.C.');
 

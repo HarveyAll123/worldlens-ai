@@ -51,6 +51,12 @@ describe('the magnitude a headline gives its earthquake', () => {
       ['7.4 alaska earthquake triggers tsunami warning', 74],
       ['Taiwan 7.4M Earthquake Damages Buildings', 74],
       ['6.8M quake damages homes in Chiapas', 68],
+      ['Turkey quake: 1.5 million displaced as 7.8 deadly earthquake toll rises', 78],
+      // An "M" before "-hit" is a magnitude when no people or money follow.
+      ['Aid flows to 7.8M quake-hit Turkey', 78],
+      ['Rescuers reach 7.8M quake-hit Turkey towns', 78],
+      // Lower case: only a place is a name, so the amount after it is no second magnitude.
+      ['7.4 quake hits alaska; stocks fall 1.2 on quake news', 74],
     ];
     for (const [headline, tenths] of cases) expect(quakeMagnitude(headline), headline).toBe(tenths);
   });
@@ -88,6 +94,19 @@ describe('the magnitude a headline gives its earthquake', () => {
       'Rs 1.5 Cr Quake Relief Released',
       'rs 1.5 cr quake relief released',
       'Firm launches 2.5 Day Quake drill',
+      // A count of quakes, or what a strong one's amount is for.
+      'Japan averages 1.5 major earthquakes a year',
+      'Study: 2.5 major quakes per decade expected along fault',
+      'Pakistan: 2.5 small quakes in a day rattle Quetta',
+      'Over 1.2 huge quakes recorded per week in Iceland swarm',
+      'Insurers set aside 4.5 major quake reserve',
+      'UN: 2.3 major earthquake survivors need aid',
+      'Turkey: 2.3m quake-hit people need shelter',
+      // Lower case: a word between the number and the quake is no place's name.
+      'japan gdp shrinks 1.2 after quake',
+      'nikkei down 1.4 on quake fears',
+      'stocks fall 2.3 despite quake',
+      'rupee slips 1.5 after quake',
       'Earthquake: 4.5 kilometres deep quake',
       'Android 4.5 earthquake alerts',
       'Pixel 9.5 quake alerts',
