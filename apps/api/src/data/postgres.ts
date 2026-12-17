@@ -18,6 +18,7 @@ import {
   type NewsSource,
   type PaymentRecord,
   type PaymentState,
+  type Resolution,
   type SearchResult,
   type WorldEvent,
 } from '@worldlens/shared';
@@ -602,8 +603,8 @@ export class PostgresNewsRepository implements EventRepository {
     this.latestRun = { atMs, checkedMs: nowMs };
     return atMs;
   }
-  density(fromMs: number, toMs: number, bins: number): Promise<number[]> {
-    return this.memory.density(fromMs, toMs, bins);
+  density(fromMs: number, toMs: number, bins: number, resolution?: Resolution): Promise<number[]> {
+    return this.memory.density(fromMs, toMs, bins, resolution);
   }
   actionOptions(event: WorldEvent): ActionOption[] {
     return this.memory.actionOptions(event);

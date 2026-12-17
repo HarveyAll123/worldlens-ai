@@ -178,6 +178,36 @@ describe('events', () => {
     expect(await ids('1945-08-15')).toContain('hist-division-of-korea');
     expect(await ids('1945-08-20')).not.toContain('hist-division-of-korea');
   });
+  it('marks the timeline where it lists a record (density)', async () => {
+    const { json, req } = setup();
+    const counts = async (res?: string) =>
+      (
+        await json<{ counts: number[] }>(
+          `/api/events/density?from=1965-09-01&to=1966-01-01&bins=122${res ? `&res=${res}` : ''}`,
+        )
+      ).body.counts;
+    const listed = async (t: string) =>
+      (
+        await json<{ events: Array<{ id: string }> }>(
+          `/api/events?mode=historical&t=${t}&res=day&limit=500`,
+        )
+      ).body.events.some((e) => e.id === 'hist-indonesian-mass-killings-1965');
+    // One bin a day. The mass killings of October 1965 – March 1966 (importance 4: weight 2)
+    // are listed in October's month, but on days from 1 November only, where the day track
+    // now marks them; it marked 1 October, which does not list them.
+    const [days, months, unsaid] = [await counts('day'), await counts('month'), await counts()];
+    const oct1 = 30;
+    const nov1 = 61;
+    expect(await listed('1965-10-01')).toBe(false);
+    expect(await listed('1965-11-01')).toBe(true);
+    expect(months[oct1]! - days[oct1]!).toBe(2);
+    expect(days[nov1]! - months[nov1]!).toBe(2);
+    // Without a resolution, each record counts at its start, as before.
+    expect(unsaid).toEqual(months);
+    expect((await req('/api/events/density?from=1965-09-01&to=1966-01-01&res=week')).status).toBe(
+      400,
+    );
+  });
   it('includes Wikidata battles unless the battle layer is off', async () => {
     const { json } = setup();
     const url = '/api/events?mode=historical&t=1916-07-01&res=day';

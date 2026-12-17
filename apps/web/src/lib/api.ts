@@ -215,9 +215,9 @@ export const api = {
     if (p.kinds) q.set('kinds', p.kinds);
     return call<EventsResponse>(`/api/events?${q}`, { signal });
   },
-  density: (from: string, to: string, bins: number) =>
+  density: (from: string, to: string, bins: number, res: Resolution) =>
     call<{ counts: number[] }>(
-      `/api/events/density?${new URLSearchParams({ from, to, bins: String(bins) })}`,
+      `/api/events/density?${new URLSearchParams({ from, to, bins: String(bins), res })}`,
     ),
   event: (id: string) =>
     call<{ event: WorldEvent; actions: ActionOption[] }>(`/api/events/${encodeURIComponent(id)}`),
