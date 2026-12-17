@@ -38,6 +38,7 @@ const GKG = {
   kamchatka: '5#Kamchatka, Russia#RS#RS92##56#160#RS92#300',
   gannavaram: '4#Gannavaram, Andhra Pradesh, India#IN#IN02##16.5412#80.8022#-1#100',
   samoa: '1#Samoa#WS#WS##-13.8#-172.133#WS#100',
+  chile: '1#Chile#CI#CI##-30#-71#CI#100',
 };
 const ROCKS_MEXICO = 'Powerful Magnitude 6.8 Earthquake Rocks Mexico';
 const ROCKS_CHIAPAS =
@@ -283,6 +284,21 @@ describe('placing a story where it happens', () => {
     expect(clusters.map((c) => c.members.map((m) => m.article.headline).sort())).toEqual(
       expect.arrayContaining([[jal], [...mexico].sort()]),
     );
+  });
+
+  it('a story GDELT places only in a country is in that country, not the nearest label', () => {
+    // GDELT's point for Chile (-30, -71) lies in Argentina's box too, nearer its label: the
+    // live site showed stories of Chile on Argentina's label point.
+    for (const headline of [
+      'Chileans turn on far-right president who took power after election landslide',
+      'Consortium to provide satellite-based tsunami warning system in Chile',
+      'M3.0 earthquake strikes near Calama, Chile',
+    ])
+      expect(locate([headline, [GKG.chile]]), headline).toMatchObject({
+        name: 'Chile',
+        precision: 'country',
+        countryCode: 'CHL',
+      });
   });
 });
 
