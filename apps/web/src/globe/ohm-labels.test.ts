@@ -115,6 +115,29 @@ describe('OpenHistoricalMap label points', () => {
     expect(insidePolygon(at![0], at![1], [box(-4, 20, 6, 30)])).toBe(true);
   });
 
+  it('never makes a wedge of Antarctica a colony’s home, but labels a territory lying only there', () => {
+    // Madagascar 1955–1960 with Adélie Land, which has more land in the data than Madagascar:
+    // the name goes on the island. A territory with nothing but its wedge is named on it.
+    const w = world();
+    const island = w.way(box(43, -25, 50, -12));
+    const wedge = w.way(box(136, -85, 155, -66));
+    const colony = w.polity('Colony', '1955', '1960', [island, wedge]);
+    const territory = w.polity('Territory', '1955', null, [wedge]);
+    const land = landFrom([
+      [box(43.5, -24.5, 49.5, -12.5)] as Poly,
+      [box(136, -85, 155, -66.5)] as Poly,
+    ]);
+    const [onColony, onTerritory] = polityLabelPoints(
+      [colony, territory],
+      w.coarse,
+      '2026-01-01',
+      land,
+    );
+    expect(insidePolygon(onColony![0], onColony![1], [box(43, -25, 50, -12)])).toBe(true);
+    expect(onTerritory![1]).toBeLessThan(-66.5);
+    expect(land.depth(onTerritory![0], onTerritory![1])).toBeGreaterThan(0);
+  });
+
   it('puts the label on land when the boundary is drawn out to sea', () => {
     // A coastal state whose border runs 200 nautical miles out (Ecuador 1966–2012, Chile
     // 1952–1986): the widest place of the shape is at sea; with land known, the label is not.

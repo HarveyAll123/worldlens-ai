@@ -302,6 +302,23 @@ describe('country names on the bundled snapshot', () => {
     const newSpain = [-125, 14, -86, 42];
     expect(within(label('Viceroyalty of New Spain', '1800-01-01'), newSpain)).toBe(true);
   });
+
+  it('names no country on Antarctica, nor on a far island it was not ruled from', () => {
+    // Only a territory lying wholly south of 60°S is named there. Here the claims are parts of
+    // a colony (Madagascar's Adélie Land) or of Australia.
+    const onIce = index.polities.filter((p) => p.label[1] < -60 && p.bbox[3] >= -60);
+    expect(onIce.map((p) => `${p.name} ${p.start}`)).toEqual([]);
+    const madagascar = [43, -25.7, 50.6, -11.9];
+    expect(within(label('Colony of Madagascar and Dependencies', '1930-01-01'), madagascar)).toBe(
+      true,
+    );
+    expect(within(label('Colony of Madagascar', '1957-06-01'), madagascar)).toBe(true);
+    // On Saint Helena (Jamestown), not on Tristan da Cunha's larger waters.
+    const stHelena = [-5.9, -16.1, -5.5, -15.8];
+    expect(
+      within(label('Saint Helena, Ascension and Tristan da Cunha', '2026-01-01'), stHelena),
+    ).toBe(true);
+  });
 });
 
 describe('a selected country follows the timeline', () => {
