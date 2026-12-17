@@ -95,6 +95,49 @@ describe('past news from Wikipedia', () => {
     expect(nine!.event.location.name).toMatch(/New York/);
   });
 
+  it('places news an agency gives in its country, unless the sentence names another place', () => {
+    const at = (date: string, text: string) =>
+      buildPastEvent(
+        {
+          date,
+          text,
+          topics: [],
+          heading: 'Disasters and accidents',
+          sources: [],
+          links: [],
+          origin: 'portal',
+        },
+        Date.parse('2026-12-17T00:00:00Z'),
+      )?.event.location.countryCode;
+    // Portal lines whose only place is the agency's country (Kyushu, Andhra Pradesh and Odisha
+    // are not in the gazetteer).
+    expect(
+      at(
+        '2022-09-17',
+        'The Japan Meteorological Agency urges residents to evacuate southern parts of the island of Kyushu as super Typhoon Nanmadol approaches.',
+      ),
+    ).toBe('JPN');
+    expect(
+      at(
+        '2026-10-27',
+        'Indian authorities order nearly 100,000 people to evacuate parts of Andhra Pradesh and Odisha as Cyclone Arnab approaches, with the India Meteorological Department forecasting landfall as a very severe cyclonic storm.',
+      ),
+    ).toBe('IND');
+    expect(
+      at(
+        '2012-02-13',
+        'A 5.5-magnitude earthquake hits Northern California, near Weitchpec, according to the United States Geological Survey.',
+      ),
+    ).toBe('USA');
+    // The agency reports a quake elsewhere: it is placed there.
+    expect(
+      at(
+        '2024-01-01',
+        'The United States Geological Survey reports that a magnitude 6.2 earthquake struck off the coast of Malaita, Solomon Islands.',
+      ),
+    ).toBe('SLB');
+  });
+
   it('loads a month of days in one request, and finds an event again by its id', async () => {
     const requested: string[] = [];
     const fetchImpl = (async (url: string | Request) => {
