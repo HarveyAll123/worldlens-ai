@@ -322,6 +322,21 @@ export function tileHasTerritory(scene: TerritoryScene, rect: TileRect): boolean
   );
 }
 
+/**
+ * The land a tile's colours are kept to: of a shape, the rings (and lakes) whose box meets the
+ * tile. A tile that no ring reaches is open sea, even in a cell with an island in it: the
+ * island's country is mapped with its waters, and none of that belongs on this tile. (Keeping
+ * the colours to an empty outline does not wipe them: Chromium draws nothing for an empty path,
+ * so the sea round St Helena stayed painted.)
+ */
+export function landOnTile(land: TileLand, rect: TileRect): TileLand {
+  if (land === 'sea' || land === 'land') return land;
+  const meets = ({ bbox: [w, s, e, n] }: LandRing) =>
+    e >= rect.west && w <= rect.east && n >= rect.south && s <= rect.north;
+  const rings = land.land.filter(meets);
+  return rings.length ? { land: rings, lakes: land.lakes.filter(meets) } : 'sea';
+}
+
 /** Sutherland–Hodgman on a flat closed ring: the part on the kept side of one straight line. */
 function clipHalf(ring: number[], axis: 0 | 1, at: number, keepGreater: boolean): number[] {
   const out: number[] = [];
@@ -503,8 +518,8 @@ function frame(rect: TileRect, size: number) {
 /**
  * Paints the countries of one map tile (a plain latitude/longitude rectangle) onto a square
  * canvas: each country's reach past its coast first, the countries over that, and all of it
- * kept to the land. `cell` is given for close-up tiles: shapes are then cut to it (and come
- * from the detailed ways).
+ * kept to the land (a tile with no land on it is left empty). `cell` is given for close-up
+ * tiles: shapes are then cut to it (and come from the detailed ways).
  */
 export function paintCountries(
   ctx: Ctx,
@@ -517,7 +532,8 @@ export function paintCountries(
   const f = frame(rect, size);
   f.reset(ctx);
   ctx.clearRect(0, 0, size, size);
-  if (land === 'sea') return;
+  const ground = landOnTile(land, rect);
+  if (ground === 'sea') return;
   const near = scene.polities
     .map((shape) => ({
       shape,
@@ -562,23 +578,16 @@ export function paintCountries(
     }
   }
   f.reset(ctx);
-  if (land === 'land') return;
-  // Keep only what is on land, and off the great lakes.
-  const meets = ([w, s, e, n]: LandRing['bbox']) =>
-    e >= rect.west && w <= rect.east && n >= rect.south && s <= rect.north;
+  if (ground === 'land') return;
+  // Keep only what is on land (at least one ring reaches the tile), and off the great lakes.
   const onTile = f.matrix();
-  const ground = new Path2D();
-  for (const ring of land.land) if (meets(ring.bbox)) ground.addPath(landPath(ring), onTile);
+  const shore = new Path2D();
+  for (const ring of ground.land) shore.addPath(landPath(ring), onTile);
   ctx.globalCompositeOperation = 'destination-in';
-  ctx.fill(ground, 'evenodd');
-  const water = new Path2D();
-  let lakes = 0;
-  for (const ring of land.lakes)
-    if (meets(ring.bbox)) {
-      water.addPath(landPath(ring), onTile);
-      lakes++;
-    }
-  if (lakes) {
+  ctx.fill(shore, 'evenodd');
+  if (ground.lakes.length) {
+    const water = new Path2D();
+    for (const ring of ground.lakes) water.addPath(landPath(ring), onTile);
     ctx.globalCompositeOperation = 'destination-out';
     ctx.fill(water, 'evenodd');
   }

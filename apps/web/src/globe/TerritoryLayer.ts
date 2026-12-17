@@ -6,6 +6,7 @@
 import * as Cesium from 'cesium';
 import type { TileLand } from './land';
 import {
+  landOnTile,
   paintCountries,
   paintZones,
   tileHasTerritory,
@@ -81,7 +82,9 @@ class TerritoryTiles {
     if (!tileHasTerritory(scene, rect)) return Promise.resolve(blankTile());
     const source = scene.land;
     const cell = source?.detailed(level) ? source.cellAt(rect.west, rect.south) : null;
-    const paint = (land: TileLand) => this.paint(`${level}/${x}/${y}`, rect, land, cell);
+    // A tile that no land reaches (the sea round an island in its cell) stays blank.
+    const paint = (land: TileLand) =>
+      this.paint(`${level}/${x}/${y}`, rect, landOnTile(land, rect), cell);
     // Without the land's outline (not loaded yet) the colours reach territorial waters.
     const land = source ? source.forTile(rect.west, rect.south, level) : 'land';
     return land instanceof Promise ? land.then(paint) : Promise.resolve(paint(land));

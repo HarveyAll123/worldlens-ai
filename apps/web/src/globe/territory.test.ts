@@ -1,9 +1,17 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activeOn, parseOhmIndex, type OhmPolity } from './ohm';
 import { LandSource, decodeLand, type LandJson } from './land';
-import { clipLine, clipRing, polityShape, stitchRings, territoryScene } from './territory';
+import {
+  clipLine,
+  clipRing,
+  landOnTile,
+  paintCountries,
+  polityShape,
+  stitchRings,
+  territoryScene,
+} from './territory';
 import { POWER_COLORS, polityColor, sideColor } from './territoryColors';
 
 const polity = (name: string, ways: number[], tier: 2 | 3 = 2): OhmPolity => ({
@@ -192,6 +200,99 @@ describe('the land outline', () => {
       Promise.reject(new Error('offline')),
     );
     expect(await source.forTile(-180, -90, 2)).toBe(low);
+  });
+
+  it('gives a tile only the land that reaches it — and none at all is open sea', () => {
+    // An island (9.9–10.1°) with a lake in it, and a far shore (20–21°), in one cell.
+    const cell = decodeLand({
+      scale: 100,
+      land: [
+        [990, 990, 20, 0, 0, 20, -20, 0],
+        [2000, 2000, 100, 0, 0, 100, -100, 0],
+      ],
+      lakes: [[995, 995, 5, 0, 0, 5, -5, 0]],
+    });
+    const island = landOnTile(cell, { west: 9.75, south: 9.75, east: 10.25, north: 10.25 });
+    expect(island).not.toBe('sea');
+    if (typeof island === 'string') return;
+    expect(island.land.map((r) => r.bbox)).toEqual([[9.9, 9.9, 10.1, 10.1]]);
+    expect(island.lakes).toHaveLength(1);
+    // The sea beside the island: none of the cell's land is on it.
+    expect(landOnTile(cell, { west: 10.25, south: 10.25, east: 10.5, north: 10.5 })).toBe('sea');
+    expect(landOnTile('land', { west: 0, south: 0, east: 1, north: 1 })).toBe('land');
+    expect(landOnTile('sea', { west: 0, south: 0, east: 1, north: 1 })).toBe('sea');
+  });
+});
+
+describe('painting a tile', () => {
+  /** jsdom has no canvas: a path that only counts the figures in it… */
+  class FakePath {
+    figures = 0;
+    moveTo() {
+      this.figures++;
+    }
+    lineTo() {}
+    closePath() {}
+    addPath(other: FakePath) {
+      this.figures += other.figures;
+    }
+  }
+  /** … and a 2D context that writes down what it is asked to paint, and how. */
+  const recorder = () => {
+    const log: string[] = [];
+    const ctx = {
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineJoin: '',
+      lineCap: '',
+      setTransform() {},
+      clearRect() {
+        log.push('clear');
+      },
+      fill(p: FakePath) {
+        log.push(`fill ${this.globalCompositeOperation} ${p.figures}`);
+      },
+      stroke(p: FakePath) {
+        log.push(`stroke ${this.globalCompositeOperation} ${p.figures}`);
+      },
+    };
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, log };
+  };
+  beforeEach(() => {
+    vi.stubGlobal('Path2D', FakePath);
+    vi.stubGlobal('DOMMatrix', class {});
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // An island country mapped with its waters (a 1° square round it), its edge at sea.
+  const scene = territoryScene({
+    active: [polity('Island', [0])],
+    coarse: [[9.5, 9.5, 10.5, 9.5, 10.5, 10.5, 9.5, 10.5, 9.5, 9.5]],
+    classes: '1',
+    zones: [],
+    land: null,
+    baseKey: 'k',
+    zonesKey: 'z',
+  });
+  const island = decodeLand({ scale: 100, land: [[990, 990, 20, 0, 0, 20, -20, 0]] });
+
+  it('keeps the colours of a tile with land on it to that land', () => {
+    const { ctx, log } = recorder();
+    const rect = { west: 9.75, south: 9.75, east: 10.25, north: 10.25 };
+    paintCountries(ctx, scene, rect, 256, island, null);
+    expect(log[0]).toBe('clear');
+    expect(log).toContain('fill source-over 1');
+    expect(log.at(-1)).toBe('fill destination-in 1');
+  });
+
+  it('leaves a tile of the sea beside an island empty, its waters and all', () => {
+    // Chromium draws nothing for an empty path, so the colours must never be "kept" to one.
+    const { ctx, log } = recorder();
+    const rect = { west: 10.25, south: 10.25, east: 10.5, north: 10.5 };
+    paintCountries(ctx, scene, rect, 256, island, null);
+    expect(log).toEqual(['clear']);
   });
 });
 
