@@ -105,15 +105,29 @@ export function currentPolity(c: CountrySelection, polities: OhmPolity[]): OhmPo
   );
 }
 
+/** Reopens asked for so far: only the latest may still act when the index arrives. */
+let reopens = 0;
+
 /**
  * A country from the viewing history, as the borders index has it now (currentPolity): its
- * period on the timeline if needed, fly, open.
+ * period on the timeline if needed, fly, open. The index loads on first use (in LIVE mode, or
+ * with borders off), so if the user opens or flies to something else meanwhile, or reopens
+ * another entry, this one is dropped instead of taking the view from it.
  */
 export async function reopenCountry(qc: QueryClient, saved: CountrySelection): Promise<void> {
+  const run = ++reopens;
+  const before = useAppStore.getState();
   const index = await qc.ensureQueryData(ohmIndexQuery).catch(() => null);
+  const s = useAppStore.getState();
+  if (
+    run !== reopens ||
+    s.selectedCountry !== before.selectedCountry ||
+    s.selectedEventId !== before.selectedEventId ||
+    s.flyRequest !== before.flyRequest
+  )
+    return;
   const now = index && currentPolity(saved, index.polities);
   const c = now ? toSelection(now) : saved;
-  const s = useAppStore.getState();
   const day = currentDay();
   if (day < c.start || (c.end !== null && day >= c.end)) {
     const res: Resolution = c.start.length >= 10 ? 'day' : c.start.length >= 7 ? 'month' : 'year';

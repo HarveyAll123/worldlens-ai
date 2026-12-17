@@ -115,4 +115,41 @@ describe('a country reopened from the viewing history', () => {
     await reopenCountry(offline, saved);
     expect(useAppStore.getState().flyRequest).toMatchObject({ lon: -5.1, lat: 46.2 });
   });
+
+  it('gives way to what the user did while the index was loading', async () => {
+    // The index loads on first use: in LIVE mode a reopen waits for it. What the user picks
+    // meanwhile stays, and of two reopens only the later one acts.
+    const later = () => {
+      let arrive!: () => void;
+      const loaded = new Promise<void>((r) => (arrive = r));
+      const qc = {
+        ensureQueryData: () => loaded.then(() => index([now])),
+      } as unknown as QueryClient;
+      return { qc, arrive };
+    };
+    const s = useAppStore.getState();
+    s.returnToLive();
+    s.selectCountry(null);
+    const slow = later();
+    const reopened = reopenCountry(slow.qc, saved);
+    s.flyTo({ lat: 48.86, lon: 2.35, altitudeKm: 700 }); // a search pick, say
+    slow.arrive();
+    await reopened;
+    expect(useAppStore.getState().flyRequest).toMatchObject({ lat: 48.86, lon: 2.35 });
+    expect(useAppStore.getState().selectedCountry).toBe(null);
+    expect(useAppStore.getState().mode).toBe('live');
+
+    const first = later();
+    const second = later();
+    const belgium = polity('Belgium', '1985-12-01', null, 'Q31', [4.6, 50.6]);
+    const reopens = [
+      reopenCountry(first.qc, saved),
+      reopenCountry(second.qc, toSelection(belgium)),
+    ];
+    // One load for both, so they resume in the order they were asked for.
+    first.arrive();
+    second.arrive();
+    await Promise.all(reopens);
+    expect(useAppStore.getState().selectedCountry?.name).toBe('Belgium');
+  });
 });
