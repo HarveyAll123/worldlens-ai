@@ -247,7 +247,13 @@ describe('placing a story where it happens', () => {
     expect(countryInName('Rat Islands, Alaska', 51.788, 178.303)).toBe('USA'); // stored RUS
     expect(countryInName('Camp Mystic, Texas', 30.0085, -99.3703)).toBe('USA'); // stored MEX
     expect(countryInName('Snohomish County, Washington', 48.05, -121.72)).toBe('USA'); // CAN
-    expect(countryInName('Okinawa, Japan', 26.336, 127.801)).toBe('JPN'); // stored CHN
+    expect(countryInName('Okinawa, Japan', 26.336, 127.801, 'CHN')).toBe('JPN');
+    expect(countryInName('Azores, Portugal', 38.5, -28, 'FRA')).toBe('PRT');
+    // Outside the named country's box, a stored country that answers to the name too stands:
+    // the live site's Congo Basin point is in the Democratic Republic of the Congo.
+    expect(countryInName('Congo Basin, Congo', 0, 20, 'COD')).toBe('COD');
+    expect(countryInName('Juba, Sudan', 4.85, 31.58, 'SSD')).toBe('SSD');
+    expect(countryInName('Brazzaville, Congo', -4.27, 15.28, 'COD')).toBe('COG'); // in its box
     // Georgia is a state and a country.
     expect(countryInName('Atlanta, Georgia', 33.749, -84.388)).toBe('USA');
     expect(countryInName('Kutaisi, Georgia', 42.27, 42.7)).toBe('GEO');
