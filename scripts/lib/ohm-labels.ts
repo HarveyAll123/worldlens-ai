@@ -15,7 +15,8 @@
  * Land: OpenHistoricalMap draws many states out to sea — territorial waters, and for some a
  * 200-mile claim (Ecuador 1966–2012 around the Galápagos, Chile 1952–1986) — so the parts are
  * ranked by the land in them and the point is kept on land, by Natural Earth's countries
- * (`Land`). Islands too small for that data are ranked by area.
+ * (`Land`). Islands too small for that data are ranked by area. Land in Antarctica ranks after
+ * land anywhere else: no state's home is there (Madagascar's Adélie Land).
  *
  * Which part: the state's home. For most that is its largest part, but not for an empire whose
  * colonies were part of the state itself: the Netherlands with Suriname, France with Algeria,
@@ -24,6 +25,7 @@
  * lies in. Each version labels its largest part holding an offer kept (nearly) as long as the
  * best one it holds, so a colony held for a while does not take the name from the land the
  * state kept throughout, while a part held about as long does not outweigh a much larger one.
+ * A few states that rule gets wrong are labelled on the part holding their seat (`HOME_AT`).
  *
  * Last, the point must pass the app's own inside test (polityAt: bbox, then crossings of the
  * ways); where the ways read differently from the rings made of them, the nearest point that
@@ -164,6 +166,16 @@ export interface Part {
   box: Box;
 }
 
+/**
+ * Antarctica as the Antarctic Treaty has it: south of 60°S. No state's home lies there, but a
+ * wedge of it can hold more land than the colony that claimed it: France's Adélie Land (891,000
+ * km² in the land data) was governed from Madagascar (566,000 km²) from 1924 to 1955.
+ */
+const ANTARCTIC_LAT = -60;
+
+/** A part's land as a claim to be the polity's home: none for a part wholly in Antarctica. */
+const homeLand = (p: Part) => (p.box.maxY < ANTARCTIC_LAT ? 0 : p.land);
+
 /** A polity's parts, largest first, from its ways' coarse geometry ([lon, lat, lon, lat …]). */
 export function polityParts(ways: number[], coarse: number[][], land?: Land): Part[] {
   const lines: LonLat[][] = [];
@@ -182,8 +194,9 @@ export function polityParts(ways: number[], coarse: number[][], land?: Land): Pa
   }));
   // Most land first where there is any — a part drawn out to sea for a maritime claim is as
   // large as its claim, not its land — and otherwise (islands too small for the land data)
-  // the largest.
-  return parts.sort((a, b) => b.land - a.land || b.area - a.area);
+  // the largest. Land in Antarctica comes after land anywhere else: a territory lying only
+  // there is still labelled on its own land.
+  return parts.sort((a, b) => homeLand(b) - homeLand(a) || b.land - a.land || b.area - a.area);
 }
 
 /** The part holding a point, or -1. */
@@ -502,16 +515,19 @@ function boxOfWays(ways: number[], coarse: number[][]): { box: Box } {
 const HOME_SHARE = 0.9;
 
 /**
- * The few states the rule above labels on a colony, with a point of the land that was their
- * home: the part holding it is labelled while the state holds it. Vichy's French State held
- * Algeria as long as France itself; Denmark–Norway's largest land was Greenland; and
- * OpenHistoricalMap keeps the name Viceroyalty of New Spain for Cuba until 1899, much longer
- * than for Mexico (from 1821 the point is no longer in it, and the rule decides again).
+ * The few states the rule above labels away from their seat, with a point of the land that was
+ * their home: the part holding it is labelled while the state holds it; a version without such
+ * a part is left to the rule. Vichy's French State held Algeria as long as France itself;
+ * Denmark–Norway's largest land was Greenland; OpenHistoricalMap keeps the name Viceroyalty of
+ * New Spain for Cuba until 1899, much longer than for Mexico (from 1821 the point is no longer
+ * in it). Saint Helena, Ascension and Tristan da Cunha has a single version under that name,
+ * and Tristan da Cunha's waters are its largest part.
  */
 const HOME_AT: Record<string, LonLat> = {
   'French State': [3.43, 46.13], // Vichy
   'Denmark–Norway': [9.5, 61], // Norway, the larger of its two kingdoms in Europe
   'Viceroyalty of New Spain': [-99.13, 19.43], // Mexico City
+  'Saint Helena, Ascension and Tristan da Cunha': [-5.72, -15.92], // Jamestown
 };
 
 /** The grid point of an extent nearest `at` that passes `ok`, rounded; null if none does. */
