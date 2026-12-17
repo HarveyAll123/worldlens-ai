@@ -489,16 +489,68 @@ describe('earthquake stories', () => {
     ]);
     const mexico = 'news-f96cba08b11575';
     const alaska = 'news-b30cbed9bc69d9';
+    // Not merged, as before: the copy placed in Guatemala (Mexico reaches Guatemala, so its place
+    // cannot tell) and the one placed in Hawaii, 4,400 km from Alaska.
     expect(Object.fromEntries(into)).toEqual({
       'news-778e5cd5dd941a': mexico,
       'news-db9b0ec7008da2': mexico,
-      'news-41f8e6d268785c': mexico,
       'news-8be53134c7afa9': mexico,
       'news-926189d9dd2a8a': mexico,
       'news-ed2b746308f399': alaska,
       'news-d41af3c2a5d9b5': alaska,
       'news-17a46172b03c0d': alaska,
-      'news-ec24cb69a1b7b3': alaska,
     });
+  });
+
+  // Reuters' "…, US Geological Survey says" made the United States a country both named.
+  const FERNDALE = at(40.58, -124.26, 'city', 'USA', 'Ferndale, California');
+  it('quakes of one magnitude far apart are not one, whatever countries they name', async () => {
+    const stored = (id: string, title: string, hoursAgo: number, where: ReturnType<typeof at>) =>
+      prior(id, [`art-${id}.com-1`, `art-${id}.com-2`, `art-${id}.com-3`], {
+        title,
+        startMs: NOW - hoursAgo * HOUR,
+        endMs: NOW - (hoursAgo - 2) * HOUR,
+        ...where,
+      });
+    const california = stored(
+      'news-ca',
+      'M6.1 earthquake strikes near Ferndale, California',
+      30,
+      FERNDALE,
+    );
+    const tonga = stored(
+      'news-to',
+      'Magnitude 6.0 earthquake strikes Tonga, US Geological Survey says',
+      0,
+      at(-21.13, -175.2, 'city', 'TON', "Nuku'alofa, Tonga"),
+    );
+    expect(duplicateCopies([california, tonga]).size).toBe(0);
+    // A run with only the California quake does not take on the stored Japan story.
+    const japan = stored(
+      'news-japan60',
+      'Magnitude 6.0 earthquake strikes off Japan, US Geological Survey says',
+      40,
+      at(36.14, 138.44, 'country', 'JPN', 'Japan'),
+    );
+    const ferndale: PlaceHint = {
+      name: 'Ferndale, California, United States',
+      lat: 40.58,
+      lon: -124.26,
+      precision: 'city',
+    };
+    const built = await run([
+      copy('cedarnews.net', 120, 'M6.1 earthquake strikes near Ferndale, California', ferndale),
+      copy(
+        'latimes.com',
+        90,
+        'Magnitude 6.1 earthquake shakes Northern California coast, no major damage',
+        { name: 'California, United States', lat: 36.17, lon: -119.75, precision: 'region' },
+      ),
+    ]);
+    expect(built).toHaveLength(1);
+    const { events, mergedInto } = continueStories(built, [japan]);
+    expect(events[0]!.event.id).toBe(built[0]!.event.id);
+    expect(events[0]!.carriedArticleIds).toEqual([]);
+    expect(mergedInto.size).toBe(0);
   });
 });
