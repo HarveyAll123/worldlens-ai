@@ -52,14 +52,48 @@ export function flyToCountry(c: CountrySelection): void {
   });
 }
 
-/** Clicked point → the country covering it on the selected date (null on open sea). */
+/**
+ * Country opens asked for so far: a click on the globe, a reopen from the viewing history, the
+ * assistant's open_country, a search pick. All but the last may wait for the borders data (it
+ * loads on first use), and only the latest may still act when it comes, whatever order its
+ * files arrive in.
+ */
+let opens = 0;
+
+/**
+ * Begins a user's open that may wait for the borders data. The check it returns says, once the
+ * data is there, whether the open may still act: no later one was asked for, and the user has
+ * not opened or flown to anything else meanwhile (a search result, an event).
+ */
+function beginOpen(): () => boolean {
+  const run = ++opens;
+  const { selectedCountry, selectedEventId, flyRequest } = useAppStore.getState();
+  return () => {
+    const s = useAppStore.getState();
+    return (
+      run === opens &&
+      s.selectedCountry === selectedCountry &&
+      s.selectedEventId === selectedEventId &&
+      s.flyRequest === flyRequest
+    );
+  };
+}
+
+/**
+ * Clicked point → the country covering it on the date shown when it was clicked (null on open
+ * sea). A click that waits for the borders data gives way to a later open, or to whatever the
+ * user opened meanwhile.
+ */
 export async function identifyCountry(qc: QueryClient, lon: number, lat: number): Promise<void> {
+  const mayAct = beginOpen();
+  const day = currentDay();
   const [index, coarse] = await Promise.all([
     qc.ensureQueryData(ohmIndexQuery),
     qc.ensureQueryData(ohmCoarseQuery),
   ]);
+  if (!mayAct()) return;
   const s = useAppStore.getState();
-  const p = polityAt(activeOn(index.polities, currentDay()), coarse.ways, lon, lat);
+  const p = polityAt(activeOn(index.polities, day), coarse.ways, lon, lat);
   if (!p) {
     if (s.selectedCountry) s.selectCountry(null);
     return;
@@ -118,27 +152,18 @@ export function savedCountry(item: {
   return pick?.type === 'COUNTRY' && 'country' in pick ? (pick.country as CountrySelection) : null;
 }
 
-/** Reopens asked for so far: only the latest may still act when the index arrives. */
-let reopens = 0;
-
 /**
  * A country from the viewing history, as the borders index has it now (currentPolity): its
  * period on the timeline if needed, fly, open. The index loads on first use (in LIVE mode, or
- * with borders off), so if the user opens or flies to something else meanwhile, or reopens
- * another entry, this one is dropped instead of taking the view from it.
+ * with borders off), so if the user opens or flies to something else meanwhile, clicks a
+ * country on the globe or reopens another entry, this one is dropped instead of taking the view
+ * from it.
  */
 export async function reopenCountry(qc: QueryClient, saved: CountrySelection): Promise<void> {
-  const run = ++reopens;
-  const before = useAppStore.getState();
+  const mayAct = beginOpen();
   const index = await qc.ensureQueryData(ohmIndexQuery).catch(() => null);
+  if (!mayAct()) return;
   const s = useAppStore.getState();
-  if (
-    run !== reopens ||
-    s.selectedCountry !== before.selectedCountry ||
-    s.selectedEventId !== before.selectedEventId ||
-    s.flyRequest !== before.flyRequest
-  )
-    return;
   const now = index && currentPolity(saved, index.polities);
   const c = now ? toSelection(now) : saved;
   const day = currentDay();
@@ -154,10 +179,16 @@ export async function reopenCountry(qc: QueryClient, saved: CountrySelection): P
 
 /**
  * A country by name, as on the selected date (the assistant's open_country): the version in
- * force then, else the nearest one, whose period the timeline moves into. False: no such name.
+ * force then, else the nearest one, whose period the timeline moves into. False: no such name;
+ * null: another country was asked for while the index loaded (a click on the globe, a search
+ * pick, a reopen), and that one stays.
  */
-export async function showCountryNamed(qc: QueryClient, name: string): Promise<boolean> {
+export async function showCountryNamed(qc: QueryClient, name: string): Promise<boolean | null> {
+  // Only a later country open makes it give way, not what else the answer does: the rest of its
+  // step (an event it opens, a place it marks) is applied while this waits.
+  const run = ++opens;
   const index = await qc.ensureQueryData(ohmIndexQuery);
+  if (run !== opens) return null;
   const exact = name.trim().toLowerCase();
   const matches = searchPolities(index.polities, name, currentDay(), 6);
   const m = matches.find((x) => x.polity.name.toLowerCase() === exact) ?? matches[0];
@@ -166,8 +197,12 @@ export async function showCountryNamed(qc: QueryClient, name: string): Promise<b
   return true;
 }
 
-/** A search result: move the timeline into the country's period if needed, fly, select. */
+/**
+ * A search result: move the timeline into the country's period if needed, fly, select. An open
+ * still waiting for the borders data (a click, a reopen, the assistant's) gives way to it.
+ */
 export function showCountry(m: PolityMatch): void {
+  ++opens;
   const s = useAppStore.getState();
   if (!m.activeNow) {
     const res: Resolution =

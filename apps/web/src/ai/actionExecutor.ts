@@ -398,7 +398,10 @@ export function applyAction(a: ClientAction): Promise<LateFlight> | void {
     case 'open_country': {
       const name = a.args.name;
       return showCountryNamed(queryClient, name)
-        .then((found) => {
+        .then((found): LateFlight => {
+          // Stood down: another country was asked for (a click on the globe, say) while the
+          // borders index loaded.
+          if (found === null) return null;
           if (found) return useAppStore.getState().flyRequest?.seq;
           useAppStore.getState().announce(`No country named ${name} on the map`);
           return undefined;

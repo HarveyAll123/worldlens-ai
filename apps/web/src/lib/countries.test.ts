@@ -4,7 +4,14 @@ import { describe, expect, it } from 'vitest';
 import type { OhmIndex, OhmPolity } from '../globe/ohm';
 import { ohmIndexQuery } from '../hooks/useData';
 import { useAppStore, type CountrySelection } from '../state/store';
-import { currentPolity, reopenCountry, savedCountry, toSelection } from './countries';
+import {
+  currentPolity,
+  identifyCountry,
+  reopenCountry,
+  savedCountry,
+  showCountryNamed,
+  toSelection,
+} from './countries';
 
 const polity = (
   name: string,
@@ -169,5 +176,100 @@ describe('a country reopened from the viewing history', () => {
     second.arrive();
     await Promise.all(reopens);
     expect(useAppStore.getState().selectedCountry?.name).toBe('Belgium');
+  });
+});
+
+describe('country opens that wait for the borders data', () => {
+  // The land around Ljubljana: Slovenia's since 25 June 1991, Yugoslavia's before. One square
+  // way (index 0) of the simplified borders serves both.
+  const square = [13, 45, 17, 45, 17, 47, 13, 47, 13, 45];
+  const land = (name: string, start: string, end: string | null, wikidata: string) => ({
+    ...polity(name, start, end, wikidata, [14.8, 46.1], [0]),
+    bbox: [13, 45, 17, 47] as [number, number, number, number],
+  });
+  const slovenia = land('Slovenia', '1991-06-25', null, 'Q215');
+  const yugoslavia = land('SFR of Yugoslavia', '1963-04-07', '1991-06-25', 'Q83286');
+  const ljubljana = [14.5, 46.05] as const;
+
+  /** The index and the simplified borders, each held back until let through. */
+  const slowData = () => {
+    let indexArrives!: () => void;
+    let waysArrive!: () => void;
+    const indexLoaded = new Promise<void>((r) => (indexArrives = r));
+    const waysLoaded = new Promise<void>((r) => (waysArrive = r));
+    const qc = {
+      ensureQueryData: (q: { queryKey: readonly unknown[] }) =>
+        q.queryKey[0] === ohmIndexQuery.queryKey[0]
+          ? indexLoaded.then(() => index([now, yugoslavia, slovenia]))
+          : waysLoaded.then(() => ({ ways: [square], classes: '' })),
+    } as unknown as QueryClient;
+    return { qc, indexArrives, waysArrive };
+  };
+
+  const live = () => {
+    const s = useAppStore.getState();
+    s.returnToLive();
+    s.selectCountry(null);
+    s.selectEvent(null);
+    return useAppStore.getState().flyRequest;
+  };
+
+  it('lets a click on the globe made while a reopen waits win over it', async () => {
+    // The user reopens the Netherlands (1985–1996) from the history in LIVE mode, sees nothing
+    // happen while the index loads, and clicks Slovenia: Slovenia opens, as of today, and the
+    // timeline and the camera stay where they were.
+    const flown = live();
+    const data = slowData();
+    const reopened = reopenCountry(data.qc, saved);
+    const clicked = identifyCountry(data.qc, ...ljubljana);
+    data.waysArrive();
+    data.indexArrives();
+    await Promise.all([reopened, clicked]);
+    const s = useAppStore.getState();
+    expect(s.selectedCountry?.name).toBe('Slovenia');
+    expect(s.mode).toBe('live');
+    expect(s.flyRequest).toBe(flown);
+  });
+
+  it('lets a reopen asked for after a click win over the click', async () => {
+    live();
+    const data = slowData();
+    const clicked = identifyCountry(data.qc, ...ljubljana);
+    const reopened = reopenCountry(data.qc, saved);
+    // The index first: the reopen could act at once, the click only once the borders come.
+    data.indexArrives();
+    await reopened;
+    data.waysArrive();
+    await clicked;
+    const s = useAppStore.getState();
+    expect(s.selectedCountry?.name).toBe('Kingdom of the Netherlands');
+    expect(toIso(s.timeMs).slice(0, 10)).toBe('1985-12-01');
+    expect(s.flyRequest).toMatchObject({ label: 'Kingdom of the Netherlands' });
+  });
+
+  it('finds the country of the date shown when the globe was clicked', async () => {
+    live();
+    useAppStore.getState().setTime(Date.UTC(1985, 0, 1), 'day');
+    const data = slowData();
+    const clicked = identifyCountry(data.qc, ...ljubljana);
+    // The timeline plays on while the borders load.
+    useAppStore.getState().setTime(Date.UTC(2000, 0, 1), 'day');
+    data.indexArrives();
+    data.waysArrive();
+    await clicked;
+    expect(useAppStore.getState().selectedCountry?.name).toBe('SFR of Yugoslavia');
+  });
+
+  it("drops the assistant's open_country for a country the user clicks meanwhile", async () => {
+    live();
+    const data = slowData();
+    const asked = showCountryNamed(data.qc, 'Kingdom of the Netherlands');
+    const clicked = identifyCountry(data.qc, ...ljubljana);
+    data.indexArrives();
+    data.waysArrive();
+    expect(await asked).toBe(null);
+    await clicked;
+    expect(useAppStore.getState().selectedCountry?.name).toBe('Slovenia');
+    expect(useAppStore.getState().mode).toBe('live');
   });
 });
