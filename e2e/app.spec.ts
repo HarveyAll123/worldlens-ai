@@ -333,6 +333,65 @@ test.describe('history and search', () => {
 });
 
 test.describe('borders of the day', () => {
+  type Check = {
+    names: number;
+    countries: number;
+    countryNames: string[];
+    countryOverlaps: { name: string; with: string }[];
+  };
+  /** Where the globe's names are written now (GlobeController.labelCheck). */
+  const labelCheck = (page: Page) =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as { __worldlens?: { labelCheck?: () => Check } }
+        ).__worldlens?.labelCheck?.() ?? {
+          names: 0,
+          countries: 0,
+          countryNames: [],
+          countryOverlaps: [],
+        },
+    );
+  /** A day and a view, set through the store as a link would (HIGH quality: the most names). */
+  const showAt = async (
+    page: Page,
+    time: number,
+    view: { lat: number; lon: number; altitudeKm: number },
+  ) => {
+    await page.evaluate(
+      new Function(
+        'arg',
+        `return (async () => {
+          const url = performance.getEntriesByType('resource').map((e) => e.name)
+            .find((n) => n.includes('/src/state/store.ts'));
+          const { useAppStore } = await import(/* @vite-ignore */ url);
+          const s = useAppStore.getState();
+          s.setQuality('HIGH');
+          s.setTime(arg.time, 'day');
+          s.flyTo(arg.view);
+        })()`,
+      ) as (arg: { time: number; view: typeof view }) => Promise<void>,
+      { time, view },
+    );
+    await expect
+      .poll(async () => (await labelCheck(page)).countries, { timeout: 30_000 })
+      .toBeGreaterThan(0);
+  };
+  /** Opens the app with jumps instead of flights (the view settles at once), names loaded. */
+  const openForNames = async (page: Page) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    // The globe loads after the page: place names once it has.
+    await expect
+      .poll(async () => (await labelCheck(page)).names, { timeout: 30_000 })
+      .toBeGreaterThan(0);
+  };
+  /** No country's name written over another's (one painted frame may still be the last view's). */
+  const noCountryOverlaps = (page: Page) =>
+    expect
+      .poll(async () => (await labelCheck(page)).countryOverlaps, { timeout: 5_000 })
+      .toEqual([]);
+
   test('a past date shows its borders by itself; switched off, they stay off', async ({ page }) => {
     await openApp(page);
     const button = page.getByTestId('layers-button');
@@ -376,42 +435,34 @@ test.describe('borders of the day', () => {
   test('two countries named on one spot get one name, not two written over each other', async ({
     page,
   }) => {
-    // Jumps instead of flights: the view settles at once.
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await openApp(page);
-    type Check = {
-      names: number;
-      countries: number;
-      countryOverlaps: { name: string; with: string }[];
-    };
-    const check = () =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as { __worldlens?: { labelCheck?: () => Check } }
-          ).__worldlens?.labelCheck?.() ?? { names: 0, countries: 0, countryOverlaps: [] },
-      );
-    // The globe loads after the page: place names once it has.
-    await expect.poll(async () => (await check()).names, { timeout: 30_000 }).toBeGreaterThan(0);
+    await openForNames(page);
     // 1 January 1950 over the Solomon Islands: OpenHistoricalMap maps the British Western
     // Pacific Territories over the Protectorate, and both are named at the islands' heart.
-    await page.evaluate(
-      new Function(
-        `return (async () => {
-          const url = performance.getEntriesByType('resource').map((e) => e.name)
-            .find((n) => n.includes('/src/state/store.ts'));
-          const { useAppStore } = await import(/* @vite-ignore */ url);
-          const s = useAppStore.getState();
-          s.setQuality('HIGH');
-          s.setTime(Date.UTC(1950, 0, 1), 'day');
-          s.flyTo({ lat: -9.6, lon: 160, altitudeKm: 2500 });
-        })()`,
-      ) as () => Promise<void>,
+    await showAt(page, Date.UTC(1950, 0, 1), { lat: -9.6, lon: 160, altitudeKm: 2500 });
+    expect((await labelCheck(page)).countryOverlaps).toEqual([]);
+  });
+
+  test('neighbours’ names do not run into each other on a wide view', async ({ page }) => {
+    await openForNames(page);
+    // The day of Waterloo over Europe: the United Kingdom's name ran into the Netherlands',
+    // Oldenburg's into Hanover's, Hesse's into Saxony's, the Papal States' into Tuscany's.
+    await showAt(page, Date.UTC(1815, 5, 18), { lat: 48, lon: 9, altitudeKm: 3200 });
+    await noCountryOverlaps(page);
+    // The name with more land stands, whatever its bbox (the Netherlands' runs to Aruba).
+    expect((await labelCheck(page)).countryNames).toContain(
+      'United Kingdom of Great Britain and Ireland',
     );
-    await expect
-      .poll(async () => (await check()).countries, { timeout: 30_000 })
-      .toBeGreaterThan(0);
-    expect((await check()).countryOverlaps).toEqual([]);
+  });
+
+  test('New Spain is named on Mexico in 1800, not over Comancheria', async ({ page }) => {
+    await openForNames(page);
+    // Its mainland part then ran to Louisiana, and the heart of it was in Comancheria, which
+    // OpenHistoricalMap maps over it: the two names were written over each other there.
+    await showAt(page, Date.UTC(1800, 0, 1), { lat: 30, lon: -100, altitudeKm: 7000 });
+    await noCountryOverlaps(page);
+    const { countryNames } = await labelCheck(page);
+    expect(countryNames).toContain('Viceroyalty of New Spain');
+    expect(countryNames).toContain('Comancheria');
   });
 
   test.describe('phones', () => {
@@ -429,6 +480,17 @@ test.describe('borders of the day', () => {
       await page.getByTestId('layers-button').click();
       await expect(page.getByTestId('layers-panel')).toBeVisible();
       await expect(page.getByTestId('layer-borders')).toBeChecked();
+    });
+
+    test('neighbours’ names do not run into each other on a narrow screen', async ({ page }) => {
+      await openForNames(page);
+      // Long names on a narrow screen: the United Kingdom's ran into the Netherlands' on the
+      // day the Berlin Wall fell, and half of western Europe's on the day of Waterloo.
+      await showAt(page, Date.UTC(1815, 5, 18), { lat: 48, lon: 9, altitudeKm: 3200 });
+      await noCountryOverlaps(page);
+      await showAt(page, Date.UTC(1989, 10, 9), { lat: 50.5, lon: 2, altitudeKm: 3500 });
+      await noCountryOverlaps(page);
+      expect((await labelCheck(page)).countryNames).toContain('United Kingdom');
     });
   });
 });

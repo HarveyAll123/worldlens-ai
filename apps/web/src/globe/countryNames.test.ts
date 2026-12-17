@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { countryNames, SAME_SPOT_KM } from './countryNames';
+import {
+  claimOrder,
+  countryNames,
+  giveWay,
+  NAME_LEAVE,
+  NAME_RETURN,
+  SAME_SPOT_KM,
+} from './countryNames';
 import { activeOn, parseOhmIndex, polityLabels } from './ohm';
 
 const at = (name: string, lon: number, lat: number, area: number) => ({ name, lon, lat, area });
@@ -70,6 +77,64 @@ describe('country names', () => {
   });
 });
 
+describe('country names on screen', () => {
+  const box = (x: number, y: number, width = 100) => ({ x, y, width, height: 18 });
+  const shown = (...boxes: ReturnType<typeof box>[]) =>
+    boxes.map((b) => ({ box: b, covered: false }));
+  const written = (list: Array<{ covered: boolean }>) => list.map((n) => !n.covered);
+
+  it('writes a name that would run into a larger country’s, written first, no more', () => {
+    // A phone over western Europe: "United Kingdom" (larger, first) and "Kingdom of the
+    // Netherlands" on one line, 500 km apart — their boxes overlap.
+    const list = shown(box(100, 300, 110), box(190, 302, 170), box(100, 400));
+    giveWay(list, []);
+    expect(written(list)).toEqual([true, false, true]);
+    // A name that gave way does not stop a later one: only written names do.
+    const chain = shown(box(0, 0), box(90, 0), box(185, 0));
+    giveWay(chain, []);
+    expect(written(chain)).toEqual([true, false, true]);
+  });
+
+  it('lets the name with more land claim its place first, whatever its bbox', () => {
+    // The Kingdom of the Netherlands' bbox runs to Aruba, thirty times the United Kingdom's.
+    const uk = { ...at('United Kingdom', -2, 54, 110), land: 240_000 };
+    const nl = { ...at('Kingdom of the Netherlands', 5.5, 52.5, 3247), land: 36_000 };
+    const named = countryNames([uk, nl], 5);
+    expect(names(named)).toEqual(['Kingdom of the Netherlands', 'United Kingdom']);
+    expect(names(claimOrder(named))).toEqual(['United Kingdom', 'Kingdom of the Netherlands']);
+    // Modern borders give no land: their order, by each part's own area, stands.
+    expect(names(claimOrder([at('A', 0, 0, 9), at('B', 5, 5, 3)]))).toEqual(['A', 'B']);
+    // Islands too small for the land data (0) come after any land, before a name without one.
+    const isles = { ...at('Isles', 0, 0, 50), land: 0 };
+    expect(names(claimOrder([at('Old', 9, 9, 99), isles, uk]))).toEqual([
+      'United Kingdom',
+      'Isles',
+      'Old',
+    ]);
+  });
+
+  it('gives way to events’ markers and titles before anything else', () => {
+    const list = shown(box(0, 0), box(300, 0));
+    giveWay(list, [box(20, 5, 10)]);
+    expect(written(list)).toEqual([false, true]);
+  });
+
+  it('needs more room to come back than to stay, so it does not flicker', () => {
+    // 3 px apart: one written stays (it leaves within NAME_LEAVE), one that gave way stays
+    // away until NAME_RETURN px are free.
+    const gap = NAME_LEAVE + 2;
+    expect(gap).toBeLessThan(NAME_RETURN);
+    const stays = [{ box: box(0, 0), covered: false }];
+    giveWay(stays, [box(100 + gap, 0)]);
+    expect(stays[0]!.covered).toBe(false);
+    const away = [{ box: box(0, 0), covered: true }];
+    giveWay(away, [box(100 + gap, 0)]);
+    expect(away[0]!.covered).toBe(true);
+    giveWay(away, [box(100 + NAME_RETURN + 1, 0)]);
+    expect(away[0]!.covered).toBe(false);
+  });
+});
+
 describe('country names on the bundled OpenHistoricalMap borders', () => {
   const file = path.resolve(__dirname, '../../public/data/ohm/polities.json');
   const index = parseOhmIndex(JSON.parse(readFileSync(file, 'utf8')));
@@ -88,6 +153,19 @@ describe('country names on the bundled OpenHistoricalMap borders', () => {
       const on = written(day);
       expect(on.has(kept), `${kept} on ${day}`).toBe(true);
       expect(on.has(left), `${left} on ${day}`).toBe(false);
+    }
+  });
+
+  it('lets the United Kingdom’s name stand before the Netherlands’, whose bbox runs to Aruba', () => {
+    // Where the two run into each other on screen (a phone over western Europe), the
+    // Netherlands' name gives way.
+    for (const day of ['1912-07-01', '1941-07-01', '1950-07-01', '1989-11-09']) {
+      const order = names(
+        claimOrder(countryNames(polityLabels(activeOn(index.polities, day)), 1000)),
+      );
+      const uk = order.findIndex((n) => n.startsWith('United Kingdom'));
+      expect(uk, day).toBeGreaterThanOrEqual(0);
+      expect(uk, day).toBeLessThan(order.indexOf('Kingdom of the Netherlands'));
     }
   });
 });
