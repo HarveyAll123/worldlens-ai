@@ -343,7 +343,39 @@ interface Lexicon {
   countries: Map<string, string>;
   places: Map<string, PlaceEntry>;
   regions: Map<string, RegionEntry>;
+  /** Countries the bundled borders leave out, by name (see unbundledCountries). */
+  unbundled: Map<string, string>;
   maxN: number;
+}
+
+/** Shorter names for those countries: GDELT's and the news's. */
+const UNBUNDLED_NAMES: Record<string, string[]> = {
+  'Federated States of Micronesia': ['Micronesia'],
+  'Svalbard and Jan Mayen Islands': ['Svalbard'],
+  'Sao Tome and Principe': ['Sao Tome'],
+  'Saint Vincent and the Grenadines': ['Saint Vincent', 'St Vincent'],
+  'Saint Kitts and Nevis': ['Saint Kitts', 'St Kitts'],
+  'Saint Lucia': ['St Lucia'],
+  'Cape Verde': ['Cabo Verde'],
+  'Macau S.A.R': ['Macau', 'Macao'],
+  'Hong Kong S.A.R.': ['Hong Kong'],
+  'Turks and Caicos Islands': ['Turks and Caicos'],
+};
+
+/**
+ * Countries and territories the bundled borders (Natural Earth's 110m) leave out, by the names
+ * their places in the gazetteer give (Samoa, Tonga, the Maldives, Bahrain, Malta): a text that
+ * names one is somewhere the gazetteer cannot place, not in the country of an agency it cites
+ * ("Magnitude 6.4 quake hits Samoa, US Geological Survey says").
+ */
+function unbundledCountries(): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const p of PLACES) {
+    if (!p.country || countryByIso3(p.iso3)) continue;
+    for (const n of [p.country, ...(UNBUNDLED_NAMES[p.country] ?? [])])
+      out.set(normalizeName(n), p.iso3);
+  }
+  return out;
 }
 
 let lexicon: Lexicon | null = null;
@@ -370,7 +402,7 @@ function buildLexicon(): Lexicon {
     regions.set(normalizeName(r.name), r);
     for (const a of r.aliases) if (a.length > 3) regions.set(normalizeName(a), r);
   }
-  return { countries, places, regions, maxN: 4 };
+  return { countries, places, regions, unbundled: unbundledCountries(), maxN: 4 };
 }
 
 export function extractEntities(text: string): Entities {
@@ -416,6 +448,8 @@ export function extractEntities(text: string): Entities {
   const push = <T>(arr: T[], v: T) => {
     if (!arr.includes(v)) arr.push(v);
   };
+  // Whether it names a country the bundled borders leave out (unbundledCountries).
+  let unbundled = false;
   // "Jim Jordan", "Nancy Pelosi": a first name, a space and a capitalised word are a person
   // (not "George Town": that word ends a place's name).
   const capital = (w: string) => /^[A-Z]/.test(w);
@@ -451,7 +485,9 @@ export function extractEntities(text: string): Entities {
               ? 'org'
               : place
                 ? 'place'
-                : null;
+                : lexicon.unbundled.has(phrase)
+                  ? 'unbundled'
+                  : null;
       if (!kind) continue;
       const last = i + n - 1;
       const next = words[last + 1];
@@ -481,6 +517,7 @@ export function extractEntities(text: string): Entities {
       else if (kind === 'country') push(out.countries, country!);
       else if (kind === 'demonym') push(out.demonyms, demonym!);
       else if (kind === 'org') push(out.organizations, org!);
+      else if (kind === 'unbundled') unbundled = true;
       else push(out.places, place!);
       for (let j = i; j <= last; j++) used[j] = true;
     }
@@ -488,8 +525,14 @@ export function extractEntities(text: string): Entities {
   // The country or place an agency is named after, when the text does not name it too, is where
   // the text is only if nothing else places it (withHints in locate.ts). A text that names no
   // other country, place or region keeps the agency's country as one it names: "Japan
-  // Meteorological Agency warns of record heat" is news from Japan.
-  const located = out.countries.length + out.places.length + out.regions.length > 0;
+  // Meteorological Agency warns of record heat" is news from Japan. One that names a country
+  // the borders leave out, or another country's people, is elsewhere: "Japanese volcano
+  // Sakurajima erupts, US Geological Survey says" is no news from the United States.
+  const agencies = new Set(inAgencies.map((p) => lexicon!.countries.get(p) ?? DEMONYMS[p]));
+  const located =
+    out.countries.length + out.places.length + out.regions.length > 0 ||
+    unbundled ||
+    out.demonyms.some((d) => !agencies.has(d));
   const namedCountries = new Set([...out.countries, ...out.demonyms]);
   for (const place of inAgencies) {
     const country = lexicon.countries.get(place);

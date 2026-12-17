@@ -123,7 +123,8 @@ export function hintCandidates(
  * agency is named after ("Japan Meteorological Agency") is one only when no other candidate
  * places the text (entities.ts): "Magnitude 6.0 earthquake strikes off Japan, US Geological
  * Survey says" is no news from the United States, "Japan Meteorological Agency issues tsunami
- * advisory after quake off Kamchatka" none from Japan.
+ * advisory after quake off Kamchatka" none from Japan. Nor is it when GDELT places the text in a
+ * country the bundled borders leave out (Samoa, Tonga): then it is nowhere the globe can show.
  */
 export function withHints(
   hints: PlaceHint[] | undefined,
@@ -148,7 +149,8 @@ export function withHints(
     (l.precision === 'country' && headline.agencyCountries.includes(l.countryCode ?? '')) ||
     headline.agencyPlaces.includes(normalizeName(l.name.split(',')[0]!));
   const elsewhere = all.filter((c) => !agency(c));
-  return elsewhere.length > 0 ? elsewhere : all;
+  const unbundled = usable.some((h) => h.precision === 'country' && !countryNear(h.lat, h.lon));
+  return elsewhere.length > 0 || unbundled ? elsewhere : all;
 }
 
 export function locationCandidates(e: Entities): LocationCandidate[] {
