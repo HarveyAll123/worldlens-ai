@@ -25,6 +25,7 @@ import {
   tracePinDot,
   widthOnScreen,
 } from './cityMark';
+import { countryNames, LABEL_MIN_AREA } from './countryNames';
 import { COLORS, fillColor } from './styles';
 import type { OverlayFrame } from './TextOverlay';
 import { paintSprite, textStyle, type TextSprites } from './textSprites';
@@ -266,9 +267,6 @@ function ringArea(ring: Ring): number {
   return Math.abs(a / 2);
 }
 
-/** Parts smaller than this (degrees²) get no name. */
-const LABEL_MIN_AREA = 4;
-
 /** Label points by polygon, kept while its geometry lives (sets come back on every redraw). */
 const labelPoints = new WeakMap<Ring[], LonLat>();
 
@@ -350,7 +348,7 @@ function nearness(
 
 /** Names this far outside the frame are still drawn (their text may reach into it), CSS px. */
 const NAME_MARGIN = 200;
-const inFrame = (w: Cesium.Cartesian2, f: OverlayFrame) =>
+const inFrame = (w: Cesium.Cartesian2, f: { width: number; height: number }) =>
   w.x > -NAME_MARGIN &&
   w.x < f.width + NAME_MARGIN &&
   w.y > -NAME_MARGIN &&
@@ -517,26 +515,38 @@ export class BordersLayer {
     return out;
   }
 
+  /**
+   * The names written on screen as last painted, and where (labelCheck): not behind the globe,
+   * faded out or given way to an event.
+   */
+  drawnNames(): Array<Box & { text: string }> {
+    const out: Array<Box & { text: string }> = [];
+    const canvas = this.scene.canvas;
+    const frame = { width: canvas.clientWidth, height: canvas.clientHeight };
+    for (const n of this.names) {
+      if (n.covered || nearness(this.scene, n.position, COUNTRY_NEAR, COUNTRY_FAR) < 0.02) continue;
+      const w = onScreen(this.scene, n.position);
+      if (w && inFrame(w, frame)) out.push({ text: n.text, ...this.box(n.text, w) });
+    }
+    return out;
+  }
+
   /** A name's box for a point on screen: centred on it, standing on it. */
   private box(text: string, w: Cesium.Cartesian2): Box {
     const width = this.sprites.measure(text, COUNTRY_STYLE) + 8;
     return { x: w.x - width / 2, y: w.y - 10, width, height: 18 };
   }
 
-  /** Replace only the names (cheap; lines and fills are untouched). */
+  /**
+   * Replace only the names (cheap; lines and fills are untouched): one per country and one per
+   * spot, the largest countries first (countryNames).
+   */
   setLabels(candidates: BorderLabel[], budget: number): void {
-    this.names = [];
-    const seen = new Set<string>();
-    for (const c of [...candidates].sort((a, b) => b.area - a.area)) {
-      if (this.names.length >= budget) break;
-      if (seen.has(c.name) || c.area < LABEL_MIN_AREA) continue;
-      seen.add(c.name);
-      this.names.push({
-        text: c.name,
-        position: Cesium.Cartesian3.fromDegrees(c.lon, c.lat),
-        covered: false,
-      });
-    }
+    this.names = countryNames(candidates, budget).map((c) => ({
+      text: c.name,
+      position: Cesium.Cartesian3.fromDegrees(c.lon, c.lat),
+      covered: false,
+    }));
     this.stats = { ...this.stats, labels: this.names.length };
     this.scene.requestRender();
   }
