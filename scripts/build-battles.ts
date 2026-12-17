@@ -595,9 +595,9 @@ export const DATE_OVERRIDES: Record<
   },
   // Al-Shifa Hospital siege
   Q123422121: {
-    start: '2024-03-18',
-    end: '2024-04-01',
-    why: "two sieges, 11–24 November 2023 and 18 March – 1 April 2024. A record has one span, and Wikidata's November 2023 – 1 April 2024 would list it on the months between, so it keeps the second, which Wikidata gives to the day.",
+    start: '2023-11-11',
+    end: '2023-11-24',
+    why: "two sieges, 11–24 November 2023, the one the article and Wikidata's description begin with, and a raid of 18 March – 1 April 2024. A record has one span, and Wikidata's November 2023 – 1 April 2024 would list it on the months between, so it keeps the first.",
   },
   // Velyka Novosilka offensive
   Q113686825: {
