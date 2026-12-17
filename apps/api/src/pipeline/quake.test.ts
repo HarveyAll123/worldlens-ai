@@ -72,69 +72,125 @@ describe('the magnitude a headline gives its earthquake', () => {
   });
 });
 
-const MEXICO = { lat: 23.92, lon: -102.29, precision: 'country' as const };
-const MEXICO_CITY = { lat: 19.44, lon: -99.13, precision: 'city' as const };
-const GUATEMALA = { lat: 14.98, lon: -90.5, precision: 'country' as const };
-const ALASKA = { lat: 61.39, lon: -152.27, precision: 'region' as const };
-const ATTU = { lat: 52.94, lon: 173.24, precision: 'city' as const };
+/** Places as stories are placed: a point, how precise, the country (ISO3). */
+const at = (lat: number, lon: number, precision: 'country' | 'region' | 'city', cc: string) => ({
+  lat,
+  lon,
+  precision,
+  countryCode: cc,
+});
+const MEXICO = at(23.92, -102.29, 'country', 'MEX');
+const MEXICO_CITY = at(19.44, -99.13, 'city', 'MEX');
+const CHIAPAS = at(16.5, -91.75, 'city', 'MEX');
+const GUATEMALA = at(14.98, -90.5, 'country', 'GTM');
+const ALASKA = at(61.39, -152.27, 'region', 'USA');
+/** The gazetteer puts Attu, west of the antimeridian, in Russia. */
+const ATTU = at(52.94, 173.24, 'city', 'RUS');
+const ADAK = at(51.88, -176.66, 'city', 'USA');
+const FERNDALE = at(40.58, -124.26, 'city', 'USA');
+const CALIFORNIA = at(36.17, -119.75, 'region', 'USA');
+const JAPAN = at(36.14, 138.44, 'country', 'JPN');
 
-/** A report of a quake: one magnitude (tenths), when, where, the countries it names. */
-function report(
-  magnitude: number,
-  hoursAfter: number,
-  location: QuakeReport['location'],
-  countries: string[] = [],
-): QuakeReport {
+/** A report of a quake: one magnitude (tenths), when, where. */
+function report(magnitude: number, hoursAfter: number, location: QuakeReport['location']) {
   return {
     magnitudes: [magnitude],
-    countries: new Set(countries),
     location,
     startMs: T + hoursAfter * HOUR,
     endMs: T + hoursAfter * HOUR,
-  };
+  } satisfies QuakeReport;
 }
 
 describe('two reports of the same earthquake', () => {
-  const mexico = report(68, 0, MEXICO, ['MEX']);
+  const mexico = report(68, 0, MEXICO);
 
-  it('a big quake: the same magnitude within three days, in a country both name or nearby', () => {
-    expect(sameQuake(mexico, report(68, 50, MEXICO_CITY, ['MEX']))).toBe(true);
-    // Placed in Guatemala ("tremors felt in Guatemala"), but naming Mexico.
-    expect(sameQuake(mexico, report(68, 2, GUATEMALA, ['GTM', 'MEX']))).toBe(true);
-    // An M7.4 off Alaska that a gazetteer put on Attu, in Russia: 2,500 km off, within 3,000.
-    expect(sameQuake(report(74, 0, ALASKA, ['USA']), report(74, 5, ATTU, ['RUS']))).toBe(true);
+  it('a big quake: the same magnitude within three days, placed in one country or nearby', () => {
+    expect(sameQuake(mexico, report(68, 50, MEXICO_CITY))).toBe(true);
+    expect(sameQuake(mexico, report(68, 2, CHIAPAS))).toBe(true);
+    // 850 km apart, both placed in towns.
+    expect(sameQuake(report(68, 0, CHIAPAS), report(68, 1, MEXICO_CITY))).toBe(true);
+    // An M7.4 off Alaska that a gazetteer put on Attu, in Russia: 2,250 km off, within 3,000.
+    expect(sameQuake(report(74, 0, ALASKA), report(74, 5, ATTU))).toBe(true);
     // First reports a tenth off: USGS's M7.5 became M7.4.
-    expect(sameQuake(report(75, 0, ALASKA, ['USA']), report(74, 3, ALASKA, ['USA']))).toBe(true);
+    expect(sameQuake(report(75, 0, ALASKA), report(74, 3, ALASKA))).toBe(true);
   });
 
-  it('another magnitude, three days later or another country far away is another quake', () => {
-    expect(sameQuake(mexico, report(52, 1, MEXICO, ['MEX']))).toBe(false);
-    expect(sameQuake(mexico, report(66, 1, MEXICO, ['MEX']))).toBe(false);
-    expect(sameQuake(mexico, report(68, 80, MEXICO, ['MEX']))).toBe(false);
-    const kamchatka = report(62, 0, { lat: 56, lon: 160, precision: 'region' }, ['RUS']);
-    const hokkaido = report(62, 3, { lat: 43.06, lon: 141.35, precision: 'city' }, ['JPN']);
+  it('agencies and first estimates of a big quake differ: then their words decide', () => {
+    const taiwan = at(23.65, 120.87, 'country', 'TWN');
+    // Taiwan 2024: 7.4 by USGS, 7.2 by Taiwan's weather agency.
+    expect(sameQuake(report(74, 0, taiwan), report(72, 1, taiwan))).toBeNull();
+    // Kamchatka 2025: 8.0 at first, then 8.7 and 8.8.
+    const kamchatka = at(56, 160, 'region', 'RUS');
+    expect(sameQuake(report(80, 0, kamchatka), report(88, 2, kamchatka))).toBeNull();
+    // Papua New Guinea: GFZ's 6.2 and USGS's 6.0.
+    const png = at(-5.7, 143.91, 'country', 'PNG');
+    const kokopo = at(-4.34, 152.26, 'city', 'PNG');
+    expect(sameQuake(report(62, 0, png), report(60, 1, kokopo))).toBeNull();
+    // Myanmar 2025 (7.7, 7.9), Morocco 2023 (6.8, 7.0), Nepal 2015 (7.8, CENC's 8.1).
+    const myanmar = at(21.0, 96.0, 'country', 'MMR');
+    expect(sameQuake(report(77, 0, myanmar), report(79, 1, myanmar))).toBeNull();
+    const morocco = at(31.0, -7.0, 'country', 'MAR');
+    expect(sameQuake(report(68, 0, morocco), report(70, 1, morocco))).toBeNull();
+    const nepal = at(28.3, 83.64, 'country', 'NPL');
+    expect(sameQuake(report(78, 0, nepal), report(81, 1, nepal))).toBeNull();
+    // Tōhoku 2011: first 7.9, then 9.0.
+    expect(sameQuake(report(79, 0, JAPAN), report(90, 3, JAPAN))).toBeNull();
+    expect(sameQuake(mexico, report(66, 1, MEXICO))).toBeNull();
+  });
+
+  it('a story with a few magnitudes takes a report that matches any of them', () => {
+    // A story that took a 6.8 and a 6.7 still takes a 6.9, as it would have alone.
+    const story = { ...report(68, 0, MEXICO), magnitudes: [67, 68] };
+    expect(sameQuake(report(69, 1, CHIAPAS), report(68, 0, MEXICO))).toBe(true);
+    expect(sameQuake(report(69, 1, CHIAPAS), story)).toBe(true);
+    expect(sameQuake(story, report(69, 1, CHIAPAS))).toBe(true);
+  });
+
+  it('another magnitude, three days later or placed far away is another quake', () => {
+    expect(sameQuake(mexico, report(52, 1, MEXICO))).toBe(false);
+    expect(sameQuake(mexico, report(62, 1, MEXICO))).toBe(false);
+    // Nepal 2015's M6.6 aftershock, 34 minutes after the M7.8.
+    const nepal = at(28.3, 83.64, 'country', 'NPL');
+    expect(sameQuake(report(78, 0, nepal), report(66, 0.6, nepal))).toBe(false);
+    expect(sameQuake(mexico, report(68, 80, MEXICO))).toBe(false);
+    const kamchatka = report(62, 0, at(56, 160, 'region', 'RUS'));
+    const hokkaido = report(62, 3, at(43.06, 141.35, 'city', 'JPN'));
     expect(sameQuake(kamchatka, hokkaido)).toBe(false);
+    // Off California, then off Japan 30 hours later: Reuters' "…, US Geological Survey says"
+    // is no report from the United States (locate.ts places it in Japan).
+    expect(sameQuake(report(61, 0, FERNDALE), report(60, 30, JAPAN))).toBe(false);
+    expect(sameQuake(report(61, 0, CALIFORNIA), report(60, 30, JAPAN))).toBe(false);
+    // Alaska and California, both in the United States, 3,000 km and more apart.
+    expect(sameQuake(report(61, 0, FERNDALE), report(61, 20, ALASKA))).toBe(false);
+    expect(sameQuake(report(61, 0, CALIFORNIA), report(61, 20, ALASKA))).toBe(false);
+    expect(sameQuake(mexico, report(68, 1, JAPAN))).toBe(false);
+  });
+
+  it('cannot tell a report placed only by a country next door, or in a wide region', () => {
+    // Mexico's label point is 1,600 km from Guatemala's, but Mexico reaches Guatemala.
+    expect(sameQuake(mexico, report(68, 2, GUATEMALA))).toBeNull();
+    // Alaska's point is 1,900 km from Adak, on its Aleutians.
+    expect(sameQuake(report(61, 0, ALASKA), report(61, 1, ADAK))).toBeNull();
   });
 
   it('a small quake: the very magnitude, within 12 hours and close by', () => {
-    const coyuca = report(40, 0, { lat: 18.33, lon: -100.7, precision: 'city' }, ['MEX']);
-    const marquelia = report(40, 2, { lat: 16.58, lon: -98.82, precision: 'city' }, ['MEX']);
+    const COYUCA = at(18.33, -100.7, 'city', 'MEX');
+    const coyuca = report(40, 0, COYUCA);
+    const marquelia = report(40, 2, at(16.58, -98.82, 'city', 'MEX'));
     expect(sameQuake(coyuca, marquelia)).toBe(false); // 280 km apart
-    expect(sameQuake(coyuca, report(40, 3, { ...coyuca.location!, lat: 18.4 }))).toBe(true);
+    expect(sameQuake(coyuca, report(40, 3, { ...COYUCA, lat: 18.4 }))).toBe(true);
     expect(sameQuake(coyuca, report(40, 20, coyuca.location))).toBe(false);
     expect(sameQuake(coyuca, report(41, 1, coyuca.location))).toBe(false);
     // Placed only by its country: the same country counts from magnitude 5; below, can't tell.
-    expect(sameQuake(report(50, 0, MEXICO, ['MEX']), report(50, 1, MEXICO, ['MEX']))).toBe(true);
-    expect(sameQuake(report(40, 0, MEXICO, ['MEX']), report(40, 1, MEXICO, ['MEX']))).toBeNull();
-    expect(sameQuake(report(50, 0, MEXICO, ['MEX']), report(50, 1, GUATEMALA, ['GTM']))).toBe(
-      false,
-    );
+    expect(sameQuake(report(50, 0, MEXICO), report(50, 1, MEXICO))).toBe(true);
+    expect(sameQuake(report(40, 0, MEXICO), report(40, 1, MEXICO))).toBeNull();
+    expect(sameQuake(report(50, 0, MEXICO), report(50, 1, GUATEMALA))).toBe(false);
   });
 
   it('cannot tell without a place, but for a great quake', () => {
     expect(sameQuake(report(52, 0, null), report(52, 1, null))).toBeNull();
-    expect(sameQuake(report(64, 0, MEXICO_CITY, ['MEX']), report(64, 1, null))).toBeNull();
-    expect(sameQuake(report(74, 0, ALASKA, ['USA']), report(74, 1, null))).toBe(true);
+    expect(sameQuake(report(64, 0, MEXICO_CITY), report(64, 1, null))).toBeNull();
+    expect(sameQuake(report(74, 0, ALASKA), report(74, 1, null))).toBe(true);
   });
 });
 

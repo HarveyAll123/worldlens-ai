@@ -250,3 +250,17 @@ export function resolveLocation(candidateSets: LocationCandidate[][]): EventLoca
   );
   return { ...best.c.location, confidence: Math.round(confidence * 100) / 100 };
 }
+
+/**
+ * The country a place's stored name ends with, when that country's box holds the place:
+ * "Chiapas, Mexico" → MEX. Stories stored before hintCountry carry the box lookup's country
+ * (Guatemala there). Not "Atlanta, Georgia": the country Georgia's box is far away.
+ */
+export function countryInName(name: string | undefined, lat: number, lon: number): string | null {
+  const parts = (name ?? '').split(',');
+  if (parts.length < 2) return null;
+  const c = findCountry(parts[parts.length - 1]!);
+  if (!c) return null;
+  const [w, s, e, n] = c.bbox;
+  return lat >= s && lat <= n && lon >= w && lon <= e ? c.iso3 : null;
+}
