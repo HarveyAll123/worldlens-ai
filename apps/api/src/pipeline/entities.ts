@@ -29,6 +29,14 @@ export interface Entities {
   notPlaces: string[];
   /** ISO3 codes of the countries among those ("Jim Jordan" → JOR, "Iran-linked" → IRN). */
   notCountries: string[];
+  /**
+   * Countries (ISO3) and other places (normalised) only an agency's name gives: "Japan" in
+   * "Japan Meteorological Agency", "Alaska" in "Alaska Tsunami Warning Center". They place the
+   * text only when nothing else does (withHints in locate.ts); a country among them is in
+   * `countries` too when the text names no other country, place or region.
+   */
+  agencyCountries: string[];
+  agencyPlaces: string[];
 }
 
 const DEMONYMS: Record<string, string> = {
@@ -302,18 +310,19 @@ const WHO_NOT_WHERE = new Set([
 ]);
 
 /**
- * Agencies that measure earthquakes or warn of tsunamis, with the country or place in their
- * names ('*'): who reported a quake, not where it struck. Reuters' "Magnitude 6.0 earthquake
- * strikes off Japan, US Geological Survey says" happened in Japan, and the Japan Meteorological
- * Agency warns of tsunamis from quakes off Kamchatka. No organisation either: reports of two
+ * Agencies that measure earthquakes, warn of tsunamis or forecast the weather, with the country
+ * or place in their names ('*'): who reported a quake, not where it struck. Reuters' "Magnitude
+ * 6.0 earthquake strikes off Japan, US Geological Survey says" happened in Japan, and the Japan
+ * Meteorological Agency warns of tsunamis from quakes off Kamchatka. Yet their own country is
+ * where most of their news is ("Japan Meteorological Agency warns of record heat", "US
+ * Geological Survey adds copper to critical minerals list"): it places a text that names no
+ * other place (extractEntities, withHints in locate.ts). No organisation either: reports of two
  * quakes that cite one agency have nothing in common.
  */
 const AGENCIES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['* geological survey', ['us', 'u s', 'united states', 'british']],
-  [
-    '* tsunami warning center',
-    ['us', 'u s', 'united states', 'us national', 'national', 'pacific', 'alaska'],
-  ],
+  ['* national tsunami warning center', ['us', 'u s']],
+  ['* tsunami warning center', ['us', 'u s', 'united states', 'national', 'pacific', 'alaska']],
   ['* warning center', ['us', 'u s']],
   ['* research center for geosciences', ['german']],
   ['* seismological center', ['european mediterranean', 'euro mediterranean']],
@@ -381,7 +390,7 @@ export function extractEntities(text: string): Entities {
   const words = original.map((w) => w.toLowerCase());
   const used = new Array<boolean>(words.length).fill(false);
   // Agencies first: their words name no place ("US Geological Survey", "centre" or "center").
-  const agencyPlaces: string[] = [];
+  const inAgencies: string[] = [];
   for (const { words: name, place } of AGENCY_NAMES)
     for (let i = 0; i + name.length <= words.length; i++)
       if (
@@ -390,7 +399,7 @@ export function extractEntities(text: string): Entities {
         )
       ) {
         for (let j = 0; j < name.length; j++) used[i + j] = true;
-        agencyPlaces.push(place);
+        inAgencies.push(place);
       }
   const agency = [...used];
   const out: Entities = {
@@ -401,6 +410,8 @@ export function extractEntities(text: string): Entities {
     organizations: [],
     notPlaces: [],
     notCountries: [],
+    agencyCountries: [],
+    agencyPlaces: [],
   };
   const push = <T>(arr: T[], v: T) => {
     if (!arr.includes(v)) arr.push(v);
@@ -474,14 +485,21 @@ export function extractEntities(text: string): Entities {
       for (let j = i; j <= last; j++) used[j] = true;
     }
   }
-  // A place an agency is named after is not where the quake was, unless the headline also names
-  // it: then hints GDELT made of it ("Japan", "Alaska, United States") are dropped (locate.ts).
-  for (const place of agencyPlaces) {
-    const iso3 = lexicon.countries.get(place) ?? DEMONYMS[place];
-    if (iso3) {
-      if (!out.countries.includes(iso3) && !out.demonyms.includes(iso3))
-        push(out.notCountries, iso3);
-    } else if (!named(words, agency, place)) push(out.notPlaces, normalizeName(place));
+  // The country or place an agency is named after, when the text does not name it too, is where
+  // the text is only if nothing else places it (withHints in locate.ts). A text that names no
+  // other country, place or region keeps the agency's country as one it names: "Japan
+  // Meteorological Agency warns of record heat" is news from Japan.
+  const located = out.countries.length + out.places.length + out.regions.length > 0;
+  const namedCountries = new Set([...out.countries, ...out.demonyms]);
+  for (const place of inAgencies) {
+    const country = lexicon.countries.get(place);
+    const iso3 = country ?? DEMONYMS[place];
+    if (!iso3) {
+      if (!named(words, agency, place)) push(out.agencyPlaces, normalizeName(place));
+      continue;
+    }
+    if (!namedCountries.has(iso3)) push(out.agencyCountries, iso3);
+    if (!located) push(country ? out.countries : out.demonyms, iso3);
   }
   return out;
 }
