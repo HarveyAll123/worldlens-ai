@@ -15,8 +15,9 @@
  * Land: OpenHistoricalMap draws many states out to sea — territorial waters, and for some a
  * 200-mile claim (Ecuador 1966–2012 around the Galápagos, Chile 1952–1986) — so the parts are
  * ranked by the land in them and the point is kept on land, by Natural Earth's countries
- * (`Land`). Islands too small for that data are ranked by area. Land in Antarctica ranks after
- * land anywhere else: no state's home is there (Madagascar's Adélie Land).
+ * (`Land`). Islands too small for that data are ranked by area, which is mostly their waters.
+ * Land in Antarctica ranks after land anywhere else: no state's home is there (Madagascar's
+ * Adélie Land).
  *
  * Which part: the state's home. For most that is its largest part, but not for an empire whose
  * colonies were part of the state itself: the Netherlands with Suriname, France with Algeria,
@@ -25,7 +26,10 @@
  * lies in. Each version labels its largest part holding an offer kept (nearly) as long as the
  * best one it holds, so a colony held for a while does not take the name from the land the
  * state kept throughout, while a part held about as long does not outweigh a much larger one.
- * A few states that rule gets wrong are labelled on the part holding their seat (`HOME_AT`).
+ * A few states that rule gets wrong are labelled on the part holding their seat (`HOME_AT`),
+ * and so is a territory made only of islands too small for the land data, whose largest waters
+ * are often around a far atoll: the part holding its capital (Wikidata's, in flags.json, found
+ * among Natural Earth's place names: `seatsFrom`), the Cook Islands on Rarotonga.
  *
  * Last, the point must pass the app's own inside test (polityAt: bbox, then crossings of the
  * ways); where the ways read differently from the rings made of them, the nearest point that
@@ -377,6 +381,8 @@ export interface LabelledPolity {
   ways: number[];
   /** [west, south, east, north] as polities.json has it: the app looks no further (polityAt). */
   bbox: [number, number, number, number];
+  /** Places named like its capital (`seatsFrom`); only one inside it counts. */
+  seats?: LonLat[];
 }
 
 /**
@@ -457,10 +463,9 @@ export function polityLabelPoints(
     for (const i of members) {
       const own = parts[i]!;
       if (own.length < 2) continue;
-      const hint = HOME_AT[polities[i]!.name];
-      const hinted = hint ? partAt(own, hint) : -1;
-      if (hinted >= 0) {
-        home[i] = hinted;
+      const seat = seatPart(polities[i]!, own);
+      if (seat >= 0) {
+        home[i] = seat;
         continue;
       }
       const held = offers.map((o) => ({ k: partAt(own, o.at), held: o.held }));
@@ -515,6 +520,65 @@ function boxOfWays(ways: number[], coarse: number[][]): { box: Box } {
 const HOME_SHARE = 0.9;
 
 /**
+ * The part holding a polity's seat, or -1: the point HOME_AT sets for its name, else for a
+ * polity of islands too small for the land data its capital. Such parts are ranked by area,
+ * which is mostly their territorial waters, so an atoll with a wide lagoon, or a chain of
+ * islets whose waters join, outranked the island the territory was ruled from: the Cook
+ * Islands were named on Penrhyn, 1,371 km from Avarua, the Seychelles on Aldabra.
+ */
+function seatPart(p: LabelledPolity, own: Part[]): number {
+  const hint = HOME_AT[p.name];
+  const hinted = hint ? partAt(own, hint) : -1;
+  if (hinted >= 0 || own.some((part) => homeLand(part) > 0)) return hinted;
+  for (const at of p.seats ?? []) {
+    const k = partAt(own, at);
+    if (k >= 0) return k;
+  }
+  return -1;
+}
+
+/**
+ * A place's name for matching Wikidata's spelling to Natural Earth's: "St. George's" is "Saint
+ * George's", "Nukuʻalofa" is "Nuku'alofa" (no accents, marks or punctuation).
+ */
+export function placeKey(name: string): string {
+  return name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/\bst\.?\s/g, 'saint ')
+    .replace(/[^\p{L}\p{N}]|\p{Lm}/gu, '');
+}
+
+/** A row of places/names.json: id, name, lat, lon, label zoom, kind, another name. */
+export type PlaceRow = [string, string, number, number, number, string, string?];
+
+/**
+ * Where each polity was ruled from: the places named like its capitals (Wikidata P36, as
+ * flags.json has them) among Natural Earth's cities and islands (places/names.json; the
+ * capital of the Italian Islands of the Aegean is listed as Rhodes, which Natural Earth has as
+ * an island). Every place of the name is kept (Natural Earth has five cities called Victoria);
+ * a polity's own parts pick the one in them.
+ */
+export function seatsFrom(
+  capitals: Record<string, { capitals?: string[] } | undefined>,
+  places: PlaceRow[],
+): (wikidata: string | null) => LonLat[] {
+  const at = new Map<string, LonLat[]>();
+  for (const [, name, lat, lon, , kind, alt] of places) {
+    if (kind !== 'C' && kind !== 'c' && kind !== 'i') continue;
+    for (const key of new Set([name, alt ?? name].map(placeKey))) {
+      const list = at.get(key);
+      if (list) list.push([lon, lat]);
+      else at.set(key, [[lon, lat]]);
+    }
+  }
+  return (wikidata) => {
+    const names = (wikidata && capitals[wikidata]?.capitals) || [];
+    return names.flatMap((c) => at.get(placeKey(c)) ?? []);
+  };
+}
+
+/**
  * The few states the rule above labels away from their seat, with a point of the land that was
  * their home: the part holding it is labelled while the state holds it; a version without such
  * a part is left to the rule. Vichy's French State held Algeria as long as France itself;
@@ -524,7 +588,8 @@ const HOME_SHARE = 0.9;
  * Piedmont, so the rule kept the name there after the court went back to Turin. The United
  * Kingdom of Portugal, Brazil and the Algarves was ruled from Rio de Janeiro until 1821, but the
  * name stayed with Portugal alone until 1825. Saint Helena, Ascension and Tristan da Cunha has
- * a single version under that name, and Tristan da Cunha's waters are its largest part.
+ * a single version under that name, Tristan da Cunha's waters are its largest part, and the
+ * place names have no Jamestown on Saint Helena to find its capital by (seatsFrom).
  */
 const HOME_AT: Record<string, LonLat> = {
   'French State': [3.43, 46.13], // Vichy

@@ -318,6 +318,24 @@ describe('country names on the bundled snapshot', () => {
     expect(
       within(label('Saint Helena, Ascension and Tristan da Cunha', '2026-01-01'), stHelena),
     ).toBe(true);
+    // Territories of small islands on the island holding their capital, not on the atoll or
+    // chain with the widest waters (Penrhyn, Aldabra, the Amirantes, the Tuamotus …).
+    const ruledFrom: Array<[string, string, number[]]> = [
+      ['Cook Islands', '1950-01-01', [-159.9, -21.3, -159.7, -21.1]], // Rarotonga
+      ['Cook Islands', '2020-01-01', [-159.9, -21.3, -159.7, -21.1]],
+      ['Seychelles', '1976-10-01', [55.3, -4.9, 55.6, -4.5]], // Mahé
+      ['Seychelles', '2020-01-01', [55.3, -4.9, 55.9, -4.2]], // Mahé, Praslin, La Digue
+      ['Micronesia', '2020-01-01', [158.1, 6.7, 158.4, 7.1]], // Pohnpei
+      ['French Polynesia', '2020-01-01', [-149.7, -17.9, -149.1, -17.4]], // Tahiti
+      ['French Establishments in Oceania', '1930-01-01', [-149.7, -17.9, -149.1, -17.4]],
+      ['Italian Islands of the Aegean', '1930-01-01', [27.6, 35.8, 28.3, 36.5]], // Rhodes
+      ['Marshall Islands', '1980-01-01', [171, 7, 171.5, 7.3]], // Majuro
+      ['British Windward Islands', '1850-01-01', [-59.7, 13, -59.4, 13.4]], // Barbados
+      ['British Windward Islands', '1900-01-01', [-61.85, 11.95, -61.55, 12.3]], // Grenada
+      ['Saint Christopher–Nevis–Anguilla–Virgin Islands', '1820-01-01', [-62.9, 17, -62.5, 17.5]],
+    ];
+    for (const [name, day, island] of ruledFrom)
+      expect(within(label(name, day), island), `${name} ${day}`).toBe(true);
   });
 
   it('names a state on the part it was ruled from', () => {

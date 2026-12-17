@@ -3,7 +3,8 @@
  * every flag statement (P41) with its start/end qualifiers, the English Wikipedia article,
  * a short description and the capital(s).
  *
- *   pnpm data:flags          (run after pnpm data:ohm)
+ *   pnpm data:flags          (run after pnpm data:ohm; then pnpm data:ohm-labels, which names
+ *                            a territory of small islands on the island holding its capital)
  *
  * Output: apps/web/public/data/ohm/flags.json, keyed by Wikidata id. Wikidata is CC0; the flag
  * images themselves stay on Wikimedia Commons (mostly public domain) and are hotlinked with a
