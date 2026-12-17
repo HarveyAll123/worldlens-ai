@@ -178,6 +178,29 @@ describe('events', () => {
     expect(await ids('1945-08-15')).toContain('hist-division-of-korea');
     expect(await ids('1945-08-20')).not.toContain('hist-division-of-korea');
   });
+  it('lists on their days battles known to the day at one end only, or as a range of months', async () => {
+    const { json } = setup();
+    const events = async (t: string) =>
+      (
+        await json<{ events: Array<{ id: string; time: { label?: string } }> }>(
+          `/api/events?mode=historical&t=${t}&res=day&limit=500`,
+        )
+      ).body.events;
+    const ids = async (t: string) => (await events(t)).map((e) => e.id);
+    // Battle of Rabaul: from 23 January 1942 to some day of February, so on 23 January – 1
+    // February for certain; dated January – February, it was on no day. The label says what
+    // is known.
+    const rabaul = (await events('1942-01-23')).find((e) => e.id === 'wd-Q1572785');
+    expect(rabaul?.time.label).toBe('23 Jan 1942 – Feb 1942');
+    expect(await ids('1942-02-01')).toContain('wd-Q1572785');
+    expect(await ids('1942-02-02')).not.toContain('wd-Q1572785');
+    // Siege of Mostar: April 1992 as its point in time, 3 April 1992 – December 1993 as its
+    // start and end. The month alone, kept when its row came first, was on no day.
+    expect(await ids('1992-04-03')).toContain('wd-Q3724348');
+    expect(await ids('1993-06-01')).toContain('wd-Q3724348');
+    // Ice Cruise of the Baltic Fleet: March 1918 inside February – May 1918.
+    expect(await ids('1918-04-01')).toContain('wd-Q673271');
+  });
   it('marks the timeline where it lists a record (density)', async () => {
     const { json, req } = setup();
     const counts = async (res?: string) =>

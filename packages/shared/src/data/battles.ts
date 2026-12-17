@@ -29,6 +29,11 @@ type Row = [
   conflictId: string | null,
   place: string | null,
   participants: Array<[string, 'person' | 'state' | 'other']>,
+  /**
+   * Only where Wikidata knows the two ends to different precisions ("23 Jan 1942 – Feb 1942"):
+   * start and end are then the part of the battle that is certain, and this says what is known.
+   */
+  dateLabel?: string,
 ];
 
 const data = battlesJson as unknown as { generated: string; rows: Row[] };
@@ -74,6 +79,7 @@ function build(r: Row): WorldEvent {
     conflictId,
     place,
     participants,
+    dateLabel,
   ] = r;
   const summary = summaryOf(r);
   return {
@@ -89,6 +95,7 @@ function build(r: Row): WorldEvent {
       ...(end ? { end } : {}),
       precision: PRECISION[precision],
       approximate: false,
+      ...(dateLabel ? { label: dateLabel } : {}),
     },
     location: {
       name: (place ?? label).slice(0, 200),
