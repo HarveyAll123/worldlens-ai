@@ -41,7 +41,8 @@
  * report of one quake.
  */
 import { foldDiacritics, haversineKm, type EventLocation } from '@worldlens/shared';
-import { countryByIso3 } from '@worldlens/shared/geo-data';
+import { countryByIso3, resolvePlace } from '@worldlens/shared/geo-data';
+import { isUsState } from './locate';
 
 const HOUR = 3_600_000;
 /** Magnitude 6.0, in tenths. */
@@ -63,12 +64,15 @@ const NOT_AFTER = String.raw`(?<![\d.,$€£])(?<!\b(?:android|ios|ipados|macos|
 const ONE = String.raw`([1-9](?:[.,]\d)?)(?![.,]?\d)`;
 const TENTHS = String.raw`([1-9][.,]\d)(?!\d)`;
 const QUAKE_NOUN = String.raw`(?:earthquake|quake|temblor|tremor|aftershock)`;
+/** People or money a quake leaves, as an amount of them may be: "survivors", "victims", "aid". */
+const PEOPLE_OR_MONEY_WORD = String.raw`(?:survivors|victims|people|residents|homeless|displaced|evacuees|refugees|families|children|orphans|households|homes|houses|buildings|aid|relief|funds?|funding|appeal|donations?|damage|damages(?!\s+(?!(?:bill|claims?|payouts?|awards?|costs?|insurance|funds?)\b)[a-z])|loss(?:es)?|bill|budget|costs?|reconstruction|rebuilding|recovery|loans?|package|insurance|claims|payouts?|bonds?|grants?|reserves?)\b`;
 /**
  * What an amount of people or money is for: "2.3m earthquake survivors", "1.5m quake victims",
  * "2.3m earthquake-affected people" (an "m" there is millions, not a magnitude: "6.8m quake
- * hits"). "Damages" followed by what is damaged is a verb: "7.4M Earthquake Damages Buildings".
+ * hits", "Aid flows to 7.8M quake-hit Turkey"). "Damages" followed by what is damaged is a verb:
+ * "7.4M Earthquake Damages Buildings".
  */
-const PEOPLE_OR_MONEY = String.raw`(?:s?[\s-]+(?:hit\s+)?(?:survivors|victims|people|residents|homeless|displaced|evacuees|refugees|families|children|orphans|households|homes|houses|buildings|aid|relief|funds?|funding|appeal|donations?|damage|damages(?!\s+(?!(?:bill|claims?|payouts?|awards?|costs?|insurance|funds?)\b)[a-z])|loss(?:es)?|bill|budget|costs?|reconstruction|rebuilding|recovery|loans?|package|insurance|claims|payouts?|bonds?|grants?)\b|-(?:affected|hit|struck|stricken|ravaged|displaced)\b)`;
+const PEOPLE_OR_MONEY = String.raw`(?:s?[\s-]+(?:hit\s+)?${PEOPLE_OR_MONEY_WORD}|-(?:affected|hit|struck|stricken|ravaged|displaced)[\s-]+${PEOPLE_OR_MONEY_WORD})`;
 /** How strong a quake is, between its magnitude and the word: "6.4 strong earthquake". */
 const STRENGTH = String.raw`(?:strong|powerful|shallow|deep|major|massive|moderate|mild|light|huge|violent|big|large|minor|small|great|devastating|deadly|severe|intense)`;
 /**
@@ -91,15 +95,17 @@ const IN_NAMES = new Set(['day', 'year', 'point', 'star']);
 
 /**
  * Whether the words between a number and "quake" are a place's or an event's name, not an
- * amount: capitalised (any, in a headline written all in lower case), and no amount's unit
- * unless one that names do take ("6.4 Christmas Day earthquake", but "4.5 Day Quake").
+ * amount: capitalised, and no amount's unit unless one that names do take ("6.4 Christmas Day
+ * earthquake", but "4.5 Day Quake"). A headline in lower case writes every word so: there only
+ * a place the gazetteer knows, or a US state, is one ("7.4 alaska earthquake", not "nikkei down
+ * 1.4 on quake fears").
  */
 function aName(m: RegExpMatchArray): boolean {
+  if (m.input === m.input!.toLowerCase()) return !!resolvePlace(m[2]!) || isUsState(m[2]!);
   const words = m[2]!.split(/\s+/);
-  const lower = m.input === m.input!.toLowerCase();
   return words.every((w) => {
     const word = w.toLowerCase();
-    if (!lower && !/^[A-Z]/.test(w)) return false;
+    if (!/^[A-Z]/.test(w)) return false;
     return !AMOUNT_WORDS.has(word) || (words.length > 1 && IN_NAMES.has(word));
   });
 }
@@ -120,8 +126,13 @@ const FORMS: MagnitudeForm[] = [
   },
   // 6.8-magnitude, 5 magnitude, 7 on the Richter scale
   { re: String.raw`${NOT_AFTER}\b${ONE}[\s-]*(?:on\s+the\s+)?(?:magnitude|richter)\b` },
-  // 6.8 earthquake, 5.0 quake, 4.5 aftershock, 6.4 strong earthquake
-  { re: String.raw`${NOT_AFTER}\b${TENTHS}[\s-]?(?:${STRENGTH}[\s-]+){0,2}${QUAKE_NOUN}` },
+  // 6.8 earthquake, 5.0 quake, 4.5 aftershock
+  { re: String.raw`${NOT_AFTER}\b${TENTHS}[\s-]?${QUAKE_NOUN}` },
+  // 6.4 strong earthquake: one quake, not "1.5 major earthquakes a year" or "a 4.5 major quake
+  // reserve"
+  {
+    re: String.raw`${NOT_AFTER}\b${TENTHS}[\s-]?(?:${STRENGTH}[\s-]+){1,2}${QUAKE_NOUN}(?!s\b)(?!${PEOPLE_OR_MONEY})`,
+  },
   // 7.4M earthquake, 6.8 Mw quake; not 2.3m earthquake survivors
   {
     re: String.raw`${NOT_AFTER}\b${TENTHS}[\s-]?m[wl]?\b[\s-]*${QUAKE_NOUN}(?!${PEOPLE_OR_MONEY})`,
