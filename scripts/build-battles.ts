@@ -449,6 +449,12 @@ export const DATE_OVERRIDES: Record<
     end: '1916-10-16',
     why: "27 August – 16 October 1916, by when the Romanian armies had been driven out of Transylvania; Wikidata's end, 26 November, is later.",
   },
+  // Eleventh Battle of the Isonzo
+  Q1187701: {
+    start: '1917-08-18',
+    end: '1917-09-12',
+    why: '18 August – 12 September 1917, as Wikidata gave it when the snapshot was taken; it has since ended the battle on 31 August, before the fighting did.',
+  },
   // Operation Albion
   Q871617: {
     start: '1917-10-12',
