@@ -26,6 +26,7 @@ const GKG = {
   pakistan: '1#Pakistan#PK#PK##30#70#PK#100',
   karachi: '4#Karachi, Sindh, Pakistan#PK#PK05##24.8667#67.05#-1#200',
   lahore: '4#Lahore, Punjab, Pakistan#PK#PK04##31.5497#74.3436#-1#300',
+  china: '1#China#CH#CH##35#105#CH#400',
 };
 const ROCKS_MEXICO = 'Powerful Magnitude 6.8 Earthquake Rocks Mexico';
 const ROCKS_CHIAPAS =
@@ -159,6 +160,31 @@ describe('placing a story where it happens', () => {
         floods('Pakistan monsoon floods death toll rises to 80'),
       ),
     ).toMatchObject({ name: 'Pakistan', precision: 'country' });
+  });
+
+  it('an agency’s name is no place: the quake is where the headline puts it', () => {
+    const OFF_JAPAN = 'Magnitude 6.0 earthquake strikes off Japan, US Geological Survey says';
+    expect(candidates(OFF_JAPAN, []).map((c) => c.location.countryCode)).not.toContain('USA');
+    expect(grouped([OFF_JAPAN, []])).toMatchObject({ name: 'Japan', countryCode: 'JPN' });
+    expect(
+      grouped([
+        'Magnitude 6.1 quake hits Taiwan, China Earthquake Networks Center says',
+        [GKG.china],
+      ]),
+    ).toMatchObject({ countryCode: 'TWN' });
+    expect(
+      grouped([
+        'Magnitude 5.9 quake hits Indonesia, European-Mediterranean Seismological Centre says',
+        [],
+      ]),
+    ).toMatchObject({ countryCode: 'IDN' });
+    expect(
+      grouped(['Alaska Tsunami Warning Center: no threat after 6.5 quake off Peru', [GKG.alaska]]),
+    ).toMatchObject({ countryCode: 'PER' });
+    // A country the headline names outside the agency's name still counts.
+    expect(
+      grouped(['US quake: magnitude 6.4 hits California, US Geological Survey says', []]),
+    ).toMatchObject({ countryCode: 'USA' });
   });
 
   it('a hinted place is in the country GDELT names, not the nearest label', () => {
