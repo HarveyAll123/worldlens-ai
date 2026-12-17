@@ -513,10 +513,10 @@ describe('earthquake stories', () => {
     ]);
     const mexico = 'news-f96cba08b11575';
     const alaska = 'news-b30cbed9bc69d9';
-    // Not merged, as before: the copy placed in Guatemala (Mexico reaches Guatemala, so its place
-    // cannot tell). The one placed in Hawaii, 4,400 km from Alaska, is placed where the tsunami
-    // was feared: its place tells nothing, and a great quake's report without one joins.
+    // The copies placed in Guatemala and Hawaii, 1,600 and 4,400 km from Mexico and Alaska, are
+    // placed where the quake was felt or its tsunami feared: their titles say where it struck.
     expect(Object.fromEntries(into)).toEqual({
+      'news-41f8e6d268785c': mexico,
       'news-778e5cd5dd941a': mexico,
       'news-db9b0ec7008da2': mexico,
       'news-8be53134c7afa9': mexico,
@@ -629,6 +629,70 @@ describe('earthquake stories', () => {
     );
     expect(keptPlace(kept, [copies[0]!, guatemala])).toBeNull();
     expect(keptPlace(metro, [kept, chiapas])).toBeNull();
+  });
+
+  it('two great quakes of one magnitude, a day and an ocean apart, are two stories', async () => {
+    // A Peru M8.0, then an Alaska M8.0 whose title names Alaska for its tsunami warning: a
+    // tsunami is feared where a quake strikes too.
+    const PERU = at(-12.05, -77.05, 'city', 'PER', 'Lima, Peru');
+    const ALASKA = at(61.385, -152.268, 'region', 'USA', 'Alaska, United States');
+    const story = (id: string, title: string, hoursAgo: number, where: ReturnType<typeof at>) =>
+      prior(
+        id,
+        [1, 2, 3].map((i) => `art-${id}.com-${i}`),
+        { title, startMs: NOW - hoursAgo * HOUR, endMs: NOW - (hoursAgo - 1) * HOUR, ...where },
+      );
+    const peru = story(
+      'news-peru',
+      'Magnitude 8.0 earthquake strikes Peru, buildings damaged in Lima',
+      30,
+      PERU,
+    );
+    const alaska = story(
+      'news-alaska',
+      'Tsunami warning for Alaska after magnitude 8.0 quake',
+      6,
+      ALASKA,
+    );
+    expect(duplicateCopies([peru, alaska]).size).toBe(0);
+    const alaskaHint: PlaceHint = {
+      name: 'Alaska, United States',
+      lat: 61.385,
+      lon: -152.268,
+      precision: 'region',
+    };
+    const lima: PlaceHint = {
+      name: 'Lima, Lima, Peru',
+      lat: -12.05,
+      lon: -77.05,
+      precision: 'city',
+    };
+    const tsunami = 'Tsunami warning for Alaska after magnitude 8.0 quake';
+    const fromAlaska = await run([
+      copy('apnews.com', 120, tsunami, alaskaHint),
+      copy(
+        'ktuu.com',
+        100,
+        'Alaska orders evacuations after 8.0 quake triggers tsunami warning',
+        alaskaHint,
+      ),
+    ]);
+    const fromPeru = await run([
+      copy('reuters.com', 120, 'M8.0 earthquake strikes near Lima, Peru', lima),
+      copy('rpp.pe', 100, 'M8.0 earthquake strikes near Lima, Peru', lima),
+    ]);
+    expect(fromAlaska).toHaveLength(1);
+    expect(fromPeru).toHaveLength(1);
+    for (const [built, stored] of [
+      [fromAlaska, peru],
+      [fromPeru, alaska],
+    ] as const) {
+      const { events, mergedInto } = continueStories(built, [stored]);
+      expect(events[0]!.event.id).toBe(built[0]!.event.id);
+      expect(mergedInto.size).toBe(0);
+    }
+    // And Alaska's story goes on with its own stored copy.
+    expect(continueStories(fromAlaska, [alaska]).events[0]!.event.id).toBe(alaska.id);
   });
 
   // Reuters' "…, US Geological Survey says" made the United States a country both named.
