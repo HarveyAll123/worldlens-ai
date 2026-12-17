@@ -44,7 +44,7 @@ Clicking or searching a country shows the flag Wikidata records as in use on the
 
 ## Wikidata (CC0)
 
-The battle layer (`packages/shared/src/data/battles.json`, built by `pnpm data:battles`) holds battles, sieges, naval battles and offensives since 1800 from Wikidata: labels, descriptions, dates, coordinates, participants, locations and "part of" links. Wikidata's structured data is CC0 1.0, so no attribution is legally required; every record still links its Wikidata item, and to the English Wikipedia article when one exists (shown under that article's CC BY-SA 4.0 terms, as above). The records are Wikidata's statements, not curated by WorldLens, and are labelled with `provenance.provider = 'wikidata'`.
+The battle layer (`packages/shared/src/data/battles.json`, built by `pnpm data:battles`) holds battles, sieges, naval battles and offensives since 1800 from Wikidata: labels, descriptions, dates, coordinates, participants, locations and "part of" links. Wikidata's structured data is CC0 1.0, so no attribution is legally required; every record still links its Wikidata item, and to the English Wikipedia article when one exists (shown under that article's CC BY-SA 4.0 terms, as above). The records are Wikidata's statements, not curated by WorldLens, and are labelled with `provenance.provider = 'wikidata'`; the exception is the dates of a few battles whose Wikidata range is not the battle's own (another operation's, one that runs on past the battle's end, or one with a typo), which are taken from the battle's Wikipedia article (dates are facts, not text) and listed with the reason in `scripts/build-battles.ts` (`DATE_OVERRIDES`) and in the record's provenance note.
 
 ## historical-basemaps (GPL-3.0)
 
