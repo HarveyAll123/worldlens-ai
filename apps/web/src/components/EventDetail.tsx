@@ -13,6 +13,7 @@ import {
 import { api, type PublisherPlace, type SourcesResponse } from '../lib/api';
 import { eventPrompts } from '../lib/askPrompts';
 import { relativeTime, safeExternalUrl, temporalWithPrecision } from '../lib/format';
+import { learnMoreLink } from '../lib/learnMore';
 import { scrollToSection } from '../lib/sectionScroll';
 import { useEventDetail, useRelated, useSources, useWikipedia } from '../hooks/useData';
 import { useAppStore } from '../state/store';
@@ -784,7 +785,7 @@ function NewsBody({ e, actions }: { e: WorldEvent; actions: ActionOption[] }) {
 
 function HistoryBody({ e }: { e: WorldEvent }) {
   const wiki = useWikipedia(e.wikipediaTitle);
-  const ref = e.references[0];
+  const link = learnMoreLink(e);
   return (
     <>
       <Section id="sec-summary" title="What happened">
@@ -810,9 +811,9 @@ function HistoryBody({ e }: { e: WorldEvent }) {
         {wiki.data && !wiki.data.available && (
           <p className="mb-2 text-[11.5px] text-white/35">{wiki.data.message}</p>
         )}
-        {ref && (
-          <ExternalLink href={ref.url} className="text-[13px] font-medium">
-            Read on Wikipedia →
+        {link && (
+          <ExternalLink href={link.href} className="text-[13px] font-medium">
+            {link.label} →
           </ExternalLink>
         )}
         <p className="mt-2 text-[10.5px] text-white/35">
