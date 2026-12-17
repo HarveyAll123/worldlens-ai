@@ -8,8 +8,9 @@
  * and "6.8-magnitude earthquake strikes southern Mexico" are merged by their titles. A kept copy
  * placed only by its country moves to the place in that country its copies' articles name most
  * (keptPlace in apps/api/src/pipeline/continuity.ts): that quake's is kept on Mexico's label
- * point, and goes to Chiapas. Nothing is deleted: listings skip merged events and their ids
- * lead to the kept one. Running it again changes nothing.
+ * point, and goes to Chiapas, not to Mexico City, whose copy is placed where it was felt.
+ * Nothing is deleted: listings skip merged events and their ids lead to the kept one. Running
+ * it again changes nothing.
  *
  *   pnpm db:merge-duplicates
  *
