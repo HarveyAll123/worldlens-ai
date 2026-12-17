@@ -243,8 +243,14 @@ const DEFS: Def[] = [
   {
     id: 'hist-tambora-1815',
     title: '1815 eruption of Mount Tambora',
-    start: '1815-04',
-    precision: 'month',
+    // To the day, so it is on the days of the great eruption: dated to the month, it was on
+    // none. A giant eruption on 5 April, the climax on the evening of the 10th, explosions
+    // heard until the evening of the 11th (Wikipedia). Smaller explosions went on until 15
+    // July and are left out; the label keeps the month the sources give for the eruption.
+    start: '1815-04-05',
+    end: '1815-04-11',
+    precision: 'day',
+    label: 'Apr 1815',
     place: 'Mount Tambora, Sumbawa',
     lat: -8.25,
     lon: 118.0,
@@ -1164,8 +1170,14 @@ const DEFS: Def[] = [
   {
     id: 'hist-division-of-korea',
     title: 'Division of Korea at the 38th parallel',
-    start: '1945-08',
-    precision: 'month',
+    // To the day, so it is on the days the line was agreed: dated to the month, it was on
+    // none. From 10 August 1945, when two US officers chose the 38th parallel, to the 17th,
+    // when General Order No. 1, which included the agreement, was approved (Wikipedia). The
+    // label keeps the month: the division took that week, not one day.
+    start: '1945-08-10',
+    end: '1945-08-17',
+    precision: 'day',
+    label: 'Aug 1945',
     place: '38th parallel, Korean Peninsula',
     lat: 38.0,
     lon: 127.0,

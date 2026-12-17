@@ -19,7 +19,7 @@ import {
   FrontlineSchema,
   NewsSourceSchema,
 } from '../schemas';
-import { minNavigableMs, parseIso, utcMs } from '../temporal';
+import { inPeriod, minNavigableMs, parseIso, periodAt, temporalSpan, utcMs } from '../temporal';
 
 const NOW = utcMs(2026, 10, 14, 12);
 
@@ -41,6 +41,19 @@ describe('curated historical dataset', () => {
       expect(e.references[0]?.url).toMatch(/^https:\/\/en\.wikipedia\.org\/wiki\//);
     }
     expect(HISTORICAL_EVENTS.length).toBeGreaterThan(60);
+  });
+  it('lists every record on at least one day', () => {
+    // A day lists a record dated only to a month or a year on none of its days (inPeriod):
+    // the eruption of Tambora and the division of Korea, dated to the month, were on no day.
+    // A curated record gives the days it is known to have happened on.
+    const DAY = 86_400_000;
+    const onSomeDay = (t: (typeof HISTORICAL_EVENTS)[number]['time']) => {
+      const { startMs, endMs } = temporalSpan(t);
+      for (let ms = startMs; ms < endMs; ms += DAY)
+        if (inPeriod(t, periodAt(ms, 'day'), 'day')) return true;
+      return false;
+    };
+    expect(HISTORICAL_EVENTS.filter((e) => !onSomeDay(e.time)).map((e) => e.id)).toEqual([]);
   });
 });
 
