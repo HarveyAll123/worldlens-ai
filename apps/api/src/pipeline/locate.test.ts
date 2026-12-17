@@ -37,6 +37,7 @@ const GKG = {
   russia: '1#Russia#RS#RS##60#100#RS#500',
   kamchatka: '5#Kamchatka, Russia#RS#RS92##56#160#RS92#300',
   gannavaram: '4#Gannavaram, Andhra Pradesh, India#IN#IN02##16.5412#80.8022#-1#100',
+  samoa: '1#Samoa#WS#WS##-13.8#-172.133#WS#100',
 };
 const ROCKS_MEXICO = 'Powerful Magnitude 6.8 Earthquake Rocks Mexico';
 const ROCKS_CHIAPAS =
@@ -224,6 +225,19 @@ describe('placing a story where it happens', () => {
         [GKG.japan, GKG.russia, GKG.kamchatka],
       ]),
     ).toMatchObject({ name: 'Kamchatka, Russia', countryCode: 'RUS' });
+    // Or a country the borders leave out, or another country's people: then it is elsewhere.
+    const samoa = 'Magnitude 6.4 quake hits Samoa, US Geological Survey says';
+    for (const gkg of [[GKG.samoa], []]) expect(grouped([samoa, gkg])).toBeNull();
+    expect(
+      grouped(['Magnitude 5.9 quake strikes Maldives region, US Geological Survey says', []]),
+    ).toBeNull();
+    const sakurajima = 'Japanese volcano Sakurajima erupts, US Geological Survey says';
+    expect(grouped([sakurajima, []])).toBeNull();
+    expect(grouped([sakurajima, [GKG.japan]])).toMatchObject({ countryCode: 'JPN' });
+    // Its own country's people are its own: "Indian authorities … India Meteorological Department".
+    expect(
+      grouped(['Indian authorities order evacuations, India Meteorological Department says', []]),
+    ).toMatchObject({ countryCode: 'IND' });
   });
 
   it('a stored place is in the country its name gives, a US state’s in the United States', () => {
