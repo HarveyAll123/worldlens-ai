@@ -533,6 +533,7 @@ describe('earthquake stories', () => {
     // Chiapas, stored with Guatemala's country code.
     const CHIAPAS = at(16.5, -91.75, 'city', 'GTM', 'Chiapas, Mexico');
     const TAPACHULA = at(14.9, -92.267, 'city', 'MEX', 'Tapachula, Mexico');
+    const OAXACA = at(17.06, -96.72, 'region', 'MEX', 'Oaxaca, Mexico');
     const story = (
       id: string,
       title: string,
@@ -610,7 +611,8 @@ describe('earthquake stories', () => {
       0.75,
     );
     expect(keptPlace(kept, [...copies, shook])).toMatchObject({ name: 'Mexico City, Mexico' });
-    // Two places named alike: it stays in Mexico, the surer place or not.
+    // Two places named alike: a quake struck one, and Mexico's label point is neither. The
+    // more precise goes first, then the surer.
     const tapachula = story(
       'news-tapachula',
       'M6.8 earthquake strikes near Tapachula, Mexico',
@@ -618,7 +620,19 @@ describe('earthquake stories', () => {
       TAPACHULA,
       0.75,
     );
-    expect(keptPlace(kept, [chiapas, tapachula])).toBeNull();
+    expect(keptPlace(kept, [chiapas, tapachula])).toMatchObject({ name: 'Chiapas, Mexico' });
+    expect(keptPlace(kept, [tapachula, chiapas])).toMatchObject({ name: 'Chiapas, Mexico' });
+    const shookOnce = { ...shook, articleIds: new Set(['s1']) };
+    expect(keptPlace(kept, [shookOnce, chiapas])).toMatchObject({ name: 'Chiapas, Mexico' });
+    const region = story('news-oaxaca', 'M6.8 earthquake strikes Oaxaca', 1, OAXACA, 0.9);
+    expect(keptPlace(kept, [region, tapachula])).toMatchObject({ name: 'Tapachula, Mexico' });
+    // Another story's places named alike leave it in its country: floods in two cities.
+    const floods = (id: string, where: ReturnType<typeof at>) =>
+      story(id, 'Floods hit Mexico as rivers burst their banks', 1, where, 0.75);
+    const rains = { ...kept, title: 'Floods hit Mexico as rivers burst their banks' };
+    expect(
+      keptPlace(rains, [floods('news-f1', MEXICO_CITY), floods('news-f2', TAPACHULA)]),
+    ).toBeNull();
     // A place in another country does not move it, and a story placed in a town stays there.
     const guatemala = story(
       'news-41f8e6d268785c',
