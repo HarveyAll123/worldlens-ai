@@ -224,14 +224,39 @@ export function namedAs(headline: string, place: string): 'felt' | 'struck' | nu
 }
 
 /**
+ * A name in capitals after a quake strikes it, which the gazetteer may not know: "Chiapas" in
+ * "Magnitude 6.8 Earthquake Rocks Chiapas, Sets Off Mexico City Alarms" (GDELT knows it).
+ */
+const STRUCK_NAME =
+  /\b(?:[Hh]its?|[Ss]trikes?|[Ss]truck|[Rr]ocks?|[Jj]olts?|[Ss]hakes?|[Rr]attles?)\s+(?:(?:[Oo]ff|[Nn]ear)\s+)?(?:[Tt]he\s+)?(\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*)*)/gu;
+/** Words in capitals there that name no place: "Quake Rattles Residents", "Hits Remote Area". */
+const NO_PLACE = new Set(
+  `the a an of in on at off near to for from by after before as and with amid while area areas
+  region regions coast coasts residents buildings homes city cities town towns capital country
+  nation island islands remote parts several many again twice early late deep strong powerful
+  quake earthquake tremor tsunami magnitude`.split(/\s+/),
+);
+
+/** Whether a headline says its quake struck a place it names in capitals other than `name`. */
+function struckNamed(headline: string, name: string): boolean {
+  for (const m of foldDiacritics(headline).matchAll(STRUCK_NAME)) {
+    const words = m[1]!.toLowerCase().split(/\s+/);
+    if (words.join(' ').includes(name)) continue;
+    if (words.some((w) => !NO_PLACE.has(w))) return true;
+  }
+  return false;
+}
+
+/**
  * Of the places a quake's report names (`places`: their names, "Mexico City, Mexico"), those
  * it names only as where the quake was felt or its tsunami feared (namedAs) while it names
  * another as where the quake struck: Mexico City in "Magnitude 6.8 earthquake shakes southern
  * Mexico, triggers alarm in Mexico City", Hawaii in "Tsunami threat to Hawaii under evaluation
- * after magnitude 7.4 earthquake hits off Alaska". A place named so with no other is where the
- * quake struck as far as the report tells: a small quake is felt only near it ("Tremors From
- * 3.6-Magnitude Earthquake Felt in Gannavaram"), and a coast is warned of a tsunami from a
- * quake off it ("Tsunami warning for Kamchatka after magnitude 7.0 quake").
+ * after magnitude 7.4 earthquake hits off Alaska", and in "Magnitude 6.8 Earthquake Rocks
+ * Chiapas, Sets Off Mexico City Alarms" though the gazetteer knows no Chiapas. A place named so
+ * with no other is where the quake struck as far as the report tells: a small quake is felt only
+ * near it ("Tremors From 3.6-Magnitude Earthquake Felt in Gannavaram"), and a coast is warned of
+ * a tsunami from a quake off it ("Tsunami warning for Kamchatka after magnitude 7.0 quake").
  */
 export function feltPlaces(headline: string, places: readonly string[]): Set<string> {
   const out = new Set<string>();
@@ -241,11 +266,9 @@ export function feltPlaces(headline: string, places: readonly string[]): Set<str
     if (wording(text, name) !== 'felt') continue;
     // The others where this one is not named: "Mexico" outside "Mexico City".
     const rest = text.replace(asWord(name), (m) => '_'.repeat(m.length));
-    for (const other of names)
-      if (other !== name && wording(rest, other) === 'struck') {
-        for (const p of places) if (nameOf(p) === name) out.add(p);
-        break;
-      }
+    const other = [...names].some((o) => o !== name && wording(rest, o) === 'struck');
+    if (other || struckNamed(headline, name))
+      for (const p of places) if (nameOf(p) === name) out.add(p);
   }
   return out;
 }
