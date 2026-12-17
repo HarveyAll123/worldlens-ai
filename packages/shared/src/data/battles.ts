@@ -56,8 +56,25 @@ const TYPE_TAG: Record<Row[3], string> = {
   offensive: 'offensive',
 };
 
+/**
+ * A Wikidata description without the year it starts with when that year is not one of the
+ * record's own: "1816 Austrian-French engagement" for a battle of 6 September 1813 becomes
+ * "Austrian-French engagement". Most descriptions start with the battle's year, and a typo or
+ * vandalism there ("2026 battle" for Bomboná, 1822) would contradict the date the card gives
+ * above it. A year within the record's years stays, and so do ranges and decades ("1992 - 1995
+ * siege", "1847–1848 siege", "2010s offensive"), which are not a single year and a word.
+ */
+export function withoutStrayYear(description: string, start: string, end: string | null): string {
+  const m = /^(\d{4}) (?=\p{L})/u.exec(description);
+  if (!m) return description;
+  const year = Number(m[1]);
+  const within = year >= Number(start.slice(0, 4)) && year <= Number((end ?? start).slice(0, 4));
+  return within ? description : description.slice(m[0].length);
+}
+
 function summaryOf(r: Row): string | undefined {
-  const [, , description, , , , , , , , , partOf, war] = r;
+  const [, , stated, , start, end, , , , , , partOf, war] = r;
+  const description = stated && withoutStrayYear(stated, start, end);
   const parts: string[] = [];
   if (description) parts.push(`${description.charAt(0).toUpperCase()}${description.slice(1)}.`);
   const lower = (description ?? '').toLowerCase();
