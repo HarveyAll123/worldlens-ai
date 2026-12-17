@@ -5,6 +5,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { parseIso, passwordProblem, type Resolution, type SearchResult } from '@worldlens/shared';
+import { ohmIndexQuery } from '../hooks/useData';
 import { account, authClient, authMessage, type HistoryItem } from '../lib/account';
 import { reopenCountry } from '../lib/countries';
 import { LIVE_WINDOW_MS, relativeTime } from '../lib/format';
@@ -726,6 +727,11 @@ function reopenEvent(id: string, d: Record<string, unknown>) {
     s.flyTo({ lat: d.lat, lon: d.lon, altitudeKm: d.precision === 'city' ? 700 : 2200 });
 }
 
+/** A history item that reopens a country: one opened, or one picked in a search. */
+const opensCountry = (item: HistoryItem) =>
+  item.kind === 'country' ||
+  (item.kind === 'search' && (item.detail.result as SearchPick | undefined)?.type === 'COUNTRY');
+
 /** Back to what a history item showed: the search's chosen result, the event or the country. */
 function reopen(item: HistoryItem) {
   if (item.kind === 'country')
@@ -783,7 +789,12 @@ function History() {
   useEffect(() => {
     account.history
       .list()
-      .then((r) => setItems(r.items))
+      .then((r) => {
+        setItems(r.items);
+        // A country reopens as the borders index has it now: load the index while the list is
+        // read, so a click does not wait for it.
+        if (r.items.some(opensCountry)) void queryClient.prefetchQuery(ohmIndexQuery);
+      })
       .catch(() => setFailed(true));
   }, []);
   if (failed) return <Note>Your history could not be loaded. Try again later.</Note>;
