@@ -176,9 +176,13 @@ function struckCandidates(
   return felt.size ? all.filter((c) => !felt.has(c.location.name)) : candidates;
 }
 
-/** Where an article says its quake struck: its place, without those it names only as felt. */
+/**
+ * Where an article says its quake struck: its place, without those it names only as felt. Its
+ * place when it says so of a place the gazetteer does not know ("Rocks Chiapas"): a great quake's
+ * report placed nowhere would join any other of its magnitude (sameQuake).
+ */
 const struckLocation = (a: ArticleFeatures) =>
-  a.struck === a.candidates ? a.location : resolveLocation([a.struck]);
+  a.struck === a.candidates ? a.location : (resolveLocation([a.struck]) ?? a.location);
 
 /** An article as a report of an earthquake, for sameQuake: its magnitude, place and time. */
 const articleQuake = (a: ArticleFeatures): QuakeReport => ({
@@ -321,7 +325,7 @@ function addToCluster(c: Cluster, a: ArticleFeatures, score: number): void {
   if (a.magnitude !== null && !c.magnitudes.includes(a.magnitude)) c.magnitudes.push(a.magnitude);
   c.location = resolveLocation(c.members.map((m) => m.candidates));
   c.struckLocation = c.members.some((m) => m.struck !== m.candidates)
-    ? resolveLocation(c.members.map((m) => m.struck))
+    ? (resolveLocation(c.members.map((m) => m.struck)) ?? c.location)
     : c.location;
   const cats = new Map<EventCategory, number>();
   for (const m of c.members)
