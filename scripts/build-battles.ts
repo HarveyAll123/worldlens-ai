@@ -225,31 +225,106 @@ export function bestDate(dates: BattleDate[]): BattleDate {
 
 /**
  * Battles that the rules above date wrongly from Wikidata's statements, with the dates their
- * Wikipedia article gives instead and why. Most have a range that takes in the battle's point
+ * Wikipedia article gives instead and why. Some have a range that takes in the battle's point
  * in time but is not the battle's own — the siege around a sortie, the campaign around a
- * battle, a range that runs on past the end or has a typo in its year — which the rules keep,
- * so the battle was listed on days it was not fought (the typo in the Battle of the Frontiers'
- * end would put it on more than 1,800). In December 2026 each battle the rules had just
- * re-dated (to a range around its point in time, or to the certain part of a range whose ends
- * are known to different precisions) was checked against its English Wikipedia article (for
- * Kavkaria, the Greek one), and those listed a week or more beyond the article's dates are
- * here. Left as Wikidata gives them: ranges a few days off, as sources differ; those the
- * article's own text bears out (fighting before or after the dates in its infobox, a date in
- * the Julian calendar); and battles with no such article, all of them ranges the rules only
- * narrow to the part that is certain. Dates are written as Wikidata states them, a day, a month
- * or a year at each end (`statedDate`), and the record says where they come from (battles.json
- * `dateOverrides`). The build names any entry Wikidata has come to agree with, so it can go.
+ * battle, a range that runs on past the end — which the rules keep, so the battle was listed on
+ * days it was not fought. Others have a date that is not the battle's at all: a typo in the
+ * year (the Battle of the Frontiers' end, 1919 for 1914, would put it on more than 1,800 days),
+ * another day, another battle's dates, or a day of the Julian calendar, which Russia, Greece,
+ * Bulgaria and the Ottoman lands used into the 20th century, given as a Gregorian one — or a
+ * Gregorian day marked as Julian, which the query service then moves (Großbeeren, fought on
+ * 23 August 1813, was listed on 4 September). Either puts a battle 12 or 13 days off. The
+ * timeline's calendar is the Gregorian one, so an article's Julian date is given here in it.
+ *
+ * In December 2026 the battles the rules had just re-dated were checked against their English
+ * Wikipedia articles (for Kavkaria, the Greek one), then battles that a comparison of every
+ * article's infobox with the records found listed a week or more away from its dates, or 12 or
+ * 13 days away in the lands of the Julian calendar. Those found wrong are here, with the dates
+ * of the article's infobox unless the reason says otherwise; where the article's text tells of
+ * fighting only a few days past its infobox's dates, the infobox's are kept (Delville Wood,
+ * Ingavi). Left as Wikidata gives them: ranges a few days off, as sources differ; those the
+ * article's own text bears out (fighting before or after the dates in its infobox); battles
+ * with no such article; and those the comparison found that are not checked yet. Dates are
+ * written as Wikidata states them, a day, a month or a year at each end (`statedDate`), and the
+ * record says where they come from (battles.json `dateOverrides`). Where Wikidata's
+ * description repeats the wrong date other than as its first word (a wrong first year is left
+ * out of the summary anyway: `withoutStrayYear` in battles.ts), the entry gives the record's
+ * description too. The build names any entry Wikidata has come to agree with, so it can go.
  */
-export const DATE_OVERRIDES: Record<string, { start: string; end?: string; why: string }> = {
+export const DATE_OVERRIDES: Record<
+  string,
+  { start: string; end?: string; why: string; description?: string }
+> = {
+  // Battle of Athos
+  Q2659098: {
+    start: '1807-07-01',
+    end: '1807-07-02',
+    why: '1–2 July 1807, 19–20 June in the Julian calendar Russia then used; Wikidata gives Julian days, 19–22 June, as Gregorian ones.',
+  },
   // Battle of Castellón
   Q2888259: {
     start: '1809-01-01',
     why: 'an ambush on 1 January 1809; Wikidata also gives 25 December 1808 – 2 January 1809.',
   },
+  // Battle of Batin
+  Q4079386: {
+    start: '1810-09-07',
+    why: "7 September 1810, 26 August in the Julian calendar Russia then used, as the article's caption and the Russian article give it (the English infobox has 9 September); Wikidata gives the Julian date as a Gregorian one.",
+  },
+  // Battle of Calderón Bridge
+  Q786657: {
+    start: '1811-01-17',
+    why: "17 January 1811; Wikidata's year, 2000, is a typo.",
+  },
+  // Battle of Großbeeren
+  Q339052: {
+    start: '1813-08-23',
+    why: '23 August 1813; Wikidata marks that date as Julian, which moves it to 4 September.',
+  },
+  // Battle of El Roble
+  Q4870957: {
+    start: '1813-10-17',
+    why: "17 October 1813; Wikidata's year, 1815, is wrong.",
+  },
   // Battle of Bayonne
   Q3485838: {
     start: '1814-04-14',
     why: "a sortie from the besieged city on 14 April 1814; Wikidata's range, 27 February – 5 June 1814, is months wider.",
+  },
+  // Battle of Las Queseras del Medio
+  Q3534866: {
+    start: '1819-04-02',
+    why: "2 April 1819; Wikidata's year, 1813, is wrong.",
+  },
+  // Battle of Valtetsi
+  Q2579501: {
+    start: '1821-05-24',
+    why: '24 May 1821, 12 May in the Julian calendar Greece then used; Wikidata gives the Julian date as a Gregorian one.',
+  },
+  // Battle of Doliana
+  Q2579514: {
+    start: '1821-05-30',
+    why: '30 May 1821, 18 May in the Julian calendar Greece then used; Wikidata gives the Julian date as a Gregorian one.',
+  },
+  // Battle of Skuleni
+  Q2093780: {
+    start: '1821-06-29',
+    why: '29 June 1821; Wikidata gives 11 July, marked as Julian, which moves it to 23 July.',
+  },
+  // Battle of Maniaki
+  Q3394852: {
+    start: '1825-06-01',
+    why: '20 May 1825 in the Julian calendar Greece then used, as the English and Greek articles give it: 1 June in the Gregorian calendar the timeline uses. Wikidata gives 13 June, marked as Julian, which moves it to 25 June.',
+  },
+  // Battle of the Lerna Mills
+  Q3402827: {
+    start: '1825-06-25',
+    why: '25 June 1825, 13 June in the Julian calendar Greece then used; Wikidata gives 6 July, marked as Julian, which moves it to 18 July.',
+  },
+  // Battle of Kleisova
+  Q16331889: {
+    start: '1826-04-06',
+    why: "25 March 1826 in the Julian calendar Greece then used (the article's date): 6 April in the Gregorian calendar the timeline uses, as the Greek article and the English one on the third siege of Missolonghi give it. Wikidata gives December 1825, when the siege was under way, months before the battle.",
   },
   // Battle of Kavkaria (no English article)
   Q12880443: {
@@ -257,11 +332,104 @@ export const DATE_OVERRIDES: Record<string, { start: string; end?: string; why: 
     end: '1827-09-08',
     why: "fought on 26–27 August 1827 (Greek Wikipedia), Julian dates: 7–8 September in the Gregorian calendar the timeline uses. Wikidata gives both pairs of days, each marked as the other calendar's, so together they spanned 26 August – 20 September.",
   },
+  // Battle of Akhalzic (Akhaltsikhe)
+  Q3486072: {
+    start: '1828-08-21',
+    end: '1828-08-28',
+    why: "21–28 August 1828, the battle under the walls and the storming of the fortress, 9–16 August in the Julian calendar Russia then used; Wikidata gives 9 August, the Julian date, as a Gregorian one. The article's other battle, the defence of March 1829, is left out: a record has one span.",
+  },
+  // Siege of Velyaminovsky
+  Q113408026: {
+    start: '1840-03-12',
+    why: '12 March 1840, 29 February in the Julian calendar Russia then used; Wikidata gives the Julian date as a Gregorian one.',
+  },
+  // Battle of the Valerik River
+  Q4438368: {
+    start: '1840-07-23',
+    why: '23 July 1840, 11 July in the Julian calendar Russia then used, as the Russian article gives it (the English one gives the Julian date, and both, as 11–23 July, in its infobox); Wikidata gives the Julian date as a Gregorian one.',
+  },
+  // Siege of Messina
+  Q16529026: {
+    start: '1848-09',
+    why: "September 1848, when the Bourbon army took the city back; Wikidata's range, September 1847 – 24 August 1848, ends before it.",
+  },
+  // Battle of Gur Amba
+  Q2888652: {
+    start: '1852-11-27',
+    why: '27 November 1852; Wikidata gives 27 September.',
+  },
+  // Battle of Agra
+  Q4087406: {
+    start: '1857-10-10',
+    why: '10 October 1857; Wikidata gives 2 August.',
+  },
+  // Battle of Grahovac
+  Q3545065: {
+    start: '1858-05-11',
+    end: '1858-05-13',
+    why: '11–13 May 1858; Wikidata gives Julian days, 28 April – 1 May, as Gregorian ones.',
+  },
+  // Second Battle of Fort Defiance
+  Q7443087: {
+    start: '1860-04-29',
+    why: '29 April 1860; Wikidata gives 30 August, and so does its description, which the record gives without the date.',
+    description: 'Navajo Wars battle',
+  },
+  // Ambush of the steamboat J. R. Williams
+  Q18207868: {
+    start: '1864-06-15',
+    why: '15 June 1864; Wikidata gives 10 May.',
+  },
+  // Siege of Fort Alexandrovskogo
+  Q48948726: {
+    start: '1870-04-17',
+    end: '1870-04-22',
+    why: '17–22 April 1870, 5–10 April in the Julian calendar Russia then used; Wikidata gives Julian days, 5–9 April, as Gregorian ones.',
+  },
+  // Battle of Kızıl Tepe
+  Q2888951: {
+    start: '1877-08-25',
+    why: "25 August 1877, as Wikidata's start time also gives; its point in time has June.",
+  },
+  // Battle of Aladzha
+  Q2585958: {
+    start: '1877-10-02',
+    end: '1877-10-15',
+    why: '2–15 October 1877, 20 September – 3 October in the Julian calendar Russia then used; Wikidata gives 15 December.',
+  },
+  // Relief of Ladysmith
+  Q3237997: {
+    start: '1899-12-15',
+    end: '1900-02-27',
+    why: '15 December 1899 – 27 February 1900; Wikidata gives one day, 28 October 1899, before the siege began.',
+  },
+  // Battle of Wolf Ravine
+  Q3027801: {
+    start: '1909-07-27',
+    why: "27 July 1909; Wikidata's point in time has the year 1900.",
+  },
+  // Battle of Bulair
+  Q842670: {
+    start: '1913-02-08',
+    why: '8 February 1913, 26 January in the Julian calendar Bulgaria then used; Wikidata gives the Julian date as a Gregorian one.',
+  },
   // Battle of the Frontiers
   Q687572: {
     start: '1914-08-07',
     end: '1914-09-06',
     why: "7 August – 6 September 1914; Wikidata's end, 13 September 1919, has the wrong year.",
+  },
+  // First Battle of the Aisne
+  Q2337526: {
+    start: '1914-09-13',
+    end: '1914-09-28',
+    why: "13–28 September 1914; Wikidata's point in time, 28 September, is marked as Julian, which moves it to 11 October.",
+  },
+  // Battle of Kanzan
+  Q12244195: {
+    start: '1915-06',
+    end: '1915-11',
+    why: "from June 1915, for nearly six months, so to November or December, of which November is certain; Wikidata's end, November 1916, is that of the meeting at Basra that was to end the feud.",
   },
   // Battle of Delville Wood
   Q1096151: {
@@ -269,11 +437,29 @@ export const DATE_OVERRIDES: Record<string, { start: string; end?: string; why: 
     end: '1916-09-03',
     why: "15 July – 3 September 1916; Wikidata's range, 14 July – 15 September, is wider.",
   },
+  // Battle of Matamondo
+  Q4871693: {
+    start: '1916-08-10',
+    end: '1916-08-11',
+    why: '10–11 August 1916; Wikidata gives 11 November.',
+  },
   // Battle of Transylvania
   Q2633083: {
     start: '1916-08-27',
     end: '1916-10-16',
     why: "27 August – 16 October 1916, by when the Romanian armies had been driven out of Transylvania; Wikidata's end, 26 November, is later.",
+  },
+  // Operation Albion
+  Q871617: {
+    start: '1917-10-12',
+    end: '1917-10-20',
+    why: "12–20 October 1917; Wikidata's start, 29 September, is the Julian date of the landings of 12 October.",
+  },
+  // Second Battle of the Marne
+  Q876417: {
+    start: '1918-07-15',
+    end: '1918-08-06',
+    why: "15 July – 6 August 1918, the German attack and the Allied counter-attack the article follows to 6 August, Wikidata's end; Wikidata's start, 27 May, is that of the Third Battle of the Aisne.",
   },
   // Battle of Drocourt-Quéant Line
   Q5308173: {
@@ -298,6 +484,18 @@ export const DATE_OVERRIDES: Record<string, { start: string; end?: string; why: 
     start: '1935-06-04',
     end: '1935-06-08',
     why: "4–8 June 1935; Wikidata's range, May – 12 June 1935, is wider.",
+  },
+  // Battle of Bielsa pocket
+  Q2890569: {
+    start: '1938-04-14',
+    end: '1938-06-16',
+    why: "14 April – 16 June 1938; Wikidata's date, 15 June 1939, is a year late.",
+  },
+  // Battle of Kuhmo
+  Q751002: {
+    start: '1940-01-28',
+    end: '1940-03-13',
+    why: "28 January – 13 March 1940; Wikidata's 4–7 January is before the battle.",
   },
   // Battle of Sidon (1941)
   Q29075700: {
@@ -335,6 +533,24 @@ export const DATE_OVERRIDES: Record<string, { start: string; end?: string; why: 
     end: '1944-02-20',
     why: "15–20 February 1944; Wikidata's range, 29 January – 27 February, also takes in the reconnaissance of late January.",
   },
+  // Battle of Iwo Jima
+  Q180182: {
+    start: '1945-02-19',
+    end: '1945-03-26',
+    why: "19 February – 26 March 1945; Wikidata's start, 8 February, is before the landing.",
+  },
+  // Siege of Skardu
+  Q16258292: {
+    start: '1948-02-11',
+    end: '1948-08-14',
+    why: '11 February – 14 August 1948; Wikidata gives November 1947.',
+  },
+  // Battle of Tabu-dong
+  Q4872485: {
+    start: '1950-09-01',
+    end: '1950-09-15',
+    why: "1–15 September 1950, as Wikidata's own description gives; its start and end times, 3–29 August, are before the battle.",
+  },
   // Battle of Chumb
   Q4870703: {
     start: '1971-12-03',
@@ -347,11 +563,41 @@ export const DATE_OVERRIDES: Record<string, { start: string; end?: string; why: 
     end: '1991-03-31',
     why: "until 31 March 1991, when the city was taken; Wikidata's end, 11 April 1991, is later (its start, January 1980, is kept).",
   },
+  // Operation Olive Branch (Turkish military operation in Afrin)
+  Q47465940: {
+    start: '2018-01-20',
+    end: '2018-03-24',
+    why: "20 January – 24 March 2018; Wikidata's point in time, 9 August 2019, is not the operation's.",
+  },
+  // Battle of Popasna
+  Q111835493: {
+    start: '2022-04-18',
+    end: '2022-05-07',
+    why: '18 April – 7 May 2022; Wikidata gives only a start, 18 March.',
+  },
+  // Battle of Lysychansk
+  Q112114966: {
+    start: '2022-06-25',
+    end: '2022-07-03',
+    why: "25 June – 3 July 2022; Wikidata's start, 26 February, is four months before the battle.",
+  },
+  // Battle of Bakhmut
+  Q112114958: {
+    start: '2022-07',
+    end: '2023-05-20',
+    why: "July 2022 – 20 May 2023; Wikidata's range, 9 August 2022 – 7 January 2024, runs seven months past the end.",
+  },
   // Al-Shifa Hospital siege
   Q123422121: {
     start: '2024-03-18',
     end: '2024-04-01',
     why: "two sieges, 11–24 November 2023 and 18 March – 1 April 2024. A record has one span, and Wikidata's November 2023 – 1 April 2024 would list it on the months between, so it keeps the second, which Wikidata gives to the day.",
+  },
+  // Velyka Novosilka offensive
+  Q113686825: {
+    start: '2024-11-11',
+    end: '2025-01-28',
+    why: '11 November 2024 – 28 January 2025, the offensive the article is about; Wikidata gives only a start, 14 March 2022.',
   },
 };
 
@@ -558,12 +804,18 @@ function importance(sitelinks: number): 1 | 2 | 3 | 4 {
 async function main() {
   const battles = await fetchBattles();
   console.log(`battles with date + coordinates: ${battles.size}`);
-  // A date set by hand can go once Wikidata gives it, or the battle is gone.
-  for (const id of Object.keys(DATE_OVERRIDES)) {
+  // A date set by hand can go once Wikidata gives it (and the description set with it, if
+  // any), or the battle is gone.
+  for (const [id, set] of Object.entries(DATE_OVERRIDES)) {
     const b = battles.get(id);
     if (!b) console.warn(`date set by hand for ${id}, which is not among the battles: drop it`);
-    else if (sameDate(bestDate(b.dates), b.date))
+    else if (
+      sameDate(bestDate(b.dates), b.date) &&
+      (set.description ?? b.description) === b.description
+    )
       console.log(`date set by hand for ${id} (${b.label}) is now Wikidata's: drop it`);
+    else if (set.description === b.description)
+      console.log(`description set by hand for ${id} (${b.label}) is now Wikidata's: drop it`);
   }
 
   // Walk "part of" up to four levels to name the war and link curated conflicts.
@@ -625,7 +877,8 @@ async function main() {
       return [
         b.qid,
         b.label,
-        b.description,
+        // Wikidata's, unless the date set by hand comes with one (DATE_OVERRIDES).
+        DATE_OVERRIDES[b.qid]?.description ?? b.description,
         b.type,
         b.date.start,
         b.date.end,

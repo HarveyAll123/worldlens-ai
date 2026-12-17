@@ -246,6 +246,10 @@ describe('dating the battle layer (scripts/build-battles.ts)', () => {
       expect(e, qid).toBeDefined();
       expect(e!.time, qid).toEqual(temporal(d));
       expect(e!.provenance.note, qid).toContain(set.why);
+      // And the description set with it, where Wikidata's repeats the wrong date.
+      const said =
+        set.description && `${set.description[0]!.toUpperCase()}${set.description.slice(1)}.`;
+      if (said) expect(e!.summary?.startsWith(said), qid).toBe(true);
     }
     const noted = BATTLE_EVENTS.filter((e) => e.provenance.note?.includes('set by WorldLens'));
     expect(noted.map((e) => e.id.slice(3)).sort()).toEqual(Object.keys(DATE_OVERRIDES).sort());
