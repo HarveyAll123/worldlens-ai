@@ -29,6 +29,7 @@ const index = (polities: OhmPolity[]): OhmIndex => ({
   tileDeg: 30,
   tiles: new Set(),
   polities,
+  carried: [],
 });
 
 // The Kingdom of the Netherlands, 1985–1996, as the index has it now, and as a signed-in user
