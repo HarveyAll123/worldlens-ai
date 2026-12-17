@@ -8,6 +8,7 @@ import {
   formatTemporal,
   haversineKm,
   normalizeText,
+  resolutionFor,
   type ClientAction,
   type WorldEvent,
 } from '@worldlens/shared';
@@ -169,7 +170,8 @@ export async function runOfflineAssistant(
       }
       events.sort((a, b) => a.time.start.localeCompare(b.time.start));
       for (const e of events.slice(0, 8)) {
-        await s.client('set_time', { date: e.time.start, resolution: 'day' });
+        // At the event's own precision: a change dated to the month is on no day of it.
+        await s.client('set_time', { date: e.time.start, resolution: resolutionFor(e.time) });
         await s.client('open_event', { event_id: e.id });
       }
       const ba = await s.server<Record<string, unknown>>('get_border_at_date', {
@@ -229,10 +231,7 @@ export async function runOfflineAssistant(
     for (const r of related) {
       const e = await ctx.repo.getEvent(r.id as string, ctx.nowMs);
       if (!e) continue;
-      await s.client('set_time', {
-        date: e.time.start,
-        resolution: e.time.precision === 'minute' ? 'hour' : e.time.precision,
-      });
+      await s.client('set_time', { date: e.time.start, resolution: resolutionFor(e.time) });
       await s.client('fly_to', {
         lat: e.location.lat,
         lon: e.location.lon,
@@ -313,12 +312,7 @@ export async function runOfflineAssistant(
     ) {
       await s.client('set_time', {
         date: top.time.start,
-        resolution:
-          top.type === 'HISTORY'
-            ? top.time.precision === 'minute'
-              ? 'hour'
-              : top.time.precision
-            : 'year',
+        resolution: top.type === 'HISTORY' ? resolutionFor(top.time) : 'year',
       });
     } else if (top.type === 'NEWS') {
       await s.client('return_to_live', {});

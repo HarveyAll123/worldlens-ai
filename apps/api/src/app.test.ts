@@ -8,7 +8,7 @@ import {
   utcMs,
   type ClientAction,
 } from '@worldlens/shared';
-import { BATTLE_EVENTS } from '@worldlens/shared/data';
+import { BATTLE_EVENTS, HISTORICAL_EVENTS } from '@worldlens/shared/data';
 import { CityRouteQuery, createApp } from './app';
 import { createDeps } from './deps';
 import type { Env } from './env';
@@ -162,6 +162,21 @@ describe('events', () => {
     expect(await ids(year, 'year')).toContain(yearOnly.id);
     expect(await ids(`${year}-07`, 'month')).not.toContain(yearOnly.id);
     expect(await ids(`${year}-07-04`, 'day')).not.toContain(yearOnly.id);
+  });
+  it('lists the eruption of Tambora and the division of Korea on their days', async () => {
+    const { json } = setup();
+    const ids = async (t: string) =>
+      (
+        await json<{ events: Array<{ id: string }> }>(
+          `/api/events?mode=historical&t=${t}&res=day&limit=500`,
+        )
+      ).body.events.map((e) => e.id);
+    // Dated to the month, the great eruption (5–11 April 1815) and the division (10–17 August
+    // 1945) were on none of their days.
+    expect(await ids('1815-04-10')).toContain('hist-tambora-1815');
+    expect(await ids('1815-04-20')).not.toContain('hist-tambora-1815');
+    expect(await ids('1945-08-15')).toContain('hist-division-of-korea');
+    expect(await ids('1945-08-20')).not.toContain('hist-division-of-korea');
   });
   it('includes Wikidata battles unless the battle layer is off', async () => {
     const { json } = setup();
@@ -428,6 +443,40 @@ describe('offline assistant (no AI key)', () => {
       ]),
     );
     expect(r.reply).toMatch(/1930|snapshot|approximate/i);
+  });
+  it('steps through territorial changes at times that list them, however they are dated', async () => {
+    const opened = async () => {
+      const { post, json } = setup();
+      const { body } = await post(
+        '/api/ai/chat',
+        chat('How did the territory of South Korea change between 1945 and 1953?'),
+      );
+      const steps: Array<{ id: string; listed: boolean }> = [];
+      let at: { date: string; resolution: string } | null = null;
+      for (const a of (body as { actions: ClientAction[] }).actions) {
+        if (a.tool === 'set_time') at = a.args as { date: string; resolution: string };
+        if (a.tool !== 'open_event' || !at) continue;
+        const id = (a.args as { event_id: string }).event_id;
+        const list = await json<{ events: Array<{ id: string }> }>(
+          `/api/events?mode=historical&t=${at.date}&res=${at.resolution}&limit=500`,
+        );
+        steps.push({ id, listed: list.body.events.some((e) => e.id === id) });
+      }
+      return steps;
+    };
+    expect(await opened()).toContainEqual({ id: 'hist-division-of-korea', listed: true });
+    // Dated only to the month, as the division of Korea was: opened on 1 August 1945, a day
+    // that does not list it. It opens in its month.
+    const korea = HISTORICAL_EVENTS.find((e) => e.id === 'hist-division-of-korea')!;
+    const dated = korea.time;
+    korea.time = { start: '1945-08', precision: 'month', approximate: false };
+    try {
+      const steps = await opened();
+      expect(steps.map((s) => s.id)).toContain('hist-division-of-korea');
+      expect(steps.filter((s) => !s.listed)).toEqual([]);
+    } finally {
+      korea.time = dated;
+    }
   });
   it('"I have $20. How can I help?" opens a review screen only — never pays', async () => {
     const { post } = setup();
