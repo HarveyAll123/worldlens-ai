@@ -309,7 +309,8 @@ export class GlobeController {
     this.text.add((f) => this.events.paint(f));
     // Place names are placed after the event titles, around them — and while the view moves,
     // a name that would run into an event (a marker or its title), a country name or a marked
-    // place steps aside. Country names stay where their countries are, and give way to events.
+    // place steps aside. Country names stay where their countries are, and give way to events
+    // and to a larger country's name.
     this.borders.keepClearOf = () => this.events.obstacles();
     // An event's title does not cover the marked place's name or pin.
     this.events.keepClearOf = () => this.placeMark.rects();
@@ -1675,6 +1676,8 @@ export class GlobeController {
     obstacles: number;
     overlaps: { name: string; with: 'name' | 'event' | 'country name' }[];
     countries: number;
+    /** The country names written, by name. */
+    countryNames: string[];
     countryOverlaps: { name: string; with: string }[];
   } {
     const names = this.places.boxes();
@@ -1701,6 +1704,7 @@ export class GlobeController {
       obstacles: events.length + others.length,
       overlaps,
       countries: countries.length,
+      countryNames: countries.map((c) => c.text),
       countryOverlaps,
     };
   }
