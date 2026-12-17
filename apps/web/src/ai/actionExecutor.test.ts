@@ -4,10 +4,13 @@ import type { AccountUser } from '../lib/account';
 import { useAccount } from '../state/account';
 import { useAppStore } from '../state/store';
 import { actionLabel } from './actionLabels';
+import type { QueryClient } from '@tanstack/react-query';
 import { cityLimitsQuery, placeNamesQuery, placeShapesQuery } from '../hooks/useData';
+import { identifyCountry } from '../lib/countries';
 import { noteGlobeInput } from '../lib/viewOwner';
 import { queryClient } from '../lib/queryClient';
 import {
+  applyAction,
   goToTourStep,
   markPlace,
   resolutionForIso,
@@ -124,6 +127,34 @@ describe('AI action executor', () => {
     expect(resolutionForIso('1945-05-08')).toBe('day');
     expect(resolutionForIso('2026-10-14T09:00:00Z')).toBe('hour');
     expect(toSteps([])).toEqual([]);
+  });
+});
+
+describe('opening a country (open_country)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('stands down, saying nothing, for a country clicked while the index loads', async () => {
+    const empty = { retrieved: '', tileDeg: 30, tiles: new Set(), polities: [] };
+    let arrive!: () => void;
+    const loaded = new Promise<void>((r) => (arrive = r));
+    vi.spyOn(queryClient, 'ensureQueryData').mockImplementation(
+      () => loaded.then(() => empty) as never,
+    );
+    useAppStore.getState().announce('');
+    const asked = applyAction({ tool: 'open_country', args: { name: 'Atlantis' } });
+    // The user clicks the globe meanwhile (open sea here).
+    const sea = { ensureQueryData: () => loaded.then(() => empty) } as unknown as QueryClient;
+    const clicked = identifyCountry(sea, -30, 40);
+    arrive();
+    await clicked;
+    expect(await asked).toBe(null);
+    expect(useAppStore.getState().announcement).toBe('');
+    // Left alone, it says the name is not on the map.
+    const alone = applyAction({ tool: 'open_country', args: { name: 'Atlantis' } });
+    expect(await alone).toBe(undefined);
+    expect(useAppStore.getState().announcement).toBe('No country named Atlantis on the map');
   });
 });
 
