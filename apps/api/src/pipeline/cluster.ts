@@ -91,6 +91,11 @@ export interface ArticleFeatures {
    */
   struck: LocationCandidate[];
   location: EventLocation | null;
+  /**
+   * For a quake's report placed nowhere, where GDELT puts the place it names (a country the map
+   * lacks, as Tonga): compared with other quakes' places, never shown.
+   */
+  unmapped: QuakeReport['location'];
   category: EventCategory;
   categoryConfidence: number;
   /** The magnitude the headline gives an earthquake, in tenths (quake.ts), or null. */
@@ -137,6 +142,7 @@ export function buildFeatures(articles: NormalizedArticle[]): ArticleFeatures[] 
     const candidates = withHints(article.placeHints, locationCandidates(entities), entities);
     const { category, confidence } = categorize(article.headline);
     const magnitude = quakeMagnitude(article.headline);
+    const location = resolveLocation([candidates]);
     return {
       article,
       tokens,
@@ -149,12 +155,23 @@ export function buildFeatures(articles: NormalizedArticle[]): ArticleFeatures[] 
         magnitude === null
           ? candidates
           : struckCandidates(article.headline, candidates, namedPlaces(entities)),
-      location: resolveLocation([candidates]),
+      location,
+      unmapped: magnitude === null || location ? null : unmappedPlace(article.placeHints),
       category,
       categoryConfidence: confidence,
       magnitude,
     };
   });
+}
+
+/**
+ * Where GDELT puts the first place it found that the map cannot show. A great quake's report
+ * placed nowhere would join any other of its magnitude (sameQuake): "USGS reports magnitude 7.1
+ * earthquake near Tonga" the story of an M7.0 off Kamchatka.
+ */
+function unmappedPlace(hints: NormalizedArticle['placeHints']): QuakeReport['location'] {
+  const h = hints?.[0];
+  return h ? { lat: h.lat, lon: h.lon, precision: h.precision, countryCode: null } : null;
 }
 
 /**
@@ -187,14 +204,15 @@ const struckLocation = (a: ArticleFeatures) =>
 /** An article as a report of an earthquake, for sameQuake: its magnitude, place and time. */
 const articleQuake = (a: ArticleFeatures): QuakeReport => ({
   magnitudes: a.magnitude === null ? [] : [a.magnitude],
-  location: struckLocation(a),
+  location: struckLocation(a) ?? a.unmapped,
   startMs: a.article.publishedAtMs,
   endMs: a.article.publishedAtMs,
 });
 
 /**
  * A cluster as the story of an earthquake: the magnitudes and times of the articles that give
- * one (others may have joined it by their words), and where they say it struck.
+ * one (others may have joined it by their words), and where they say it struck (else where
+ * GDELT puts a place of theirs the map lacks).
  */
 function clusterQuake(c: Cluster): QuakeReport {
   let startMs = Infinity;
@@ -204,7 +222,8 @@ function clusterQuake(c: Cluster): QuakeReport {
       startMs = Math.min(startMs, m.article.publishedAtMs);
       endMs = Math.max(endMs, m.article.publishedAtMs);
     }
-  return { magnitudes: c.magnitudes, location: c.struckLocation, startMs, endMs };
+  const location = c.struckLocation ?? c.members.find((m) => m.unmapped)?.unmapped ?? null;
+  return { magnitudes: c.magnitudes, location, startMs, endMs };
 }
 
 /** Headlines this alike are the same report again (syndicated, or a bot's repeat). */

@@ -574,6 +574,28 @@ describe('clustering earthquake reports by their magnitude', () => {
     ]);
   });
 
+  it('a great quake’s report of a country the map lacks is no other quake’s story', () => {
+    const kamchatka = [0, 1, 2].map((i) =>
+      placed(
+        art("Magnitude 7.0 earthquake strikes off Russia's Kamchatka", `news${i}.ru`, i),
+        KAMCHATKA,
+      ),
+    );
+    // GDELT puts it in Tonga, which the map does not have: it is placed nowhere, and stays so.
+    const tonga = [0, 1].map((i) =>
+      placed(
+        art('USGS reports magnitude 7.1 earthquake near Tonga', `wire${i}.example`, 60 + i),
+        at('Tonga', -20, -175, 'country'),
+      ),
+    );
+    const clusters = clusterArticles(normalizeGdelt([...kamchatka, ...tonga]));
+    expect(clusters.map(titles).sort((a, b) => b.length - a.length)).toEqual([
+      kamchatka.map((a) => a.title),
+      tonga.map((a) => a.title),
+    ]);
+    expect(clusters.find((c) => c.members.length === 2)!.location).toBeNull();
+  });
+
   it('a story that took a 6.8 and a 6.7 takes a 6.9 too, as it would alone', () => {
     const reports = [
       placed(
