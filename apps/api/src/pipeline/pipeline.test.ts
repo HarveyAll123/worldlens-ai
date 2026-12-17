@@ -458,6 +458,86 @@ describe('clustering earthquake reports by their magnitude', () => {
     expect(png).toHaveLength(1);
   });
 
+  it('a great quake’s reports from where its tsunami was feared join it, an ocean away', () => {
+    const HAWAII = at('Hawaii, United States', 21.1098, -157.531, 'region');
+    const HONOLULU = at('Honolulu, Hawaii, United States', 21.3069, -157.858, 'city');
+    const USA = at('United States', 39.83, -98.58, 'country');
+    const kamchatka = [
+      placed(
+        art(
+          "Magnitude 8.8 earthquake off Russia's Kamchatka triggers tsunami warnings across Pacific",
+          'reuters.com',
+          0,
+        ),
+        KAMCHATKA,
+        RUSSIA,
+      ),
+      placed(
+        art(
+          "Massive 8.8 magnitude earthquake strikes off Russia's Kamchatka Peninsula",
+          'cnn.com',
+          20,
+        ),
+        KAMCHATKA,
+        RUSSIA,
+      ),
+      placed(
+        art(
+          'Japan issues tsunami warning after 8.8 magnitude earthquake off Russia',
+          'nhk.or.jp',
+          60,
+        ),
+        JAPAN,
+        RUSSIA,
+      ),
+      // Placed in Hawaii and California, 5,000 and 6,000 km away.
+      placed(
+        art(
+          'Hawaii orders evacuations as 8.8 magnitude earthquake sends tsunami across Pacific',
+          'hawaiinewsnow.com',
+          200,
+        ),
+        HAWAII,
+        HONOLULU,
+      ),
+      placed(
+        art(
+          'Tsunami waves hit Hawaii after magnitude 8.8 earthquake off Kamchatka',
+          'apnews.com',
+          240,
+        ),
+        HAWAII,
+        KAMCHATKA,
+      ),
+      placed(
+        art(
+          'California coast braces for tsunami after 8.8 magnitude earthquake off Russia',
+          'latimes.com',
+          300,
+        ),
+        CALIFORNIA,
+        USA,
+        RUSSIA,
+      ),
+      placed(
+        art('Tsunami from 8.8 magnitude earthquake reaches California coast', 'sfgate.com', 420),
+        CALIFORNIA,
+      ),
+    ];
+    const clusters = clusterArticles(normalizeGdelt(kamchatka));
+    expect(clusters.map(titles)).toHaveLength(1);
+    // Another great quake of that magnitude, struck in Hawaii, stays apart.
+    const hilo = placed(
+      art('Magnitude 8.8 earthquake strikes near Hilo, Hawaii', 'usgs.example', 260),
+      HAWAII,
+    );
+    const two = clusterArticles(normalizeGdelt([...kamchatka.slice(0, 3), hilo]));
+    expect(two.map(titles).sort((a, b) => b.length - a.length)).toEqual([
+      kamchatka.slice(0, 3).map((a) => a.title),
+      ['Magnitude 8.8 earthquake strikes near Hilo, Hawaii'],
+    ]);
+  });
+
   it('a story that took a 6.8 and a 6.7 takes a 6.9 too, as it would alone', () => {
     const reports = [
       placed(
