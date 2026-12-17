@@ -7,7 +7,8 @@
  * Output (committed; CC0): packages/shared/src/data/battles.json — one compact row per battle.
  * Wikidata changes daily, so re-running the script refreshes the snapshot; the output records
  * when it was generated. Battles already curated in historical-events.ts (same English
- * Wikipedia article) are skipped so the curated record wins.
+ * Wikipedia article) are skipped so the curated record wins, and the few whose statements
+ * mislead the date rules keep the dates set by hand in DATE_OVERRIDES.
  */
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -222,12 +223,177 @@ export function bestDate(dates: BattleDate[]): BattleDate {
   return rest.reduce((best, d) => finerDate(best, d), first!);
 }
 
+/**
+ * Battles that the rules above date wrongly from Wikidata's statements, with the dates their
+ * Wikipedia article gives instead and why. Most have a range that takes in the battle's point
+ * in time but is not the battle's own — the siege around a sortie, the campaign around a
+ * battle, a range that runs on past the end or has a typo in its year — which the rules keep,
+ * so the battle was listed on days it was not fought (the typo in the Battle of the Frontiers'
+ * end would put it on more than 1,800). In December 2026 each battle the rules had just
+ * re-dated (to a range around its point in time, or to the certain part of a range whose ends
+ * are known to different precisions) was checked against its English Wikipedia article (for
+ * Kavkaria, the Greek one), and those listed a week or more beyond the article's dates are
+ * here. Left as Wikidata gives them: ranges a few days off, as sources differ; those the
+ * article's own text bears out (fighting before or after the dates in its infobox, a date in
+ * the Julian calendar); and battles with no such article, all of them ranges the rules only
+ * narrow to the part that is certain. Dates are written as Wikidata states them, a day, a month
+ * or a year at each end (`statedDate`), and the record says where they come from (battles.json
+ * `dateOverrides`). The build names any entry Wikidata has come to agree with, so it can go.
+ */
+export const DATE_OVERRIDES: Record<string, { start: string; end?: string; why: string }> = {
+  // Battle of Castellón
+  Q2888259: {
+    start: '1809-01-01',
+    why: 'an ambush on 1 January 1809; Wikidata also gives 25 December 1808 – 2 January 1809.',
+  },
+  // Battle of Bayonne
+  Q3485838: {
+    start: '1814-04-14',
+    why: "a sortie from the besieged city on 14 April 1814; Wikidata's range, 27 February – 5 June 1814, is months wider.",
+  },
+  // Battle of Kavkaria (no English article)
+  Q12880443: {
+    start: '1827-09-07',
+    end: '1827-09-08',
+    why: "fought on 26–27 August 1827 (Greek Wikipedia), Julian dates: 7–8 September in the Gregorian calendar the timeline uses. Wikidata gives both pairs of days, each marked as the other calendar's, so together they spanned 26 August – 20 September.",
+  },
+  // Battle of the Frontiers
+  Q687572: {
+    start: '1914-08-07',
+    end: '1914-09-06',
+    why: "7 August – 6 September 1914; Wikidata's end, 13 September 1919, has the wrong year.",
+  },
+  // Battle of Delville Wood
+  Q1096151: {
+    start: '1916-07-15',
+    end: '1916-09-03',
+    why: "15 July – 3 September 1916; Wikidata's range, 14 July – 15 September, is wider.",
+  },
+  // Battle of Transylvania
+  Q2633083: {
+    start: '1916-08-27',
+    end: '1916-10-16',
+    why: "27 August – 16 October 1916, by when the Romanian armies had been driven out of Transylvania; Wikidata's end, 26 November, is later.",
+  },
+  // Battle of Drocourt-Quéant Line
+  Q5308173: {
+    start: '1918-09-01',
+    end: '1918-09-03',
+    why: '1–3 September 1918; Wikidata gives 1917 – 11 November 1918.',
+  },
+  // Battle of Daugavpils
+  Q1135598: {
+    start: '1920-01-03',
+    end: '1920-01-05',
+    why: "3–5 January 1920; Wikidata's end, 25 January, is later.",
+  },
+  // Battle of Kilometer 7
+  Q4871442: {
+    start: '1932-11-07',
+    end: '1933-02',
+    why: "7 November 1932 – February 1933; Wikidata's start, 7 November 1931, has the wrong year.",
+  },
+  // Battle of Ingavi (1935)
+  Q2887982: {
+    start: '1935-06-04',
+    end: '1935-06-08',
+    why: "4–8 June 1935; Wikidata's range, May – 12 June 1935, is wider.",
+  },
+  // Battle of Sidon (1941)
+  Q29075700: {
+    start: '1941-06-13',
+    end: '1941-06-15',
+    why: "13–15 June 1941; Wikidata's range, 8 June – 14 July 1941, is that of the Syria–Lebanon campaign.",
+  },
+  // Demyansk Pocket
+  Q161033: {
+    start: '1942-02-08',
+    end: '1942-05-20',
+    why: "8 February – 20 May 1942; Wikidata's start, 7 January, is that of the Soviet offensive that made the pocket.",
+  },
+  // Defense of the Adzhimushkay quarry
+  Q1984212: {
+    start: '1942-05-16',
+    end: '1942-10-30',
+    why: '16 May – 30 October 1942, the end Wikidata also gives as its point in time; its end time, 30 November, is a month later.',
+  },
+  // Kozara Offensive
+  Q2985697: {
+    start: '1942-06-10',
+    end: '1942-07-17',
+    why: '10 June – 17 July 1942; Wikidata gives August 1942 for its end and its point in time.',
+  },
+  // Case Blue
+  Q158287: {
+    start: '1942-06-28',
+    end: '1942-11-24',
+    why: "28 June – 24 November 1942; Wikidata's start, 1 June, is earlier.",
+  },
+  // Battle of the Green Islands
+  Q4391729: {
+    start: '1944-02-15',
+    end: '1944-02-20',
+    why: "15–20 February 1944; Wikidata's range, 29 January – 27 February, also takes in the reconnaissance of late January.",
+  },
+  // Battle of Chumb
+  Q4870703: {
+    start: '1971-12-03',
+    end: '1971-12-11',
+    why: '3–11 December 1971; Wikidata gives only months, November – December 1971.',
+  },
+  // Siege of Khost
+  Q3080960: {
+    start: '1980-01',
+    end: '1991-03-31',
+    why: "until 31 March 1991, when the city was taken; Wikidata's end, 11 April 1991, is later (its start, January 1980, is kept).",
+  },
+  // Al-Shifa Hospital siege
+  Q123422121: {
+    start: '2024-03-18',
+    end: '2024-04-01',
+    why: "two sieges, 11–24 November 2023 and 18 March – 1 April 2024. A record has one span, and Wikidata's November 2023 – 1 April 2024 would list it on the months between, so it keeps the second, which Wikidata gives to the day.",
+  },
+};
+
+/**
+ * A start and an end as Wikidata would state them — "1932-11-07" a day, "1933-02" a month,
+ * "1933" a year — read as dateOfRow reads a statement, so a date set by hand is stored the way
+ * the rules store Wikidata's (ends known to different precisions as the part that is certain).
+ */
+export function statedDate(start: string, end?: string): BattleDate {
+  const statement = (iso: string) => {
+    const m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$/.exec(iso);
+    if (!m) throw new Error(`not a day, a month or a year: ${iso}`);
+    return {
+      time: { value: `${m[1]}-${m[2] ?? '01'}-${m[3] ?? '01'}T00:00:00Z` },
+      prec: { value: m[3] ? '11' : m[2] ? '10' : '9' },
+    };
+  };
+  const from = statement(start);
+  const until = end ? statement(end) : null;
+  const date = dateOfRow({ ...from, ...(until ? { end: until.time, endPrec: until.prec } : {}) });
+  if (!date || (end && !date.end)) throw new Error(`not a date: ${start} – ${end}`);
+  return date;
+}
+
+/** A battle's date: the one set by hand (DATE_OVERRIDES), else the best of its statements'. */
+export function battleDate(qid: string, dates: BattleDate[]): BattleDate {
+  const set = DATE_OVERRIDES[qid];
+  return set ? statedDate(set.start, set.end) : bestDate(dates);
+}
+
+const sameDate = (a: BattleDate, b: BattleDate) =>
+  a.start === b.start &&
+  a.end === b.end &&
+  a.precision === b.precision &&
+  a.dateLabel === b.dateLabel;
+
 interface Battle {
   qid: string;
   label: string;
   description: string | null;
   type: (typeof TYPES)[string];
-  /** The best of `dates` (bestDate), once every row is in. */
+  /** Its date (battleDate), once every row is in. */
   date: BattleDate;
   /** The date of each of its statements. */
   dates: BattleDate[];
@@ -294,7 +460,7 @@ async function fetchBattles(): Promise<Map<string, Battle>> {
       parents: part ? [part] : [],
     });
   }
-  for (const b of out.values()) b.date = bestDate(b.dates);
+  for (const b of out.values()) b.date = battleDate(b.qid, b.dates);
   return out;
 }
 
@@ -385,6 +551,13 @@ function importance(sitelinks: number): 1 | 2 | 3 | 4 {
 async function main() {
   const battles = await fetchBattles();
   console.log(`battles with date + coordinates: ${battles.size}`);
+  // A date set by hand can go once Wikidata gives it, or the battle is gone.
+  for (const id of Object.keys(DATE_OVERRIDES)) {
+    const b = battles.get(id);
+    if (!b) console.warn(`date set by hand for ${id}, which is not among the battles: drop it`);
+    else if (sameDate(bestDate(b.dates), b.date))
+      console.log(`date set by hand for ${id} (${b.label}) is now Wikidata's: drop it`);
+  }
 
   // Walk "part of" up to four levels to name the war and link curated conflicts.
   const items = new Map<string, Item>();
@@ -490,6 +663,13 @@ async function main() {
       'participants',
       'dateLabel',
     ],
+    // Where a battle's dates come from its Wikipedia article instead, and why (DATE_OVERRIDES).
+    dateOverrides: Object.fromEntries(
+      rows.flatMap((r) => {
+        const set = DATE_OVERRIDES[String(r[0])];
+        return set ? [[r[0], set.why]] : [];
+      }),
+    ),
     rows,
   };
   await writeFile(OUT, JSON.stringify(file) + '\n');

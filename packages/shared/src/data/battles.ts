@@ -3,7 +3,9 @@
  * `pnpm data:battles` (scripts/build-battles.ts). Records come straight from Wikidata — dates,
  * coordinates, participants and "part of" links are Wikidata's statements, not curated by
  * WorldLens — so they carry `provenance.provider = 'wikidata'` and the Wikidata item as a
- * reference. Battles also curated in historical-events.ts are excluded at build time.
+ * reference. Battles also curated in historical-events.ts are excluded at build time. The few
+ * whose Wikidata dates are not the battle's own have the dates of their Wikipedia article
+ * instead (DATE_OVERRIDES in the script), and their provenance note says so and why.
  *
  * Importance (level-of-detail) is derived from how many Wikipedia language editions describe
  * the battle: ≥40 → 4, ≥15 → 3, ≥5 → 2, else 1. Curated events keep the 5 tier for themselves.
@@ -30,13 +32,18 @@ type Row = [
   place: string | null,
   participants: Array<[string, 'person' | 'state' | 'other']>,
   /**
-   * Only where Wikidata knows the two ends to different precisions ("23 Jan 1942 – Feb 1942"):
+   * Only where the two ends are known to different precisions ("23 Jan 1942 – Feb 1942"):
    * start and end are then the part of the battle that is certain, and this says what is known.
    */
   dateLabel?: string,
 ];
 
-const data = battlesJson as unknown as { generated: string; rows: Row[] };
+const data = battlesJson as unknown as {
+  generated: string;
+  rows: Row[];
+  /** Why a battle's dates come from its Wikipedia article instead of Wikidata, by item. */
+  dateOverrides?: Record<string, string>;
+};
 
 /** Date the Wikidata snapshot was taken. */
 export const BATTLES_GENERATED = data.generated;
@@ -138,7 +145,11 @@ function build(r: Row): WorldEvent {
     hasTakeAction: false,
     provenance: {
       provider: 'wikidata',
-      note: `Wikidata item ${qid} (CC0), snapshot ${data.generated}. Not curated by WorldLens.`,
+      note: `Wikidata item ${qid} (CC0), snapshot ${data.generated}. ${
+        data.dateOverrides?.[qid]
+          ? `Dates set by WorldLens from Wikipedia: ${data.dateOverrides[qid]}`
+          : 'Not curated by WorldLens.'
+      }`,
       retrievedAt: data.generated,
     },
   };
