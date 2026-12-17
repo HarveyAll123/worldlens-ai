@@ -25,7 +25,7 @@ import {
   tracePinDot,
   widthOnScreen,
 } from './cityMark';
-import { countryNames, LABEL_MIN_AREA } from './countryNames';
+import { claimOrder, countryNames, giveWay, LABEL_MIN_AREA, type Box } from './countryNames';
 import { COLORS, fillColor } from './styles';
 import type { OverlayFrame } from './TextOverlay';
 import { paintSprite, textStyle, type TextSprites } from './textSprites';
@@ -52,6 +52,8 @@ export interface BorderLabel {
   lat: number;
   /** Size proxy (degrees²); larger entities are labelled first. */
   area: number;
+  /** The land the name is written on (km²), where known: the name with less gives way. */
+  land?: number;
 }
 
 interface Stroke {
@@ -364,20 +366,22 @@ const COUNTRY_STYLE = textStyle({
 });
 const COUNTRY_NEAR = 2.0e6;
 const COUNTRY_FAR = 1.4e7;
-/** A country name gives way to an event that comes this close, and returns with this much room. */
-const COUNTRY_LEAVE = 1;
-const COUNTRY_RETURN = 6;
 
-interface Box {
+/** A country's name, and where it is on screen as last painted. */
+interface CountryName extends NameAt {
+  /** Not written in the last frame: it gave way to an event or a larger country's name. */
+  covered: boolean;
+  box: Box;
   x: number;
   y: number;
-  width: number;
-  height: number;
+  alpha: number;
 }
 
 export class BordersLayer {
   private lines: LineSet;
-  private names: Array<NameAt & { covered: boolean }> = [];
+  private names: CountryName[] = [];
+  /** The names in front and in the frame, as of the last frame (reused: no garbage). */
+  private inView: CountryName[] = [];
   private fill: Cesium.Primitive | null = null;
   /**
    * What a country name gives way to — the events' markers and titles, where they are now. A
@@ -397,6 +401,7 @@ export class BordersLayer {
   clear(): void {
     this.lines.clear();
     this.names = [];
+    this.inView = [];
     if (this.fill) {
       this.scene.primitives.remove(this.fill);
       this.fill = null;
@@ -517,7 +522,7 @@ export class BordersLayer {
 
   /**
    * The names written on screen as last painted, and where (labelCheck): not behind the globe,
-   * faded out or given way to an event.
+   * faded out or given way to an event or another name.
    */
   drawnNames(): Array<Box & { text: string }> {
     const out: Array<Box & { text: string }> = [];
@@ -539,49 +544,55 @@ export class BordersLayer {
 
   /**
    * Replace only the names (cheap; lines and fills are untouched): one per country and one per
-   * spot, the largest countries first (countryNames).
+   * spot, the largest countries first (countryNames) — and on screen, the most land first
+   * (claimOrder), as the names that run into those before them give way.
    */
   setLabels(candidates: BorderLabel[], budget: number): void {
-    this.names = countryNames(candidates, budget).map((c) => ({
+    this.names = claimOrder(countryNames(candidates, budget)).map((c) => ({
       text: c.name,
       position: Cesium.Cartesian3.fromDegrees(c.lon, c.lat),
       covered: false,
+      box: { x: 0, y: 0, width: 0, height: 0 },
+      x: 0,
+      y: 0,
+      alpha: 0,
     }));
+    this.inView = [];
     this.stats = { ...this.stats, labels: this.names.length };
     this.scene.requestRender();
   }
 
   /**
    * The names, with every frame of the globe: centred on their point, standing on it — except
-   * under an event (a name that gave way needs a little more room to come back than it needed
-   * to stay, so it does not flicker on the edge).
+   * under an event, or over the name of a larger country written first (giveWay: a name that
+   * gave way needs a little more room to come back than it needed to stay, so it does not
+   * flicker on the edge).
    */
   paint(f: OverlayFrame): void {
     if (this.names.length === 0) return;
-    const taken = this.keepClearOf?.() ?? [];
+    const inView = this.inView;
+    inView.length = 0;
     for (const n of this.names) {
-      const alpha = nearness(this.scene, n.position, COUNTRY_NEAR, COUNTRY_FAR);
-      if (alpha < 0.02) continue;
+      n.alpha = nearness(this.scene, n.position, COUNTRY_NEAR, COUNTRY_FAR);
+      if (n.alpha < 0.02) continue;
       const w = onScreen(this.scene, n.position);
       if (!w || !inFrame(w, f)) continue;
-      const box = this.box(n.text, w);
-      const pad = n.covered ? COUNTRY_RETURN : COUNTRY_LEAVE;
-      n.covered = taken.some(
-        (o) =>
-          box.x < o.x + o.width + pad &&
-          box.x + box.width + pad > o.x &&
-          box.y < o.y + o.height + pad &&
-          box.y + box.height + pad > o.y,
-      );
+      n.x = w.x;
+      n.y = w.y;
+      n.box = this.box(n.text, w);
+      inView.push(n);
+    }
+    giveWay(inView, this.keepClearOf?.() ?? []);
+    for (const n of inView) {
       if (n.covered) continue;
       const sprite = f.sprites.get(n.text, COUNTRY_STYLE);
       if (!sprite) continue;
-      f.ctx.globalAlpha = alpha;
+      f.ctx.globalAlpha = n.alpha;
       paintSprite(
         f.ctx,
         sprite,
-        Math.round(w.x * f.sx),
-        Math.round(w.y * f.sy),
+        Math.round(n.x * f.sx),
+        Math.round(n.y * f.sy),
         'center',
         'baseline',
       );

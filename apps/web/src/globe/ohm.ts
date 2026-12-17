@@ -357,13 +357,20 @@ function meets(
 }
 
 /**
+ * The land (km²) of the part a polity's name is written on: a third number after its label
+ * point (scripts/lib/ohm-labels.ts; 0 for islands too small for the land data). Undefined in
+ * an index built before it was recorded, and for the few polities labelled without an area.
+ */
+export const labelLand = (p: OhmPolity): number | undefined => (p.label as readonly number[])[2];
+
+/**
  * Name labels for the active polities whose label point is in view ("w,s,e,n"; null = whole
- * globe), largest first — bbox area is a cheap size proxy.
+ * globe), largest first — bbox area is a cheap size proxy — with the land each is written on.
  */
 export function polityLabels(
   active: OhmPolity[],
   view: string | null = null,
-): Array<{ name: string; lon: number; lat: number; area: number }> {
+): Array<{ name: string; lon: number; lat: number; area: number; land?: number }> {
   const box = view?.split(',').map(Number);
   const inView = (lon: number, lat: number) => {
     if (!box || box.length !== 4 || !box.every(Number.isFinite)) return true;
@@ -378,6 +385,7 @@ export function polityLabels(
       lon: p.label[0],
       lat: p.label[1],
       area: Math.max(0, p.bbox[2] - p.bbox[0]) * Math.max(0, p.bbox[3] - p.bbox[1]),
+      land: labelLand(p),
     }))
     .sort((a, b) => b.area - a.area);
 }

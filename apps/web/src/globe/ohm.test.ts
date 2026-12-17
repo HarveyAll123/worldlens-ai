@@ -8,6 +8,7 @@ import {
   flagForPolity,
   followCountry,
   joinEnds,
+  labelLand,
   landBorders,
   parseOhmIndex,
   polityAt,
@@ -151,6 +152,21 @@ describe('OpenHistoricalMap dated borders', () => {
       'Small',
     ]);
   });
+
+  it('gives each name the land it is written on, where the index records it', () => {
+    // A third number after the label point (scripts/lib/ohm-labels.ts).
+    const isles = { ...polity('Isles', '1900', null, []), label: [10, 50, 0] };
+    const land = { ...polity('Land', '1900', null, []), label: [12, 48, 36_000] };
+    const old = polity('Old', '1900', null, []);
+    for (const p of [isles, land, old]) p.bbox = [0, 40, 20, 60];
+    const all = [isles, land, old] as OhmPolity[];
+    expect(polityLabels(all).map((l) => [l.name, l.land])).toEqual([
+      ['Isles', 0],
+      ['Land', 36_000],
+      ['Old', undefined],
+    ]);
+    expect(labelLand(old)).toBeUndefined();
+  });
 });
 
 describe('flags follow their own dates', () => {
@@ -259,6 +275,15 @@ describe('country names on the bundled snapshot', () => {
   };
   const within = ([lon, lat]: [number, number], [w, s, e, n]: number[]) =>
     lon >= w! && lon <= e! && lat >= s! && lat <= n!;
+
+  it('records the land of every name written from an area', () => {
+    // The few without one keep the mean of their vertices (ways that enclose nothing).
+    const without = index.polities.filter((p) => labelLand(p) === undefined);
+    expect(without.length).toBeLessThanOrEqual(7);
+    expect(
+      labelLand(activeOn(index.polities, '2020-01-01').find((p) => p.name === 'Maldives')!),
+    ).toBe(0);
+  });
 
   it("puts every country's name inside its own borders", () => {
     // By the app's own test (clicks, a selected country following the timeline). Left: specks
