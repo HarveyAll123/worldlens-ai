@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlaceName } from '@worldlens/shared';
 import {
   PLACE_STYLE,
+  echoesCountry,
   inZoom,
   nameBox,
   namesInTheClear,
@@ -30,6 +31,20 @@ const at = (p: PlaceName, x: number, y: number, width = 60, height = 14): PlaceC
 });
 
 describe('place names on the globe', () => {
+  it('leaves out an island group named like a country written on screen, not a capital', () => {
+    // Natural Earth names island groups after the states on them: "Seychelles" was written
+    // twice, a little apart.
+    const echo = echoesCountry(['Seychelles', 'Solomon Islands', 'Luxembourg', 'Côte d’Ivoire']);
+    expect(echo(place({ id: 'i1', name: 'Seychelles', kind: 'i' }))).toBe(true);
+    expect(echo(place({ id: 'i2', name: 'Solomon Is.', kind: 'i' }))).toBe(false);
+    expect(echo(place({ id: 'i3', name: 'SOLOMON ISLANDS', kind: 'i' }))).toBe(true);
+    expect(echo(place({ id: 'p1', name: "Cote d'Ivoire", kind: 'p' }))).toBe(true);
+    // A capital named like its country is a place of its own.
+    expect(echo(place({ id: 'C1', name: 'Luxembourg', kind: 'C' }))).toBe(false);
+    expect(echo(place({ id: 'i4', name: 'Amirante Is.', kind: 'i' }))).toBe(false);
+    expect(echoesCountry([])(place({ id: 'i5', name: 'Seychelles', kind: 'i' }))).toBe(false);
+  });
+
   it('appear by zoom: oceans first, small towns last', () => {
     expect(webZoom(156_543.03)).toBeCloseTo(0);
     expect(webZoom(156_543.03 / 8)).toBeCloseTo(3);

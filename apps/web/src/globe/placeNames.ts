@@ -6,7 +6,8 @@
  * - Where: most important first, each only where it overlaps nothing already taken — event
  *   markers and titles, country names, open panels, and the names placed before it — up to a
  *   budget for the screen's size. Cities sit beside a small dot (right, else left); other names
- *   centre on their place. Re-run when the camera settles, never while it moves.
+ *   centre on their place. Re-run when the camera settles, never while it moves. A name that
+ *   only repeats a country's name written nearby is left out (echoesCountry).
  * - In between, while the view moves: no name is added, but one that would touch an event's
  *   marker or title, or a more important name, steps aside until it is clear (namesInTheClear).
  */
@@ -152,6 +153,26 @@ export const PLACE_STYLE: Record<PlaceKindCode, Style> = {
     weight: 6,
   },
 };
+
+/** A name as two sources may spell it: no case, accents, spaces or punctuation. */
+const nameKey = (name: string) =>
+  name
+    .normalize('NFKD')
+    .replace(/[^\p{L}\p{N}]+/gu, '')
+    .toLowerCase();
+
+/**
+ * Which places only repeat a country's name written on screen: Natural Earth names island groups
+ * after the states on them, and "Seychelles" written twice, a little apart, read as a mistake
+ * (so do the Solomon and the Marshall Islands). A place with a dot is one of its own — a capital
+ * named like its country (Luxembourg, Djibouti) — and keeps its name.
+ */
+export function echoesCountry(
+  countries: readonly string[],
+): (place: Pick<PlaceName, 'name' | 'kind'>) => boolean {
+  const written = new Set(countries.map(nameKey));
+  return (p) => !PLACE_STYLE[p.kind].dot && written.has(nameKey(p.name));
+}
 
 /** The dark edge that separates a name from whatever is behind it. */
 const HALO = 'rgba(4, 6, 10, 0.92)';

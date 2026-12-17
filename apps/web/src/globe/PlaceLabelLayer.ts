@@ -22,6 +22,7 @@ import {
   DOT_GAP,
   MAX_BIAS,
   PLACE_STYLE,
+  echoesCountry,
   inZoom,
   nameBox,
   nameHeight,
@@ -171,10 +172,16 @@ export class PlaceLabelLayer {
 
   /**
    * Re-place the names for the settled view. `obstacles`: screen boxes already taken (event
-   * markers and titles, country names, panels); `safe`: the top bar and timeline margins.
+   * markers and titles, country names, panels); `safe`: the top bar and timeline margins;
+   * `countries`: the country names written, which a place's name does not repeat.
    */
-  relabel(obstacles: Rect[], safe: { top: number; bottom: number }): void {
+  relabel(
+    obstacles: Rect[],
+    safe: { top: number; bottom: number },
+    countries: readonly string[] = [],
+  ): void {
     if (!this.enabled || this.items.length === 0) return this.clear();
+    const echo = echoesCountry(countries);
     const width = this.scene.canvas.clientWidth;
     const height = this.scene.canvas.clientHeight;
     const zoom = webZoom(this.metresPerPixel());
@@ -184,7 +191,7 @@ export class PlaceLabelLayer {
     for (const item of this.items) {
       const p = item.place;
       if (p.minZoom > zoom + MAX_BIAS) break;
-      if (!inZoom(p, zoom)) continue;
+      if (!inZoom(p, zoom) || echo(p)) continue;
       if (view && !Cesium.Rectangle.contains(view, Cesium.Cartographic.fromDegrees(p.lon, p.lat)))
         continue;
       // A name already shown is judged where it is drawn: on the terrain, when it sits there.
