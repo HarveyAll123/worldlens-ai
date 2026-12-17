@@ -23,7 +23,9 @@
  *     region), or both in one country when one is placed only by it, from magnitude 5;
  *   - a big one is news for days, from all over the country it hit and across its borders:
  *     within 72 hours and 1,000 km (3,000 km from magnitude 7, whose tsunami warnings make news
- *     an ocean away; one that big is rare enough that a report placed nowhere joins it too), or
+ *     an ocean away; one that big is rare enough that a report placed nowhere joins it too, as
+ *     does one placed only where it was felt or its tsunami feared: "Tsunami threat to Hawaii
+ *     under evaluation after magnitude 7.4 earthquake hits off Alaska"), or
  *     in one country when one is placed only by its country. A report placed only by another
  *     country is another quake when no part of that country is within that reach; one placed
  *     in a region of the same country may be further, as the region is wide (Alaska's Aleutians
@@ -202,8 +204,11 @@ export function namedAs(headline: string, place: string): 'felt' | 'struck' | nu
 
 /**
  * A regular expression for the database (PostgreSQL's ~) that a title giving one of these
- * magnitudes, or one a big quake's reports may differ by, matches: it narrows the stored
- * stories worth comparing (sameQuake decides). Null for none.
+ * magnitudes matches, or a tenth off from 5.9 up: it narrows the stored stories worth comparing
+ * (sameQuake decides). That is enough: only a quake sameQuake finds the same continues a story,
+ * and the same quake's magnitudes are a tenth apart at most (from 6; below, the very one).
+ * Further apart, sameQuake cannot tell, and a stored story is found by its articles or headline.
+ * Null for none.
  */
 export function magnitudePattern(magnitudes: Iterable<number>): string | null {
   const forms = new Set<string>();

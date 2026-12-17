@@ -18,7 +18,8 @@ export interface BuiltEvent {
   sources: NewsSource[];
   /**
    * Where clustering placed the story, when it is shown somewhere more precise (storyLocation):
-   * story continuity compares stories by this place, as clustering did.
+   * story continuity compares the run's stories by this place, as clustering did. A stored
+   * story carries the place it is shown at, the only one the database keeps (continuity.ts).
    */
   clusterLocation?: WorldEvent['location'];
 }

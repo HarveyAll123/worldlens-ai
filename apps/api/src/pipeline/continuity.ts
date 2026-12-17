@@ -93,8 +93,12 @@ export function headlineKey(title: string): string | null {
 }
 
 /**
- * Where clustering placed a story: stories are compared there, not where one is shown when that
- * is more precise (build-events.ts), as clustering compared their articles.
+ * Where clustering placed a story of this run: it is compared with earlier ones there, not where
+ * it is shown when that is more precise (build-events.ts), as clustering compared its articles.
+ * Held in memory, it keeps this place for the next run (priorOf); loaded from the database, an
+ * earlier story carries the place it is shown at, the only one stored: mostly a place in the
+ * country it was grouped in, where stories that agree still agree (the M6.8 grouped on Mexico's
+ * label point continues the copy shown in Chiapas).
  */
 const placeOf = (b: BuiltEvent): EventLocation => b.clusterLocation ?? b.event.location;
 
