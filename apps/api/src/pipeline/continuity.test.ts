@@ -530,20 +530,60 @@ describe('earthquake stories', () => {
     const MEXICO_CITY = at(19.444, -99.133, 'city', 'MEX', 'Mexico City, Mexico');
     // Chiapas, stored with Guatemala's country code.
     const CHIAPAS = at(16.5, -91.75, 'city', 'GTM', 'Chiapas, Mexico');
-    const story = (id: string, n: number, where: ReturnType<typeof at>, confidence: number) =>
+    const TAPACHULA = at(14.9, -92.267, 'city', 'MEX', 'Tapachula, Mexico');
+    const story = (
+      id: string,
+      title: string,
+      n: number,
+      where: ReturnType<typeof at>,
+      confidence: number,
+    ) =>
       prior(
         id,
         Array.from({ length: n }, (_, i) => `art-${id}.com-${i}`),
-        { title: 'Magnitude 6.8 earthquake', ...where, locationConfidence: confidence },
+        { title, ...where, locationConfidence: confidence },
       );
-    const kept = story('news-f96cba08b11575', 146, MEXICO, 0.56);
+    // The live copies, as stored.
+    const kept = story(
+      'news-f96cba08b11575',
+      'Powerful Magnitude 6.8 Earthquake Rocks Mexico',
+      146,
+      MEXICO,
+      0.56,
+    );
+    const metro = story(
+      'news-db9b0ec7008da2',
+      'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro',
+      1,
+      MEXICO_CITY,
+      0.75,
+    );
+    const chiapas = story(
+      'news-8be53134c7afa9',
+      'Deep Magnitude 6.8 Earthquake Shakes Chiapas, Injuring Seven and Forcing More Than 1,000 Evacuations',
+      1,
+      CHIAPAS,
+      0.8,
+    );
     const copies = [
-      story('news-778e5cd5dd941a', 46, MEXICO, 0.47),
-      story('news-db9b0ec7008da2', 1, MEXICO_CITY, 0.75),
-      story('news-8be53134c7afa9', 1, CHIAPAS, 0.8),
-      story('news-926189d9dd2a8a', 1, MEXICO, 0.6),
+      story(
+        'news-778e5cd5dd941a',
+        '6.8-magnitude earthquake strikes southern Mexico',
+        46,
+        MEXICO,
+        0.47,
+      ),
+      metro,
+      chiapas,
+      story(
+        'news-926189d9dd2a8a',
+        '6.8-Magnitude Earthquake Strikes Southern Mexico as Seismic Activity Continues Along the Pacific Ring of Fire',
+        1,
+        MEXICO,
+        0.6,
+      ),
     ];
-    // One article each for Mexico City and Chiapas: the surer place, in Mexico.
+    // Chiapas: the metro's copy is placed where the quake was felt.
     expect(keptPlace(kept, copies)).toEqual({
       name: 'Chiapas, Mexico',
       lat: 16.5,
@@ -552,18 +592,41 @@ describe('earthquake stories', () => {
       countryCode: 'MEX',
       confidence: 0.48,
     });
-    // More articles name Mexico City: there.
-    const metro = story('news-metro', 3, MEXICO_CITY, 0.75);
-    expect(keptPlace(kept, [...copies, metro])).toMatchObject({ name: 'Mexico City, Mexico' });
+    // However many articles it has, and however sure its place.
+    const busyMetro = {
+      ...metro,
+      articleIds: new Set(['m1', 'm2', 'm3']),
+      locationConfidence: 0.9,
+    };
+    expect(keptPlace(kept, [chiapas, busyMetro])).toMatchObject({ name: 'Chiapas, Mexico' });
+    // More articles in copies that say the quake struck Mexico City: there.
+    const shook = story(
+      'news-shook',
+      'Magnitude 6.8 earthquake shakes Mexico City',
+      3,
+      MEXICO_CITY,
+      0.75,
+    );
+    expect(keptPlace(kept, [...copies, shook])).toMatchObject({ name: 'Mexico City, Mexico' });
+    // Two places named alike: it stays in Mexico, the surer place or not.
+    const tapachula = story(
+      'news-tapachula',
+      'M6.8 earthquake strikes near Tapachula, Mexico',
+      1,
+      TAPACHULA,
+      0.75,
+    );
+    expect(keptPlace(kept, [chiapas, tapachula])).toBeNull();
     // A place in another country does not move it, and a story placed in a town stays there.
     const guatemala = story(
       'news-41f8e6d268785c',
+      'Mexico earthquake: 6.8 magnitude quake rocks Mexico, tremors felt in Guatemala',
       2,
       at(14.6, -90.5, 'city', 'GTM', 'Guatemala City, Guatemala'),
       0.8,
     );
     expect(keptPlace(kept, [copies[0]!, guatemala])).toBeNull();
-    expect(keptPlace(copies[1]!, [kept, copies[2]!])).toBeNull();
+    expect(keptPlace(metro, [kept, chiapas])).toBeNull();
   });
 
   // Reuters' "…, US Geological Survey says" made the United States a country both named.
