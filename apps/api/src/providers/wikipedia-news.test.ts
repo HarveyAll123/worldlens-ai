@@ -95,13 +95,13 @@ describe('past news from Wikipedia', () => {
     expect(nine!.event.location.name).toMatch(/New York/);
   });
 
-  it('places news an agency gives in its country, unless the sentence names another place', () => {
-    const at = (date: string, text: string) =>
+  it('places news an agency gives in its country, unless the item names another place', () => {
+    const at = (date: string, text: string, topics: string[] = []) =>
       buildPastEvent(
         {
           date,
           text,
-          topics: [],
+          topics,
           heading: 'Disasters and accidents',
           sources: [],
           links: [],
@@ -136,6 +136,27 @@ describe('past news from Wikipedia', () => {
         'The United States Geological Survey reports that a magnitude 6.2 earthquake struck off the coast of Malaita, Solomon Islands.',
       ),
     ).toBe('SLB');
+    // Or in the item's other sentences, or its topics.
+    const borrego =
+      "The United States Geological Survey (USGS) reports a magnitude 5.1 earthquake strikes near Borrego Springs, Southern California. The Los Angeles County Fire Department and Riverside County Sheriff's Department say they have received no reports of serious damage.";
+    expect(
+      buildPastEvent(
+        {
+          date: '2016-06-10',
+          text: borrego,
+          topics: [],
+          heading: 'Disasters and accidents',
+          sources: [],
+          links: [],
+          origin: 'portal',
+        },
+        Date.parse('2026-12-17T00:00:00Z'),
+      )?.event.location,
+    ).toMatchObject({ name: 'Los Angeles, United States of America', precision: 'city' });
+    const toll =
+      'The United States Geological Survey estimates that the death toll could exceed 10,000.';
+    expect(at('2023-02-06', toll, ['2023 Turkey–Syria earthquakes'])).toBe('TUR');
+    expect(at('2023-02-06', toll)).toBe('USA');
   });
 
   it('loads a month of days in one request, and finds an event again by its id', async () => {

@@ -23,7 +23,12 @@ import { fnv1a64 } from '../lib/cache';
 import { fetchWithTimeout, type FetchLike } from '../lib/http';
 import { categorize } from '../pipeline/categorize';
 import { extractEntities } from '../pipeline/entities';
-import { locationCandidates, resolveLocation, type LocationCandidate } from '../pipeline/locate';
+import {
+  locationCandidates,
+  namedPlaces,
+  resolveLocation,
+  type LocationCandidate,
+} from '../pipeline/locate';
 import { unknownSource } from '../pipeline/normalize';
 
 /** News starts here; earlier dates are history. */
@@ -277,9 +282,11 @@ const wikiUrl = (title: string) =>
 /**
  * The place a news sentence is about: the first specific place it names (a city, sea or region
  * — "a tanker in the Strait of Hormuz"), else the first country it names, else the usual vote.
+ * The country an agency is named after counts only with `agencies` (entities.ts).
  */
-function placeOf(text: string): EventLocation | null {
-  const candidates = locationCandidates(extractEntities(text));
+function placeOf(text: string, agencies = false): EventLocation | null {
+  const e = extractEntities(text);
+  const candidates = agencies ? locationCandidates(e) : namedPlaces(e);
   if (candidates.length === 0) return null;
   const lower = text.toLowerCase();
   const at = (c: LocationCandidate) => {
@@ -303,12 +310,16 @@ export function buildPastEvent(item: PastItem, nowMs: number): PastEvent | null 
   if (item.text.length < 25) return null;
   // News sentences name their place first ("…in Oleshky, Ukraine, as a convoy … brokered by the
   // United States"): the first sentence decides; the rest of the item, then its topics, only
-  // when it names no place.
+  // when it names no place. An agency's country places it only when none of them does: "The
+  // United States Geological Survey estimates that the death toll could exceed 10,000" is
+  // about its topic, the 2023 Turkey–Syria earthquakes.
   const title = firstSentence(item.text);
   const location =
     placeOf(title) ??
     placeOf(item.text) ??
-    resolveLocation([item.topics.flatMap((t) => locationCandidates(extractEntities(t)))]);
+    resolveLocation([item.topics.flatMap((t) => namedPlaces(extractEntities(t)))]) ??
+    placeOf(title, true) ??
+    placeOf(item.text, true);
   if (!location) return null;
   const byHeading = item.heading ? HEADING_CATEGORY[item.heading.toLowerCase()] : undefined;
   const category = byHeading ?? categorize(item.text).category;
