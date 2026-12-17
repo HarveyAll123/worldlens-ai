@@ -518,6 +518,15 @@ export interface KeptPlace {
   confidence: number;
 }
 
+/** More precise places first: where a quake's copies name places alike (keptPlace). */
+const SPECIFIC: Record<EventLocation['precision'], number> = {
+  exact: 0,
+  city: 1,
+  region: 2,
+  approximate: 3,
+  country: 4,
+};
+
 /**
  * Where a story kept in one of its stored copies is shown (duplicateCopies, then the tidy-up):
  * when the kept copy is placed only by its country, the place in that country its copies'
@@ -525,27 +534,39 @@ export interface KeptPlace {
  * the most articles, on Mexico's label point, 1,400 km from Chiapas; another was placed in
  * Chiapas. As where a run shows a quake (build-events.ts), a quake's copy placed where its title
  * says the quake was felt, while it names another place where it struck, does not count
- * ("Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro"), and
- * places named alike leave it in its country, as does a copy placed in another country. Its
- * confidence is the place's share of the story's articles (locate.ts). Null: it stays where it is.
+ * ("Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro"). Places
+ * named alike leave a story in its country, as a run leaves Pakistan's floods named once in
+ * Karachi and once in Lahore; but a quake struck one place, and its country's label point is
+ * none of them: it goes to the more precise place, then the surer, then the first reported. A
+ * copy placed in another country does not move it. Its confidence is the place's share of the
+ * story's articles (locate.ts). Null: it stays where it is.
  */
 export function keptPlace(kept: PriorEvent, copies: readonly PriorEvent[]): KeptPlace | null {
   const country = placed(kept).countryCode;
   if (kept.precision !== 'country' || !country) return null;
   const all = new Set<string>();
   const places = new Map<string, { p: PriorEvent; articles: Set<string> }>();
+  let quake = false;
   for (const p of [kept, ...copies]) {
     for (const a of p.articleIds) all.add(a);
+    const report = quakeMagnitude(p.title) !== null;
+    quake ||= report;
     if (p.precision === 'country' || placed(p).countryCode !== country) continue;
-    const felt = quakeMagnitude(p.title) !== null && struckElsewhere(p.locationName, [p.title]);
-    if (felt) continue;
+    if (report && struckElsewhere(p.locationName, [p.title])) continue;
     const key = `${p.precision} ${p.lat.toFixed(3)} ${p.lon.toFixed(3)}`;
     const v = places.get(key) ?? { p, articles: new Set<string>() };
     for (const a of p.articleIds) v.articles.add(a);
     places.set(key, v);
   }
-  const [best, next] = [...places.values()].sort((x, y) => y.articles.size - x.articles.size);
-  if (!best || (next && next.articles.size === best.articles.size)) return null;
+  const [best, next] = [...places.values()].sort(
+    (x, y) =>
+      y.articles.size - x.articles.size ||
+      SPECIFIC[x.p.precision] - SPECIFIC[y.p.precision] ||
+      (y.p.locationConfidence ?? 0) - (x.p.locationConfidence ?? 0) ||
+      x.p.startMs - y.p.startMs ||
+      (x.p.id < y.p.id ? -1 : x.p.id > y.p.id ? 1 : 0),
+  );
+  if (!best || (!quake && next && next.articles.size === best.articles.size)) return null;
   const { p } = best;
   return {
     name: p.locationName ?? kept.locationName ?? '',
