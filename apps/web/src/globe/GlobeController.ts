@@ -801,6 +801,7 @@ export class GlobeController {
         ...panels,
       ],
       { top: 78, bottom: wide ? 128 : 196 },
+      this.borders.drawnNames().map((n) => n.text),
     );
   }
 
