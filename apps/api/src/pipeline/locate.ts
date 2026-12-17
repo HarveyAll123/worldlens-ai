@@ -113,12 +113,16 @@ export function hintCandidates(
  * Headline candidates plus hint candidates, without headline matches that are only part of a
  * longer hinted name ("Mexico" in "New Mexico", "Guinea" in "Papua New Guinea"), and without
  * hints for names the headline uses for something else: geocoders place "Jim Jordan" in Jordan
- * and "Nancy Pelosi" in Nancy, France (`headline`: its entities).
+ * and "Nancy Pelosi" in Nancy, France (`headline`: its entities). The country or place an
+ * agency is named after ("Japan Meteorological Agency") is one only when no other candidate
+ * places the text (entities.ts): "Magnitude 6.0 earthquake strikes off Japan, US Geological
+ * Survey says" is no news from the United States, "Japan Meteorological Agency issues tsunami
+ * advisory after quake off Kamchatka" none from Japan.
  */
 export function withHints(
   hints: PlaceHint[] | undefined,
   fromHeadline: LocationCandidate[],
-  headline?: Pick<Entities, 'notPlaces' | 'notCountries'>,
+  headline?: Pick<Entities, 'notPlaces' | 'notCountries' | 'agencyCountries' | 'agencyPlaces'>,
 ): LocationCandidate[] {
   const usable = (hints ?? []).filter((h) => {
     if (!headline) return true;
@@ -132,7 +136,13 @@ export function withHints(
     const own = normalizeName(c.location.name.split(',')[0]!);
     return !longer.some((l) => l !== ` ${own} ` && l.includes(` ${own} `));
   });
-  return [...hintCandidates(usable, kept), ...kept];
+  const all = [...hintCandidates(usable, kept), ...kept];
+  if (!headline) return all;
+  const agency = ({ location: l }: LocationCandidate) =>
+    (l.precision === 'country' && headline.agencyCountries.includes(l.countryCode ?? '')) ||
+    headline.agencyPlaces.includes(normalizeName(l.name.split(',')[0]!));
+  const elsewhere = all.filter((c) => !agency(c));
+  return elsewhere.length > 0 ? elsewhere : all;
 }
 
 export function locationCandidates(e: Entities): LocationCandidate[] {

@@ -27,6 +27,9 @@ const GKG = {
   karachi: '4#Karachi, Sindh, Pakistan#PK#PK05##24.8667#67.05#-1#200',
   lahore: '4#Lahore, Punjab, Pakistan#PK#PK04##31.5497#74.3436#-1#300',
   china: '1#China#CH#CH##35#105#CH#400',
+  japan: '1#Japan#JA#JA##36#138#JA#100',
+  russia: '1#Russia#RS#RS##60#100#RS#500',
+  kamchatka: '5#Kamchatka, Russia#RS#RS92##56#160#RS92#300',
 };
 const ROCKS_MEXICO = 'Powerful Magnitude 6.8 Earthquake Rocks Mexico';
 const ROCKS_CHIAPAS =
@@ -185,6 +188,35 @@ describe('placing a story where it happens', () => {
     expect(
       grouped(['US quake: magnitude 6.4 hits California, US Geological Survey says', []]),
     ).toMatchObject({ countryCode: 'USA' });
+  });
+
+  it('an agency’s own country places a text that names no other place', () => {
+    // Weather, monsoon and minerals: news from the agency's own country.
+    for (const gkg of [[GKG.japan], []])
+      expect(
+        grouped(['Japan Meteorological Agency warns of record heat across the country', gkg]),
+      ).toMatchObject({ name: 'Japan', precision: 'country', countryCode: 'JPN' });
+    expect(
+      grouped(['India Meteorological Department predicts above-normal monsoon this year', []]),
+    ).toMatchObject({ countryCode: 'IND' });
+    expect(
+      grouped(['US Geological Survey adds copper and silver to critical minerals list', []]),
+    ).toMatchObject({ countryCode: 'USA' });
+    const heat = clusterArticles(
+      normalizeGdelt([
+        article('Japan Meteorological Agency warns of record heat across the country', []),
+      ]),
+    );
+    expect(buildEventFromCluster(heat[0]!, NOW)?.event.location).toMatchObject({
+      countryCode: 'JPN',
+    });
+    // Any other place GDELT finds in the headline goes first: the agency's warning is about it.
+    expect(
+      grouped([
+        'Japan Meteorological Agency issues tsunami advisory after magnitude 6.9 quake off Kamchatka',
+        [GKG.japan, GKG.russia, GKG.kamchatka],
+      ]),
+    ).toMatchObject({ name: 'Kamchatka, Russia', countryCode: 'RUS' });
   });
 
   it('a hinted place is in the country GDELT names, not the nearest label', () => {
