@@ -4,7 +4,13 @@ import { placesInHeadline } from '../providers/gdelt-files';
 import { buildEventFromCluster } from './build-events';
 import { clusterArticles } from './cluster';
 import { extractEntities } from './entities';
-import { locationCandidates, resolveLocation, storyLocation, withHints } from './locate';
+import {
+  countryInName,
+  locationCandidates,
+  resolveLocation,
+  storyLocation,
+  withHints,
+} from './locate';
 import { normalizeGdelt } from './normalize';
 
 /**
@@ -217,6 +223,20 @@ describe('placing a story where it happens', () => {
         [GKG.japan, GKG.russia, GKG.kamchatka],
       ]),
     ).toMatchObject({ name: 'Kamchatka, Russia', countryCode: 'RUS' });
+  });
+
+  it('a stored place is in the country its name gives, a US state’s in the United States', () => {
+    // As the live site stored them before GDELT's country was read: by the box lookup.
+    expect(countryInName('Chiapas, Mexico', 16.5, -91.75)).toBe('MEX'); // stored GTM
+    expect(countryInName('Rat Islands, Alaska', 51.788, 178.303)).toBe('USA'); // stored RUS
+    expect(countryInName('Camp Mystic, Texas', 30.0085, -99.3703)).toBe('USA'); // stored MEX
+    expect(countryInName('Snohomish County, Washington', 48.05, -121.72)).toBe('USA'); // CAN
+    expect(countryInName('Okinawa, Japan', 26.336, 127.801)).toBe('JPN'); // stored CHN
+    // Georgia is a state and a country.
+    expect(countryInName('Atlanta, Georgia', 33.749, -84.388)).toBe('USA');
+    expect(countryInName('Kutaisi, Georgia', 42.27, 42.7)).toBe('GEO');
+    expect(countryInName('Russia', 58.25, 44.69)).toBeNull();
+    expect(countryInName('Korean Peninsula', 37.8, 127.5)).toBeNull();
   });
 
   it('a hinted place is in the country GDELT names, not the nearest label', () => {

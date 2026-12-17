@@ -492,6 +492,24 @@ describe('earthquake stories', () => {
         at(58.25, 44.69, 'country', 'RUS', 'Russia'),
         1,
       ),
+      // Two M5.1s 3.5 hours and 2,300 km apart: the Rat Islands copy carries Russia's code from
+      // the box lookup (Russia's box spans the globe), the Kuril'sk one is placed only by Russia.
+      copyOf(
+        'news-ac4d5fe717547a',
+        "Magnitude 5.1 Earthquake Strikes Rat Islands in Alaska's Aleutians",
+        '2026-12-02T07:15:00Z',
+        null,
+        at(51.788, 178.303, 'city', 'RUS', 'Rat Islands, Alaska'),
+        1,
+      ),
+      copyOf(
+        'news-7df806a81724f5',
+        "M5.1 earthquake strikes near Kuril'sk, Russia",
+        '2026-12-02T10:45:00Z',
+        null,
+        at(58.25, 44.69, 'country', 'RUS', 'Russia'),
+        1,
+      ),
     ]);
     const mexico = 'news-f96cba08b11575';
     const alaska = 'news-b30cbed9bc69d9';
