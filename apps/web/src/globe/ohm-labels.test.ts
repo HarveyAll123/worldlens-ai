@@ -5,7 +5,9 @@ import {
   landFrom,
   polityLabelPoints,
   polygonsFromRings,
+  seatsFrom,
   type LabelledPolity,
+  type PlaceRow,
 } from '../../../../scripts/lib/ohm-labels';
 import { polityAt, type OhmPolity } from './ohm';
 
@@ -155,6 +157,59 @@ describe('OpenHistoricalMap label points', () => {
     const other = versions.map((v) => ({ ...v, name: 'Kingdom' }));
     const [, ruled] = polityLabelPoints(other, w.coarse, '2026-01-01');
     expect(insidePolygon(ruled![0], ruled![1], [box(8.1, 38.9, 9.8, 41.3)])).toBe(true);
+  });
+
+  it('labels a territory of small islands on the island it was ruled from', () => {
+    // Islands too small for the land data are ranked by area, which is mostly their waters: the
+    // Cook Islands' largest are Penrhyn's, 1,371 km from Avarua. A capital in it decides.
+    const w = world();
+    const atoll = box(-158.3, -9.3, -157.7, -8.7);
+    const rarotonga = box(-160, -21.4, -159.6, -21);
+    const islands = w.polity('Islands', '1901', null, [w.way(atoll), w.way(rarotonga)]);
+    const avarua: LonLat = [-159.78, -21.21];
+    const another: LonLat = [151.21, -33.87]; // a city of the capital's name elsewhere
+    const land = landFrom([[box(0, 0, 1, 1)] as Poly]); // none near these islands
+    const at = (p: LabelledPolity, l = land) => polityLabelPoints([p], w.coarse, '2026', l)[0]!;
+    const bySize = at(islands);
+    expect(insidePolygon(bySize[0], bySize[1], [atoll])).toBe(true);
+    const bySeat = at({ ...islands, seats: [another, avarua] });
+    expect(insidePolygon(bySeat[0], bySeat[1], [rarotonga])).toBe(true);
+    // Where the land data has a part's land, the land decides, as for any state.
+    const landed = at(
+      { ...islands, seats: [avarua] },
+      landFrom([[box(-158.2, -9.2, -158, -9)] as Poly]),
+    );
+    expect(insidePolygon(landed[0], landed[1], [atoll])).toBe(true);
+  });
+
+  it('finds a capital among the place names however either source spells it', () => {
+    const places: PlaceRow[] = [
+      ['C1', 'Victoria', -4.617, 55.45, 5, 'C'],
+      ['c2', 'Victoria', 48.433, -123.35, 5, 'c'],
+      ['r3', 'Victoria', -16.162, 131.134, 8, 'r'], // a river
+      ['C4', "Saint George's", 12.053, -61.742, 5.1, 'C'],
+      ['C5', "Nuku'alofa", -21.139, -175.221, 5, 'C'],
+      ['i6', 'Rhodes', 36.133, 27.875, 5.4, 'i'], // an island, named like its town
+    ];
+    const seats = seatsFrom(
+      {
+        seychelles: { capitals: ['Victoria'] },
+        windward: { capitals: ['Bridgetown', "St. George's"] },
+        tonga: { capitals: ['Nukuʻalofa'] },
+        aegean: { capitals: ['Rhodes'] },
+        none: {},
+      },
+      places,
+    );
+    expect(seats('seychelles')).toEqual([
+      [55.45, -4.617],
+      [-123.35, 48.433],
+    ]);
+    expect(seats('windward')).toEqual([[-61.742, 12.053]]);
+    expect(seats('tonga')).toEqual([[-175.221, -21.139]]);
+    expect(seats('aegean')).toEqual([[27.875, 36.133]]);
+    expect(seats('none')).toEqual([]);
+    expect(seats(null)).toEqual([]);
   });
 
   it('puts the label on land when the boundary is drawn out to sea', () => {

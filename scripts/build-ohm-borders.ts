@@ -28,7 +28,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { simplifyLine, type LonLat, type Poly } from '../packages/shared/src/geo';
 import { classifyLine, loadLandMask } from './lib/land-mask';
-import { landFrom, polityLabelPoints, type Land } from './lib/ohm-labels';
+import { landFrom, polityLabelPoints, seatsFrom, type Land, type PlaceRow } from './lib/ohm-labels';
 import { literal, qidOf, sparql } from './lib/wikidata';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -422,8 +422,30 @@ async function loadLand(): Promise<Land> {
   );
 }
 
+/**
+ * Where polities were ruled from, for those made only of small islands: their capitals in
+ * flags.json (pnpm data:flags, which reads polities.json, so a polity new to the build gets its
+ * capital at the next pnpm data:ohm-labels), found among the place names (pnpm data:places).
+ */
+async function loadSeats(): Promise<(wikidata: string | null) => LonLat[]> {
+  const read = async <T>(file: string): Promise<T | null> => {
+    try {
+      return JSON.parse(await readFile(path.join(root, file), 'utf8')) as T;
+    } catch {
+      console.warn(`no ${file}: islands are labelled by their size, not their capital`);
+      return null;
+    }
+  };
+  const flags = await read<{ items: Record<string, { capitals?: string[] }> }>(
+    'apps/web/public/data/ohm/flags.json',
+  );
+  const places = await read<{ places: PlaceRow[] }>('apps/web/public/data/places/names.json');
+  return seatsFrom(flags?.items ?? {}, places?.places ?? []);
+}
+
 /** Label points for polities.json rows, in place (see scripts/lib/ohm-labels.ts). */
 async function relabel(rows: unknown[][], coarse: number[][], today: string): Promise<void> {
+  const seats = await loadSeats();
   const polities = (rows as Row[]).map((r) => {
     let at = 0;
     return {
@@ -432,6 +454,7 @@ async function relabel(rows: unknown[][], coarse: number[][], today: string): Pr
       end: r[2],
       bbox: r[5],
       ways: r[6].map((d) => (at += d)),
+      seats: seats(r[3]),
     };
   });
   const labels = polityLabelPoints(polities, coarse, today, await loadLand());
