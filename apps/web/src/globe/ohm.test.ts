@@ -298,9 +298,30 @@ describe('country names on the bundled snapshot', () => {
     // Not on a colony that outlasted the home under the same name (scripts/lib/ohm-labels.ts).
     expect(within(label('French State', '1941-06-01'), france)).toBe(true);
     expect(within(label('Denmark–Norway', '1800-01-01'), [4.5, 54.5, 31.5, 71.2])).toBe(true);
-    // On the mainland it then held (to Santa Fe and California), not on Cuba.
-    const newSpain = [-125, 14, -86, 42];
-    expect(within(label('Viceroyalty of New Spain', '1800-01-01'), newSpain)).toBe(true);
+    // On Mexico, not on Cuba — nor, while its mainland part ran to Louisiana (1795–1803), on
+    // the Comanche lands OpenHistoricalMap maps over it.
+    const mexico = [-117.2, 14.5, -86.7, 32.8];
+    expect(within(label('Viceroyalty of New Spain', '1800-01-01'), mexico)).toBe(true);
+    expect(within(label('Viceroyalty of New Spain', '1810-01-01'), mexico)).toBe(true);
+  });
+
+  it('writes a name where a click opens that country, not a smaller one mapped over it', () => {
+    // OpenHistoricalMap maps claims over each other, and a click opens the smallest polity
+    // holding the point (polityAt): New Spain's and Texas's names were on Comancheria,
+    // Bolivia's on Paraguay's Chaco.
+    const cases: Array<[string, string]> = [
+      ['Viceroyalty of New Spain', '1800-01-01'],
+      ['Republic of Texas', '1840-01-01'],
+      ['Bolivia', '1830-01-01'],
+      ['United Provinces of the Río de la Plata', '1822-01-01'],
+      ['Viceroyalty of Peru', '1816-01-01'],
+      ['Democratic Federal Yugoslavia', '1945-01-01'],
+    ];
+    for (const [name, day] of cases) {
+      const active = activeOn(index.polities, day);
+      const [lon, lat] = label(name, day);
+      expect(polityAt(active, coarse, lon, lat)?.name, `${name} ${day}`).toBe(name);
+    }
   });
 
   it('names no country on Antarctica, nor on a far island it was not ruled from', () => {
