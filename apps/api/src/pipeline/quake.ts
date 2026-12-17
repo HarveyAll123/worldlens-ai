@@ -143,6 +143,11 @@ export function storyMagnitudes(title: string, headlines: readonly string[] = []
 /** Before a place: it is where the quake was felt or warned of ("triggers alarm in", "felt in"). */
 const FELT_BEFORE =
   /\b(?:felt|alarms?|alerts?|sirens?)(?:\s+[a-z]+){0,2}\s+(?:in|across|throughout|around|as\s+far\s+as)\s+(?:the\s+)?$/;
+/** Before a place: where a tsunami is feared or arrives ("tsunami threat to", "tsunami waves hit"). */
+const TSUNAMI_BEFORE =
+  /\btsunamis?\s+(?:(?:threat|warnings?|alerts?|advisor(?:y|ies)|watch(?:es)?)\s+(?:to|for|in|on|along)|(?:waves?\s+)?(?:hits?|reach(?:es|ed)?|arrives?\s+in)|from\b[^,;:!?]*\breach(?:es|ed)?)\s+(?:the\s+)?$/;
+/** After a place, in a headline naming a tsunami: it prepares ("Hawaii orders evacuations"). */
+const TSUNAMI_AFTER = /^\s*(?:coast(?:line)?\s+)?(?:orders?\s+evacuations?|braces?\s+for)\b/;
 /** After a place: its alarms, its metro ("Sets Off Mexico City Alarms", "…Mexico City Metro"). */
 const FELT_AFTER = /^\s*(?:seismic\s+)?(?:alarms?|alerts?|sirens?|metro|subway)\b/;
 /** A place that starts a clause and feels the quake: "Mexico City feels strong 7.1 quake…". */
@@ -152,14 +157,15 @@ const FEELS = /^\s*(?:feels?|felt)\b/;
 /**
  * How a quake's report names a place: 'felt' when only as where the quake was felt or warned of
  * ("Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City", "…,
- * Temporarily Disrupting Mexico City Metro", "tremors felt in Guatemala City"), 'struck' when
- * anyhow else ("4.8 quake near Silver Springs felt widely"), null when the headline does not name
- * it (`place`: its name, "Mexico City, Mexico").
+ * Temporarily Disrupting Mexico City Metro", "tremors felt in Guatemala City", "Tsunami threat
+ * to Hawaii…"), 'struck' when anyhow else ("4.8 quake near Silver Springs felt widely"), null
+ * when the headline does not name it (`place`: its name, "Mexico City, Mexico").
  */
 export function namedAs(headline: string, place: string): 'felt' | 'struck' | null {
   const text = foldDiacritics(headline).toLowerCase();
   const name = foldDiacritics(place.split(',')[0]!).trim().toLowerCase();
   if (!name) return null;
+  const tsunami = /\btsunamis?\b/.test(text);
   let named: 'felt' | null = null;
   for (const m of text.matchAll(
     new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'),
@@ -168,8 +174,10 @@ export function namedAs(headline: string, place: string): 'felt' | 'struck' | nu
     const after = text.slice(m.index + m[0].length);
     const felt =
       FELT_BEFORE.test(before) ||
+      TSUNAMI_BEFORE.test(before) ||
       FELT_AFTER.test(after) ||
-      (CLAUSE_START.test(before) && FEELS.test(after));
+      (CLAUSE_START.test(before) && FEELS.test(after)) ||
+      (tsunami && TSUNAMI_AFTER.test(after));
     if (!felt) return 'struck';
     named = 'felt';
   }
@@ -199,9 +207,35 @@ export interface QuakeReport {
   /** Where it is placed, and in which country (ISO3): not every country it names. */
   location:
     (Pick<EventLocation, 'lat' | 'lon' | 'precision'> & { countryCode?: string | null }) | null;
+  /** Placed only where a great quake was felt or its tsunami feared (placedWhereFelt). */
+  feltOnly?: boolean;
   /** First and last report. */
   startMs: number;
   endMs: number;
+}
+
+/**
+ * Whether a report of a quake that may be great (6.9 and up: a tenth from 7 is the same
+ * magnitude) is placed only where it was felt or its tsunami feared: its headlines name the
+ * place that way, never as where it struck. Its place then tells nothing, and a great quake's
+ * report without a place is the same-magnitude quake's (sameQuake). "Tsunami threat to Hawaii
+ * under evaluation after magnitude 7.4 earthquake hits off Alaska" was stored in Hawaii, 4,400
+ * km from the quake. A smaller quake's report without a place could not be matched at all.
+ */
+export function placedWhereFelt(
+  magnitudes: readonly number[],
+  location: Pick<EventLocation, 'name' | 'precision'> | null | undefined,
+  headlines: readonly string[],
+): boolean {
+  if (!location || location.precision === 'country') return false;
+  if (magnitudes.length === 0 || Math.max(...magnitudes) < GREAT - 1) return false;
+  let felt = false;
+  for (const h of headlines) {
+    const named = namedAs(h, location.name);
+    if (named === 'struck') return false;
+    felt ||= named === 'felt';
+  }
+  return felt;
 }
 
 /** Whether reports of these magnitudes tell a quake below magnitude 6. */
@@ -296,8 +330,9 @@ function samePlace(
 /**
  * Whether two reports tell the same quake: false when their magnitudes, times or places
  * disagree, true when they agree, null when they cannot tell — a big quake's magnitudes as far
- * apart as its estimates may be, no place to compare (a report the gazetteer cannot place), a
- * small quake placed only by the same country — or no magnitude.
+ * apart as its estimates may be, no place to compare (a report the gazetteer cannot place, or
+ * a great quake's placed only where it was felt), a small quake placed only by the same country
+ * — or no magnitude.
  */
 export function sameQuake(a: QuakeReport, b: QuakeReport): boolean | null {
   if (a.magnitudes.length === 0 || b.magnitudes.length === 0) return null;
@@ -306,7 +341,9 @@ export function sameQuake(a: QuakeReport, b: QuakeReport): boolean | null {
   const all = [...a.magnitudes, ...b.magnitudes];
   const gap = Math.max(a.startMs, b.startMs) - Math.min(a.endMs, b.endMs);
   if (gap > quakeNewsMs(all)) return false;
-  const place = samePlace(a.location, b.location, Math.max(...all));
+  const top = Math.max(...all);
+  const where = (r: QuakeReport) => (r.feltOnly && top >= GREAT ? null : r.location);
+  const place = samePlace(where(a), where(b), top);
   if (place === false) return false;
   return magnitudes === 'same' ? place : null;
 }

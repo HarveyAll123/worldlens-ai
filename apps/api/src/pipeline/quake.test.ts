@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { magnitudePattern, namedAs, quakeMagnitude, sameQuake, type QuakeReport } from './quake';
+import {
+  magnitudePattern,
+  namedAs,
+  placedWhereFelt,
+  quakeMagnitude,
+  sameQuake,
+  type QuakeReport,
+} from './quake';
 
 const HOUR = 3_600_000;
 /** The M6.8 off Chiapas, Mexico (30 Nov 2026), as the first reports had it. */
@@ -101,12 +108,14 @@ function report(magnitude: number, hoursAfter: number, location: QuakeReport['lo
   } satisfies QuakeReport;
 }
 
+const ALARM = 'Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City';
+const TSUNAMI_JAPAN = 'Tsunami alert in Japan after magnitude 7.1 quake';
+
 describe('how a report names a place: where its quake struck, or only where it was felt', () => {
   it('felt: for its alarm, its metro or its tremors', () => {
     // The first three are live headlines of the M6.8 off Chiapas, 30 Nov 2026.
-    const alarm = 'Magnitude 6.8 earthquake shakes southern Mexico, triggers alarm in Mexico City';
-    expect(namedAs(alarm, 'Mexico City, Mexico')).toBe('felt');
-    expect(namedAs(alarm, 'Mexico')).toBe('struck');
+    expect(namedAs(ALARM, 'Mexico City, Mexico')).toBe('felt');
+    expect(namedAs(ALARM, 'Mexico')).toBe('struck');
     const churches =
       'Magnitude 6.8 Earthquake Rocks Chiapas, Sets Off Mexico City Alarms and Cracks Historic Churches';
     expect(namedAs(churches, 'Mexico City, Mexico')).toBe('felt');
@@ -125,6 +134,24 @@ describe('how a report names a place: where its quake struck, or only where it w
     );
   });
 
+  it('felt: where its tsunami was feared or arrived', () => {
+    const threat =
+      'Tsunami threat to Hawaii under evaluation after magnitude 7.4 earthquake hits off Alaska';
+    expect(namedAs(threat, 'Hawaii, United States')).toBe('felt');
+    expect(namedAs(threat, 'Alaska, United States')).toBe('struck');
+    const waves = 'Tsunami waves hit Hawaii after magnitude 8.8 earthquake off Kamchatka';
+    expect(namedAs(waves, 'Hawaii')).toBe('felt');
+    expect(namedAs(waves, 'Kamchatka, Russia')).toBe('struck');
+    const reaches = 'Tsunami from 8.8 magnitude earthquake reaches California coast';
+    expect(namedAs(reaches, 'California, United States')).toBe('felt');
+    const evacuations =
+      'Hawaii orders evacuations as 8.8 magnitude earthquake sends tsunami across Pacific';
+    expect(namedAs(evacuations, 'Hawaii')).toBe('felt');
+    const braces = 'California coast braces for tsunami after 8.8 magnitude earthquake off Russia';
+    expect(namedAs(braces, 'California')).toBe('felt');
+    expect(namedAs(TSUNAMI_JAPAN, 'Japan')).toBe('felt');
+  });
+
   it('struck: anyhow else, once is enough', () => {
     const shakes =
       '6.8-magnitude earthquake shakes Mexico city, tremors felt across southern states';
@@ -135,6 +162,11 @@ describe('how a report names a place: where its quake struck, or only where it w
     const tahoe = 'Lake Tahoe Earthquake: 4.8 quake near Silver Springs felt widely';
     expect(namedAs(tahoe, 'Silver Springs, Nevada')).toBe('struck');
     expect(namedAs('Alert issued after 6.8 quake in Chiapas', 'Chiapas, Mexico')).toBe('struck');
+    // Live, 30 Nov 2026: the alerts were for the Alaska the quake struck.
+    const cancelled =
+      'Tsunami alerts cancelled for Alaska after magnitude 7.4 Aleutians quake, US warning centre says';
+    expect(namedAs(cancelled, 'Alaska, United States')).toBe('struck');
+    expect(namedAs('Hawaii orders evacuations as floods rise', 'Hawaii')).toBe('struck');
   });
 });
 
@@ -228,6 +260,29 @@ describe('two reports of the same earthquake', () => {
     expect(sameQuake(report(52, 0, null), report(52, 1, null))).toBeNull();
     expect(sameQuake(report(64, 0, MEXICO_CITY), report(64, 1, null))).toBeNull();
     expect(sameQuake(report(74, 0, ALASKA), report(74, 1, null))).toBe(true);
+  });
+
+  it('a great quake’s report placed where it was felt or its tsunami feared has no place', () => {
+    // Stored in Hawaii, 4,400 km from the M7.4 off Alaska (30 Nov 2026).
+    const hawaii = at(21.11, -157.53, 'region', 'USA');
+    const threat =
+      'Tsunami threat to Hawaii under evaluation after magnitude 7.4 earthquake hits off Alaska';
+    const where = { name: 'Hawaii, United States', precision: 'region' as const };
+    expect(placedWhereFelt([74], where, [threat])).toBe(true);
+    const fromHawaii = { ...report(74, 1, hawaii), feltOnly: true };
+    expect(sameQuake(report(74, 0, ALASKA), fromHawaii)).toBe(true);
+    expect(sameQuake(report(74, 0, ALASKA), report(74, 1, hawaii))).toBe(false);
+    // Another magnitude, or three days on, is still another quake.
+    expect(sameQuake(report(62, 0, ALASKA), fromHawaii)).toBe(false);
+    expect(sameQuake(report(74, -80, ALASKA), fromHawaii)).toBe(false);
+    // A smaller quake's place is kept: without one it could not be matched at all.
+    expect(placedWhereFelt([68], { name: 'Mexico City', precision: 'city' }, [ALARM])).toBe(false);
+    // A report that says it struck there, or placed by its country only, is placed.
+    const struck = 'Magnitude 7.4 earthquake strikes near Hilo, Hawaii, tsunami threat to Hawaii';
+    expect(placedWhereFelt([74], where, [threat, struck])).toBe(false);
+    expect(placedWhereFelt([74], { name: 'Japan', precision: 'country' }, [TSUNAMI_JAPAN])).toBe(
+      false,
+    );
   });
 });
 

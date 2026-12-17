@@ -32,7 +32,14 @@ import { categorize, categoryAffinity } from './categorize';
 import { entityKeys, extractEntities, type Entities } from './entities';
 import { locationCandidates, resolveLocation, withHints, type LocationCandidate } from './locate';
 import type { NormalizedArticle } from './normalize';
-import { quakeMagnitude, quakeNewsMs, sameQuake, smallQuake, type QuakeReport } from './quake';
+import {
+  placedWhereFelt,
+  quakeMagnitude,
+  quakeNewsMs,
+  sameQuake,
+  smallQuake,
+  type QuakeReport,
+} from './quake';
 
 const SYNONYMS: Record<string, string> = {
   quake: 'earthquake',
@@ -133,12 +140,16 @@ export function buildFeatures(articles: NormalizedArticle[]): ArticleFeatures[] 
 }
 
 /** An article as a report of an earthquake, for sameQuake: its magnitude, place and time. */
-const articleQuake = (a: ArticleFeatures): QuakeReport => ({
-  magnitudes: a.magnitude === null ? [] : [a.magnitude],
-  location: a.location,
-  startMs: a.article.publishedAtMs,
-  endMs: a.article.publishedAtMs,
-});
+function articleQuake(a: ArticleFeatures): QuakeReport {
+  const magnitudes = a.magnitude === null ? [] : [a.magnitude];
+  return {
+    magnitudes,
+    location: a.location,
+    feltOnly: placedWhereFelt(magnitudes, a.location, [a.article.headline]),
+    startMs: a.article.publishedAtMs,
+    endMs: a.article.publishedAtMs,
+  };
+}
 
 /**
  * A cluster as the story of an earthquake: the magnitudes and times of the articles that give
@@ -147,14 +158,17 @@ const articleQuake = (a: ArticleFeatures): QuakeReport => ({
 function clusterQuake(c: Cluster): QuakeReport {
   let startMs = Infinity;
   let endMs = -Infinity;
+  const headlines: string[] = [];
   for (const m of c.members)
     if (m.magnitude !== null) {
       startMs = Math.min(startMs, m.article.publishedAtMs);
       endMs = Math.max(endMs, m.article.publishedAtMs);
+      headlines.push(m.article.headline);
     }
   return {
     magnitudes: c.magnitudes,
     location: c.location,
+    feltOnly: placedWhereFelt(c.magnitudes, c.location, headlines),
     startMs,
     endMs,
   };
