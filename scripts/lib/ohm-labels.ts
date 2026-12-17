@@ -37,7 +37,7 @@
  *
  * Last, the point must pass the app's own inside test (polityAt: bbox, then crossings of the
  * ways); where the ways read differently from the rings made of them, the nearest point that
- * does is used.
+ * does is used. With it goes the land of the part it is on (`LabelPlace`).
  */
 import {
   haversineKm,
@@ -420,6 +420,17 @@ const round = (v: number, decimals: number) => {
   return Math.round(v * f) / f;
 };
 
+/** Where a polity's name is written, and the land it is written on. */
+export interface LabelPlace {
+  at: LonLat;
+  /**
+   * The land of the part the name is on (km², two significant figures; 0 for islands too small
+   * for the land data): where two names run into each other on screen, the one with less land
+   * gives way. A bbox is no measure of it: the Kingdom of the Netherlands' runs to Aruba.
+   */
+  land: number;
+}
+
 /**
  * Label points for polities (see the top of this file), in their order, rounded; null for one
  * without any area. `today` ends the periods still running.
@@ -430,6 +441,16 @@ export function polityLabelPoints(
   today: string,
   land?: Land,
 ): Array<LonLat | null> {
+  return polityLabelPlaces(polities, coarse, today, land).map((l) => l && l.at);
+}
+
+/** polityLabelPoints, with the land each name is written on. */
+export function polityLabelPlaces(
+  polities: LabelledPolity[],
+  coarse: number[][],
+  today: string,
+  land?: Land,
+): Array<LabelPlace | null> {
   const parts = polities.map((p) => polityParts(p.ways, coarse, land));
   // Versions of a state often share a part unchanged: find each pole once.
   const poles = new Map<string, LonLat>();
@@ -486,6 +507,7 @@ export function polityLabelPoints(
     const own = parts[i]!;
     if (!own.length) return null;
     const part = own[home[i]!]!;
+    const km2 = Number(part.land.toPrecision(2));
     const seat = seatIn(p, own, part);
     const at = clearOf(
       rivalsAt(i),
@@ -501,16 +523,17 @@ export function polityLabelPoints(
       (!land || !(part.land > 0) || land.depth(q[0], q[1]) > 0);
     for (const decimals of [2, 3]) {
       const q: LonLat = [round(at[0], decimals), round(at[1], decimals)];
-      if (ok(q)) return q;
+      if (ok(q)) return { at: q, land: km2 };
     }
     // Ways the app reads differently from the rings made of them (a gap, a bbox rounded inside
     // a speck of a polity): the point nearest the pole that passes both, else the app's test.
     const app = (q: LonLat) => insideOwn(p, coarse, q);
-    return (
+    const q =
       nearestPassing(part, at, ok) ??
       nearestPassing(part, at, app) ??
-      nearestPassing(boxOfWays(p.ways, coarse), at, app) ?? [round(at[0], 3), round(at[1], 3)]
-    );
+      nearestPassing(boxOfWays(p.ways, coarse), at, app) ??
+      ([round(at[0], 3), round(at[1], 3)] as LonLat);
+    return { at: q, land: km2 };
   });
 }
 
