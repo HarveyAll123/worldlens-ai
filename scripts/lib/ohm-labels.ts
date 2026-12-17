@@ -31,6 +31,10 @@
  * are often around a far atoll: the part holding its capital (Wikidata's, in flags.json, found
  * among Natural Earth's place names: `seatsFrom`), the Cook Islands on Rarotonga.
  *
+ * Where the point falls on the land of a smaller polity of another name, in force for most of
+ * the period (OpenHistoricalMap maps claims over each other: New Spain over Comancheria), the
+ * name moves off that land if the part has room for it (RIVAL_SHARE, CLEAR_KM).
+ *
  * Last, the point must pass the app's own inside test (polityAt: bbox, then crossings of the
  * ways); where the ways read differently from the rings made of them, the nearest point that
  * does is used.
@@ -444,6 +448,7 @@ export function polityLabelPoints(
     return at;
   };
   const years = (p: LabelledPolity) => Math.max(0, yearOf(p.end ?? today) - yearOf(p.start));
+  const rivalsAt = rivalsOf(polities, coarse, today);
   const versions = new Map<string, number[]>();
   polities.forEach((p, i) => {
     const list = versions.get(p.name);
@@ -481,7 +486,15 @@ export function polityLabelPoints(
     const own = parts[i]!;
     if (!own.length) return null;
     const part = own[home[i]!]!;
-    const at = pole(part);
+    const seat = seatIn(p, own, part);
+    const at = clearOf(
+      rivalsAt(i),
+      part,
+      pole(part),
+      coarse,
+      land,
+      seat?.land ? seat.at : undefined,
+    );
     const ok = (q: LonLat) =>
       insideOwn(p, coarse, q) &&
       insidePolygon(q[0], q[1], part.poly) &&
@@ -499,6 +512,114 @@ export function polityLabelPoints(
       nearestPassing(boxOfWays(p.ways, coarse), at, app) ?? [round(at[0], 3), round(at[1], 3)]
     );
   });
+}
+
+/**
+ * Another polity's land under a name reads as that polity's: a click there opens it (polityAt
+ * prefers the smaller), and its own name is written beside. OpenHistoricalMap maps claims over
+ * each other: the Viceroyalty of New Spain of 1795–1803 holds Louisiana and the Comanche lands,
+ * and the pole of that part was in Comancheria, 136 km from Comancheria's own name, with
+ * Mexico unnamed; the Republic of Texas was named there too, Bolivia in Paraguay. A rival is a
+ * polity of another name with a smaller bbox (the one polityAt picks) in force for at least
+ * this share of a version's period — so a state's name stays put over a brief occupation.
+ */
+const RIVAL_SHARE = 0.5;
+
+/**
+ * How far from its rivals' land a name must move to (km), and from the coast where it has land;
+ * otherwise it stays: an umbrella over its colonies (the British Western Pacific Territories
+ * over the Solomon Islands, French Indochina over Tonkin) has no land of its own to move to,
+ * and the two names share one spot (countryNames in the web app).
+ */
+const CLEAR_KM = 50;
+
+/** How far from its seat a name labelled by HOME_AT may move off its rivals' land (km). */
+const SEAT_KM = 1000;
+
+/** For polity `i`, its rivals holding a point (RIVAL_SHARE). */
+function rivalsOf(
+  polities: LabelledPolity[],
+  coarse: number[][],
+  today: string,
+): (i: number) => (at: LonLat) => LabelledPolity[] {
+  const span = polities.map((p) => [yearOf(p.start), yearOf(p.end ?? today)] as const);
+  const size = polities.map((p) => (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]));
+  return (i) =>
+    ([lon, lat]) => {
+      const p = polities[i]!;
+      const [a0, a1] = span[i]!;
+      return polities.filter((q, j) => {
+        const [w, s, e, n] = q.bbox;
+        if (q.name === p.name || lon < w || lon > e || lat < s || lat > n) return false;
+        if (!(size[j]! < size[i]!)) return false;
+        const [b0, b1] = span[j]!;
+        if (Math.min(a1, b1) - Math.max(a0, b0) < RIVAL_SHARE * (a1 - a0)) return false;
+        return insideOwn(q, coarse, [lon, lat]);
+      });
+    };
+}
+
+/** How far a point is from a polity's ways (km, flat about the point): negative inside it. */
+function outside(p: LabelledPolity, coarse: number[][], [lon, lat]: LonLat): number {
+  const kx = KM_PER_DEG * Math.cos(lat * (Math.PI / 180));
+  let best = Infinity;
+  for (const way of p.ways) {
+    const c = coarse[way];
+    if (!c) continue;
+    for (let k = 0; k + 3 < c.length; k += 2) {
+      if (Math.abs(c[k + 2]! - c[k]!) > 180) continue;
+      const ax = (c[k]! - lon) * kx;
+      const ay = (c[k + 1]! - lat) * KM_PER_DEG;
+      const dx = (c[k + 2]! - lon) * kx - ax;
+      const dy = (c[k + 3]! - lat) * KM_PER_DEG - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+      best = Math.min(best, (ax + t * dx) ** 2 + (ay + t * dy) ** 2);
+    }
+  }
+  const d = Math.sqrt(best);
+  return insideOwn(p, coarse, [lon, lat]) ? -d : d;
+}
+
+/**
+ * The name kept off its rivals' land (RIVAL_SHARE): the pole searched again without the land
+ * of each rival it falls in, until it falls in none — within SEAT_KM of the seat for a state
+ * labelled by HOME_AT (New Spain off Comancheria went to Arizona, Mexico still unnamed). It
+ * stays where it was when no point of the part is CLEAR_KM from them all.
+ */
+function clearOf(
+  rivalsAt: (at: LonLat) => LabelledPolity[],
+  part: Part,
+  at: LonLat,
+  coarse: number[][],
+  land?: Land,
+  seat?: LonLat,
+): LonLat {
+  const avoid = rivalsAt(at);
+  for (let round = 0; avoid.length && round < 4; round++) {
+    const depth = (lon: number, lat: number) => {
+      let d = land && part.land > 0 ? land.depth(lon, lat) : Infinity;
+      if (seat) d = Math.min(d, SEAT_KM - haversineKm(seat[1], seat[0], lat, lon));
+      for (const r of avoid) d = Math.min(d, outside(r, coarse, [lon, lat]));
+      return d;
+    };
+    const next = poleOfInaccessibility(part.poly, 1, depth);
+    if (!(depth(next[0], next[1]) >= CLEAR_KM)) return at;
+    const more = rivalsAt(next).filter((r) => !avoid.includes(r));
+    if (!more.length) return next;
+    avoid.push(...more);
+  }
+  return at;
+}
+
+/**
+ * The point HOME_AT sets for a polity, if its home part holds it (`land`: a state with land,
+ * whose name moves off a rival's land only so far from it).
+ */
+function seatIn(p: LabelledPolity, own: Part[], part: Part): { at: LonLat; land: boolean } | null {
+  const hint = HOME_AT[p.name];
+  if (!hint || !insidePolygon(hint[0], hint[1], part.poly)) return null;
+  return { at: hint, land: own.some((o) => homeLand(o) > 0) };
 }
 
 /** The extent of a polity's ways, for searching them all. */

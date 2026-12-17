@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { insidePolygon, type LonLat, type Poly } from '@worldlens/shared';
+import { haversineKm, insidePolygon, type LonLat, type Poly } from '@worldlens/shared';
 import {
   joinRings,
   landFrom,
@@ -181,6 +181,54 @@ describe('OpenHistoricalMap label points', () => {
       landFrom([[box(-158.2, -9.2, -158, -9)] as Poly]),
     );
     expect(insidePolygon(landed[0], landed[1], [atoll])).toBe(true);
+  });
+
+  it('writes a name off a smaller polity mapped over its land, where it has room', () => {
+    // OpenHistoricalMap maps claims over each other: New Spain's Comancheria. A click there
+    // opens the smaller polity (polityAt), whose own name is written beside.
+    const w = world();
+    const claim = w.polity('Claim', '1795', '1803', [w.way(box(0, 0, 20, 10))]);
+    const tribe = w.polity('Tribe', '1790', '1860', [w.way(box(4, 1, 12, 9))]);
+    const land = landFrom([[box(-1, -1, 21, 11)] as Poly]);
+    const label = (...ps: LabelledPolity[]) => polityLabelPoints(ps, w.coarse, '2026', land)[0]!;
+    const inTribe = (at: LonLat) => appSaysInside(tribe, w.coarse, at);
+    // Alone, the name is at the heart of the land, in the tribe's.
+    expect(inTribe(label(claim))).toBe(true);
+    const moved = label(claim, tribe);
+    expect(inTribe(moved)).toBe(false);
+    expect(appSaysInside(claim, w.coarse, moved)).toBe(true);
+    expect(moved[0]).toBeGreaterThan(12);
+    // A polity mapped over it for less than half its time does not move it.
+    const brief = { ...tribe, start: '1801', end: '1803' };
+    expect(inTribe(label(claim, brief))).toBe(true);
+    // Nor does one covering all but a strip of it: an umbrella over its colony (the British
+    // Western Pacific Territories over the Solomon Islands) shares the colony's spot.
+    const colony = w.polity('Colony', '1790', '1860', [w.way(box(0.3, 0.3, 19.7, 9.7))]);
+    expect(appSaysInside(colony, w.coarse, label(claim, colony))).toBe(true);
+  });
+
+  it('keeps a name set by its seat near the seat when it moves off another’s land', () => {
+    // New Spain 1795–1803: its mainland part ran to Louisiana and the Comanche lands. Off
+    // Comancheria, the widest land left was in Arizona; the name goes back towards Mexico City.
+    const w = world();
+    const mainland = w.way(box(-118, 17, -88, 42));
+    const comancheria = w.polity('Comancheria', '1790', '1860', [w.way(box(-112, 21, -92, 37))]);
+    const land = landFrom([[box(-119, 16, -87, 43)] as Poly]);
+    const mexico: LonLat = [-99.13, 19.43];
+    const km = (at: LonLat) => haversineKm(at[1], at[0], mexico[1], mexico[0]);
+    const label = (name: string) =>
+      polityLabelPoints(
+        [w.polity(name, '1795', '1803', [mainland]), comancheria],
+        w.coarse,
+        '2026',
+        land,
+      )[0]!;
+    const free = label('Viceroyalty');
+    expect(appSaysInside(comancheria, w.coarse, free)).toBe(false);
+    expect(km(free)).toBeGreaterThan(1000);
+    const seated = label('Viceroyalty of New Spain');
+    expect(appSaysInside(comancheria, w.coarse, seated)).toBe(false);
+    expect(km(seated)).toBeLessThan(1000);
   });
 
   it('finds a capital among the place names however either source spells it', () => {
