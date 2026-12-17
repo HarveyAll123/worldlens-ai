@@ -207,20 +207,32 @@ const placesIn = (headline: string): LocationCandidate[] => [
 ];
 
 /**
+ * The places a quake's report (`h`) names where it struck, when it names the place a story is
+ * placed at (`name`) only as where the quake was felt (feltPlaces): none it can place when that
+ * is a place the gazetteer does not know ("…Rocks Chiapas, Sets Off Mexico City Alarms"). Null
+ * when it names that place otherwise, or not at all.
+ */
+function struckInstead(h: string, name: string): LocationCandidate[] | null {
+  const places = placesIn(h);
+  const felt = feltPlaces(h, [name, ...places.map((c) => c.location.name)]);
+  return felt.has(name) ? places.filter((c) => !felt.has(c.location.name)) : null;
+}
+
+/**
  * Where a quake story's reports say it struck, when they name the place it is placed at
  * (`name`) only as where the quake was felt and name another where it struck (feltPlaces):
  * "Tsunami threat to Hawaii under evaluation after magnitude 7.4 earthquake hits off Alaska"
- * was stored in Hawaii, 4,400 km from the quake. Null: it struck there, as far as they tell.
+ * was stored in Hawaii, 4,400 km from the quake. Null: it struck there, as far as they tell, or
+ * somewhere they do not place.
  */
 function struckElsewhere(name: string | undefined, reports: readonly string[]) {
   if (!name) return null;
   const struck: LocationCandidate[][] = [];
   for (const h of reports) {
     if (namedAs(h, name) === null) continue;
-    const places = placesIn(h);
-    const felt = feltPlaces(h, [name, ...places.map((c) => c.location.name)]);
-    if (!felt.has(name)) return null;
-    struck.push(places.filter((c) => !felt.has(c.location.name)));
+    const instead = struckInstead(h, name);
+    if (!instead) return null;
+    struck.push(instead);
   }
   return struck.length ? resolveLocation(struck) : null;
 }
@@ -552,7 +564,7 @@ export function keptPlace(kept: PriorEvent, copies: readonly PriorEvent[]): Kept
     const report = quakeMagnitude(p.title) !== null;
     quake ||= report;
     if (p.precision === 'country' || placed(p).countryCode !== country) continue;
-    if (report && struckElsewhere(p.locationName, [p.title])) continue;
+    if (report && p.locationName && struckInstead(p.title, p.locationName)) continue;
     const key = `${p.precision} ${p.lat.toFixed(3)} ${p.lon.toFixed(3)}`;
     const v = places.get(key) ?? { p, articles: new Set<string>() };
     for (const a of p.articleIds) v.articles.add(a);

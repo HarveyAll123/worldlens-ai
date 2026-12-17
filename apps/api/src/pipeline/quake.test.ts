@@ -199,15 +199,21 @@ describe('how a report names a place: where its quake struck, or only where it w
     expect(feltPlaces(ALARM, ['Mexico City, Mexico', 'Mexico'])).toEqual(
       new Set(['Mexico City, Mexico']),
     );
-    // "Mexico City" is no "Mexico": the alarm's city tells nothing of where it struck.
+    const none = new Set();
+    // "Mexico City" is no "Mexico".
+    const halted = 'Mexico City metro halted after 6.8 quake';
+    expect(feltPlaces(halted, ['Mexico City, Mexico', 'Mexico'])).toEqual(none);
+    // A place in capitals that the quake struck counts, though the gazetteer may not know it:
+    // GDELT knows Chiapas, the gazetteer does not.
     const metro = 'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro';
-    expect(feltPlaces(metro, ['Mexico City, Mexico'])).toEqual(new Set());
-    expect(feltPlaces(metro, ['Mexico City, Mexico', 'Mexico'])).toEqual(
-      new Set(['Mexico City, Mexico']),
-    );
+    const churches =
+      'Magnitude 6.8 Earthquake Rocks Chiapas, Sets Off Mexico City Alarms and Cracks Historic Churches';
+    for (const h of [metro, churches])
+      expect(feltPlaces(h, ['Mexico City, Mexico'])).toEqual(new Set(['Mexico City, Mexico']));
+    const residents = 'Tsunami Warning For Alaska After 7.2 Quake Rattles Residents';
+    expect(feltPlaces(residents, ['Alaska'])).toEqual(none);
     // Named alone, it may be where the quake struck: a tsunami is feared near it, and it is
     // felt hardest there (a near-field warning; India's agency on a quake by Vijayawada).
-    const none = new Set();
     const kamchatka = 'Tsunami warning for Kamchatka after magnitude 7.0 quake';
     expect(feltPlaces(kamchatka, ['Kamchatka, Russia'])).toEqual(none);
     expect(feltPlaces('Tsunami warning for Alaska after 7.2 quake', ['Alaska'])).toEqual(none);

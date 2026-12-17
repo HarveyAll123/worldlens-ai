@@ -363,6 +363,20 @@ describe('the clustered story', () => {
     });
     // Without them Chiapas is unknown, and Mexico City is where it was felt: Mexico.
     expect(mix(() => [])).toMatchObject({ name: 'Mexico', precision: 'country' });
+    // So too with one copy of each title the live site stored, though only the metro's says
+    // Mexico City felt it by a place the gazetteer knows.
+    const stored = [
+      ROCKS_MEXICO,
+      '6.8-magnitude earthquake strikes southern Mexico',
+      'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro',
+      'Magnitude 6.8 Earthquake Rocks Chiapas, Sets Off Mexico City Alarms and Cracks Historic Churches',
+    ];
+    const titles = clusterArticles(normalizeGdelt(stored.map((t, i) => article(t, [], i))));
+    expect(titles).toHaveLength(1);
+    expect(buildEventFromCluster(titles[0]!, NOW)!.event.location).toMatchObject({
+      name: 'Mexico',
+      precision: 'country',
+    });
     // A story placed only where its quake was felt stays there (live, 1 Dec 2026), its country
     // named or not: a small quake is felt where it struck.
     const felt = 'Tremors From 3.6-Magnitude Earthquake Felt in Gannavaram';
