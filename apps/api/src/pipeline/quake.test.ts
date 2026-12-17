@@ -39,6 +39,22 @@ describe('the magnitude a headline gives its earthquake', () => {
     for (const [headline, tenths] of cases) expect(quakeMagnitude(headline), headline).toBe(tenths);
   });
 
+  it('reads it before a strength, a name with a day or a year in it, or damage done', () => {
+    const cases: Array<[string, number]> = [
+      ['6.4 strong earthquake hits Japan', 64],
+      ['7.2 powerful earthquake strikes Philippines', 72],
+      ['Remembering the 6.4 Christmas Day earthquake', 64],
+      ['6.2 Point Reyes earthquake rattles Bay Area', 62],
+      ['8.8 New Year quake rocks Japan', 88],
+      ['5.9 Lone Star quake shakes Texas', 59],
+      // A headline in lower case names its places so too.
+      ['7.4 alaska earthquake triggers tsunami warning', 74],
+      ['Taiwan 7.4M Earthquake Damages Buildings', 74],
+      ['6.8M quake damages homes in Chiapas', 68],
+    ];
+    for (const [headline, tenths] of cases) expect(quakeMagnitude(headline), headline).toBe(tenths);
+  });
+
   it('gives none for no magnitude, several (a round-up) or no earthquake', () => {
     for (const headline of [
       'Powerful earthquake hits southern Mexico, Pemex halts some refinery units',
@@ -66,6 +82,12 @@ describe('the magnitude a headline gives its earthquake', () => {
       'Japan economy shrinks 1.2 pct after quake',
       'Turkey: 2.3m earthquake survivors still homeless',
       'UN appeals for 1.5m quake victims',
+      'Turkey: 2.3m earthquake-affected people need shelter',
+      'UN: 1.5m quake-affected children out of school',
+      'Insurers face 4.5m quake damages',
+      'Rs 1.5 Cr Quake Relief Released',
+      'rs 1.5 cr quake relief released',
+      'Firm launches 2.5 Day Quake drill',
       'Earthquake: 4.5 kilometres deep quake',
       'Android 4.5 earthquake alerts',
       'Pixel 9.5 quake alerts',

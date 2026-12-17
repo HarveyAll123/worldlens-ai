@@ -60,10 +60,13 @@ const ONE = String.raw`([1-9](?:[.,]\d)?)(?![.,]?\d)`;
 const TENTHS = String.raw`([1-9][.,]\d)(?!\d)`;
 const QUAKE_NOUN = String.raw`(?:earthquake|quake|temblor|tremor|aftershock)`;
 /**
- * What an amount of people or money is for: "2.3m earthquake survivors", "1.5m quake victims"
- * (an "m" there is millions, not a magnitude: "6.8m quake hits").
+ * What an amount of people or money is for: "2.3m earthquake survivors", "1.5m quake victims",
+ * "2.3m earthquake-affected people" (an "m" there is millions, not a magnitude: "6.8m quake
+ * hits"). "Damages" followed by what is damaged is a verb: "7.4M Earthquake Damages Buildings".
  */
-const PEOPLE_OR_MONEY = String.raw`(?:s?[\s-]+(?:hit\s+)?(?:survivors|victims|people|residents|homeless|displaced|evacuees|refugees|families|children|orphans|households|homes|houses|buildings|aid|relief|funds?|funding|appeal|donations?|damages?|loss(?:es)?|bill|budget|costs?|reconstruction|rebuilding|recovery|loans?|package|insurance|claims|payouts?|bonds?|grants?)\b)`;
+const PEOPLE_OR_MONEY = String.raw`(?:s?[\s-]+(?:hit\s+)?(?:survivors|victims|people|residents|homeless|displaced|evacuees|refugees|families|children|orphans|households|homes|houses|buildings|aid|relief|funds?|funding|appeal|donations?|damage|damages(?!\s+(?!(?:bill|claims?|payouts?|awards?|costs?|insurance|funds?)\b)[a-z])|loss(?:es)?|bill|budget|costs?|reconstruction|rebuilding|recovery|loans?|package|insurance|claims|payouts?|bonds?|grants?)\b|-(?:affected|hit|struck|stricken|ravaged|displaced)\b)`;
+/** How strong a quake is, between its magnitude and the word: "6.4 strong earthquake". */
+const STRENGTH = String.raw`(?:strong|powerful|shallow|deep|major|massive|moderate|mild|light|huge|violent|big|large|minor|small|great|devastating|deadly|severe|intense)`;
 /**
  * Words between a number and "quake" that make it an amount, not a magnitude: "2.3 million
  * earthquake victims", "4.5 billion earthquake bill", "1.5 percent after quake", "2.5 tonnes of
@@ -75,10 +78,27 @@ const AMOUNT_WORDS = new Set(
   kilograms kilometres kilometers kilometre kilometer km kms miles mile metres meters metre meter
   feet foot ft inches inch cm mm dollars dollar usd euros euro eur pounds pound gbp yen yuan rmb
   renminbi pesos peso rupees rupee rs lira liras won baht ringgit rupiah dirhams dirham riyals
-  riyal francs franc rand naira shillings reais hryvnias roubles rubles rouble ruble points
-  point pts stars star goals goal degrees degree hours hour hrs days day weeks years year
-  minutes seconds times`.split(/\s+/),
+  riyal francs franc rand naira shillings reais hryvnias roubles rubles rouble ruble cr crs lac
+  lacs points point pts stars star goals goal degrees degree hours hour hrs days day weeks years
+  year minutes seconds times`.split(/\s+/),
 );
+/** Amount words that are part of names too: "Christmas Day", "New Year", "Point Reyes", "Lone Star". */
+const IN_NAMES = new Set(['day', 'year', 'point', 'star']);
+
+/**
+ * Whether the words between a number and "quake" are a place's or an event's name, not an
+ * amount: capitalised (any, in a headline written all in lower case), and no amount's unit
+ * unless one that names do take ("6.4 Christmas Day earthquake", but "4.5 Day Quake").
+ */
+function aName(m: RegExpMatchArray): boolean {
+  const words = m[2]!.split(/\s+/);
+  const lower = m.input === m.input!.toLowerCase();
+  return words.every((w) => {
+    const word = w.toLowerCase();
+    if (!lower && !/^[A-Z]/.test(w)) return false;
+    return !AMOUNT_WORDS.has(word) || (words.length > 1 && IN_NAMES.has(word));
+  });
+}
 
 interface MagnitudeForm {
   re: string;
@@ -96,18 +116,14 @@ const FORMS: MagnitudeForm[] = [
   },
   // 6.8-magnitude, 5 magnitude, 7 on the Richter scale
   { re: String.raw`${NOT_AFTER}\b${ONE}[\s-]*(?:on\s+the\s+)?(?:magnitude|richter)\b` },
-  // 6.8 earthquake, 5.0 quake, 4.5 aftershock
-  { re: String.raw`${NOT_AFTER}\b${TENTHS}[\s-]?${QUAKE_NOUN}` },
+  // 6.8 earthquake, 5.0 quake, 4.5 aftershock, 6.4 strong earthquake
+  { re: String.raw`${NOT_AFTER}\b${TENTHS}[\s-]?(?:${STRENGTH}[\s-]+){0,2}${QUAKE_NOUN}` },
   // 7.4M earthquake, 6.8 Mw quake; not 2.3m earthquake survivors
   {
     re: String.raw`${NOT_AFTER}\b${TENTHS}[\s-]?m[wl]?\b[\s-]*${QUAKE_NOUN}(?!${PEOPLE_OR_MONEY})`,
   },
   // 7.4 Alaska earthquake: a place's name between the number and the quake, not an amount
-  {
-    re: String.raw`${NOT_AFTER}\b${TENTHS}\s+([a-z]+(?:\s+[a-z]+)?)\s+${QUAKE_NOUN}`,
-    ok: (m) =>
-      m[2]!.split(/\s+/).every((w) => /^[A-Z]/.test(w) && !AMOUNT_WORDS.has(w.toLowerCase())),
-  },
+  { re: String.raw`${NOT_AFTER}\b${TENTHS}\s+([a-z]+(?:\s+[a-z]+)?)\s+${QUAKE_NOUN}`, ok: aName },
   // measuring 5.5, registering 6.1
   { re: String.raw`\b(?:measuring|registering)\s+${ONE}` },
 ];
