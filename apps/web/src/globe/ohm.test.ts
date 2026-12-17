@@ -319,6 +319,21 @@ describe('country names on the bundled snapshot', () => {
       within(label('Saint Helena, Ascension and Tristan da Cunha', '2026-01-01'), stHelena),
     ).toBe(true);
   });
+
+  it('names a state on the part it was ruled from', () => {
+    // Sardinia: from Turin again after 1814 (Piedmont, then the Italy it united); from Cagliari
+    // while France held Piedmont.
+    const piedmont = [6.6, 43.8, 9.3, 46.5];
+    expect(within(label('Kingdom of Sardinia', '1816-06-01'), piedmont)).toBe(true);
+    expect(within(label('Kingdom of Sardinia', '1848-03-24'), piedmont)).toBe(true);
+    expect(within(label('Kingdom of Sardinia', '1860-01-01'), piedmont)).toBe(true);
+    expect(within(label('Kingdom of Sardinia', '1861-01-01'), [6.6, 37.9, 18.6, 46.6])).toBe(true);
+    expect(within(label('Kingdom of Sardinia', '1805-01-01'), [8.1, 38.8, 9.9, 41.3])).toBe(true);
+    // Portugal–Brazil: from Rio de Janeiro until 1821; Portugal alone kept the name to 1825.
+    const kingdom = 'United Kingdom of Portugal, Brazil and the Algarves';
+    expect(within(label(kingdom, '1818-01-01'), [-74, -34, -34.8, 5.3])).toBe(true);
+    expect(within(label(kingdom, '1823-01-01'), [-9.6, 36.9, -6.2, 42.2])).toBe(true);
+  });
 });
 
 describe('a selected country follows the timeline', () => {

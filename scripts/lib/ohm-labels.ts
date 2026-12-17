@@ -520,13 +520,18 @@ const HOME_SHARE = 0.9;
  * a part is left to the rule. Vichy's French State held Algeria as long as France itself;
  * Denmark–Norway's largest land was Greenland; OpenHistoricalMap keeps the name Viceroyalty of
  * New Spain for Cuba until 1899, much longer than for Mexico (from 1821 the point is no longer
- * in it). Saint Helena, Ascension and Tristan da Cunha has a single version under that name,
- * and Tristan da Cunha's waters are its largest part.
+ * in it). The Kingdom of Sardinia held only its island from 1796 to 1815, while France held
+ * Piedmont, so the rule kept the name there after the court went back to Turin. The United
+ * Kingdom of Portugal, Brazil and the Algarves was ruled from Rio de Janeiro until 1821, but the
+ * name stayed with Portugal alone until 1825. Saint Helena, Ascension and Tristan da Cunha has
+ * a single version under that name, and Tristan da Cunha's waters are its largest part.
  */
 const HOME_AT: Record<string, LonLat> = {
   'French State': [3.43, 46.13], // Vichy
   'Denmark–Norway': [9.5, 61], // Norway, the larger of its two kingdoms in Europe
   'Viceroyalty of New Spain': [-99.13, 19.43], // Mexico City
+  'Kingdom of Sardinia': [7.69, 45.07], // Turin
+  'United Kingdom of Portugal, Brazil and the Algarves': [-43.3, -22.9], // Rio de Janeiro
   'Saint Helena, Ascension and Tristan da Cunha': [-5.72, -15.92], // Jamestown
 };
 

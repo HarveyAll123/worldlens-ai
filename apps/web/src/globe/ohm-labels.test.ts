@@ -138,6 +138,25 @@ describe('OpenHistoricalMap label points', () => {
     expect(land.depth(onTerritory![0], onTerritory![1])).toBeGreaterThan(0);
   });
 
+  it('labels the Kingdom of Sardinia on Piedmont once the court is back in Turin', () => {
+    // 1796–1815 it held only its island (France held Piedmont); the island, held throughout,
+    // would keep the name after 1815 by the rule. Turin's part is named while it holds Turin.
+    const w = world();
+    const island = w.way(box(8.1, 38.9, 9.8, 41.3));
+    const piedmont = w.way(box(6.6, 43.8, 9.2, 46.4));
+    const versions = [
+      w.polity('Kingdom of Sardinia', '1796-05-15', '1815-06-09', [island]),
+      w.polity('Kingdom of Sardinia', '1815-06-09', '1861-03-17', [island, piedmont]),
+    ];
+    const [before, after] = polityLabelPoints(versions, w.coarse, '2026-01-01');
+    expect(insidePolygon(before![0], before![1], [box(8.1, 38.9, 9.8, 41.3)])).toBe(true);
+    expect(insidePolygon(after![0], after![1], [box(6.6, 43.8, 9.2, 46.4)])).toBe(true);
+    // The same shapes under another name follow the rule: the island.
+    const other = versions.map((v) => ({ ...v, name: 'Kingdom' }));
+    const [, ruled] = polityLabelPoints(other, w.coarse, '2026-01-01');
+    expect(insidePolygon(ruled![0], ruled![1], [box(8.1, 38.9, 9.8, 41.3)])).toBe(true);
+  });
+
   it('puts the label on land when the boundary is drawn out to sea', () => {
     // A coastal state whose border runs 200 nautical miles out (Ecuador 1966–2012, Chile
     // 1952–1986): the widest place of the shape is at sea; with land known, the label is not.
