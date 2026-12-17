@@ -42,6 +42,34 @@ describe('the magnitude a headline gives its earthquake', () => {
     ])
       expect(quakeMagnitude(headline), headline).toBeNull();
   });
+
+  it('an amount, a share, a distance or a version is no magnitude', () => {
+    for (const headline of [
+      'Turkey: 1.5 million quake survivors still in tents',
+      'UN says 2.3 million earthquake victims in Turkey need aid',
+      'EU pledges 1.5 billion earthquake aid for Turkey',
+      'Insurers face 4.5 billion earthquake bill',
+      'Insurers Face 4.5 Billion Earthquake Bill',
+      'Swiss Re: 4.5 bln quake losses',
+      'Japan earmarks 2.5 trillion yen quake budget',
+      'Rs 1.5 crore quake relief fund released',
+      'Over 1.2 lakh earthquake-hit families get aid',
+      'Japan sends 2.5 tonnes of earthquake relief',
+      'Taiwan stocks fall 1.5 percent after earthquake',
+      'Japan economy shrinks 1.2 pct after quake',
+      'Turkey: 2.3m earthquake survivors still homeless',
+      'UN appeals for 1.5m quake victims',
+      'Earthquake: 4.5 kilometres deep quake',
+      'Android 4.5 earthquake alerts',
+      'Pixel 9.5 quake alerts',
+      'ShakeAlert 2.0 earthquake warning system',
+    ])
+      expect(quakeMagnitude(headline), headline).toBeNull();
+    // Next to an amount, the magnitude is still read.
+    expect(quakeMagnitude('Nepal 6.4 quake: 1.5 lakh houses damaged')).toBe(64);
+    expect(quakeMagnitude('7.4 Taiwan quake: TSMC shares drop 1.5 pct')).toBe(74);
+    expect(quakeMagnitude('6.8m quake hits')).toBe(68);
+  });
 });
 
 const MEXICO = { lat: 23.92, lon: -102.29, precision: 'country' as const };
