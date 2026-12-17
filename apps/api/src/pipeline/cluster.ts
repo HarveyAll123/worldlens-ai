@@ -32,15 +32,7 @@ import { categorize, categoryAffinity } from './categorize';
 import { entityKeys, extractEntities, type Entities } from './entities';
 import { locationCandidates, resolveLocation, withHints, type LocationCandidate } from './locate';
 import type { NormalizedArticle } from './normalize';
-import {
-  countriesIn,
-  countriesNamed,
-  quakeMagnitude,
-  quakeNewsMs,
-  sameQuake,
-  smallQuake,
-  type QuakeReport,
-} from './quake';
+import { quakeMagnitude, quakeNewsMs, sameQuake, smallQuake, type QuakeReport } from './quake';
 
 const SYNONYMS: Record<string, string> = {
   quake: 'earthquake',
@@ -85,8 +77,6 @@ export interface ArticleFeatures {
   categoryConfidence: number;
   /** The magnitude the headline gives an earthquake, in tenths (quake.ts), or null. */
   magnitude: number | null;
-  /** For an earthquake report: the countries its headline and place hints name, its own. */
-  countries: Set<string>;
 }
 
 export interface Cluster {
@@ -102,7 +92,6 @@ export interface Cluster {
   linkScores: number[];
   /** Earthquake magnitudes its articles give (tenths); empty when they give none. */
   magnitudes: number[];
-  countries: Set<string>;
 }
 
 export interface ClusterOptions {
@@ -138,40 +127,22 @@ export function buildFeatures(articles: NormalizedArticle[]): ArticleFeatures[] 
       location: resolveLocation([candidates]),
       category,
       categoryConfidence: confidence,
-      ...quakeFeatures(article, entities),
+      magnitude: quakeMagnitude(article.headline),
     };
   });
 }
 
-/** The magnitude a headline gives an earthquake, and the countries the report names. */
-function quakeFeatures(
-  article: NormalizedArticle,
-  entities: Entities,
-): Pick<ArticleFeatures, 'magnitude' | 'countries'> {
-  const magnitude = quakeMagnitude(article.headline);
-  if (magnitude === null) return { magnitude, countries: new Set() };
-  // GDELT's places in the article that the headline names: "Chiapas, Mexico" → MEX.
-  const countries = countriesIn((article.placeHints ?? []).map((h) => h.name));
-  for (const c of countriesNamed(entities)) countries.add(c);
-  return { magnitude, countries };
-}
-
-/** The countries a report or a story names, and the one it is placed in. */
-const withCountryOf = (countries: Set<string>, location: EventLocation | null) =>
-  location?.countryCode ? new Set([...countries, location.countryCode]) : countries;
-
-/** An article as a report of an earthquake, for sameQuake. */
+/** An article as a report of an earthquake, for sameQuake: its magnitude, place and time. */
 const articleQuake = (a: ArticleFeatures): QuakeReport => ({
   magnitudes: a.magnitude === null ? [] : [a.magnitude],
-  countries: withCountryOf(a.countries, a.location),
   location: a.location,
   startMs: a.article.publishedAtMs,
   endMs: a.article.publishedAtMs,
 });
 
 /**
- * A cluster as the story of an earthquake: the magnitudes, countries and times of the articles
- * that give one (others may have joined it by their words), and its place.
+ * A cluster as the story of an earthquake: the magnitudes and times of the articles that give
+ * one (others may have joined it by their words), and its place.
  */
 function clusterQuake(c: Cluster): QuakeReport {
   let startMs = Infinity;
@@ -183,7 +154,6 @@ function clusterQuake(c: Cluster): QuakeReport {
     }
   return {
     magnitudes: c.magnitudes,
-    countries: withCountryOf(c.countries, c.location),
     location: c.location,
     startMs,
     endMs,
@@ -310,7 +280,6 @@ function addToCluster(c: Cluster, a: ArticleFeatures, score: number): void {
   c.firstMs = Math.min(c.firstMs, a.article.publishedAtMs);
   c.lastMs = Math.max(c.lastMs, a.article.publishedAtMs);
   if (a.magnitude !== null && !c.magnitudes.includes(a.magnitude)) c.magnitudes.push(a.magnitude);
-  for (const k of a.countries) c.countries.add(k);
   c.location = resolveLocation(c.members.map((m) => m.candidates));
   const cats = new Map<EventCategory, number>();
   for (const m of c.members)
@@ -335,7 +304,6 @@ function newCluster(a: ArticleFeatures): Cluster {
     lastMs: a.article.publishedAtMs,
     linkScores: [],
     magnitudes: a.magnitude === null ? [] : [a.magnitude],
-    countries: new Set(a.countries),
   };
 }
 

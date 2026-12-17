@@ -11,15 +11,25 @@
  *
  * The magnitude names the quake; time and place tell namesakes apart:
  *   - an M5.2 and an M6.8 are two quakes, and so is an aftershock that gives its own magnitude
- *     (headlines that name the main shock's magnitude join its story). A big quake's first
- *     reports may be a tenth off (USGS's M7.5 off Alaska became M7.4); a small one's must agree;
+ *     (headlines that name the main shock's magnitude join its story). A big quake's reports may
+ *     be a tenth off and still agree (USGS's M7.5 off Alaska became M7.4); a small one's must
+ *     give the very magnitude. Agencies and first estimates of a big quake differ by more
+ *     (Taiwan 2024: 7.2 by its weather agency, 7.4 by USGS; Kamchatka 2025: 8.0, then 8.7 and
+ *     8.8): up to half a magnitude from 6, a whole one from 7 and one and a half from 8.5 (the
+ *     first estimates of the largest saturate: Tōhoku 2011 was first 7.9, then 9.0), two
+ *     reports cannot tell by their magnitudes, and their words decide;
  *   - a small quake (below 6) is news for hours, and comes by the dozen a day from bots: the
  *     reports must be within 12 hours and 150 km of each other (500 km when one names only a
- *     region), or in the same country when one names only that, from magnitude 5;
+ *     region), or both in one country when one is placed only by it, from magnitude 5;
  *   - a big one is news for days, from all over the country it hit and across its borders:
- *     within 72 hours, and in a country both name or within 1,000 km (3,000 km from
- *     magnitude 7, whose tsunami warnings make news an ocean away; one that big is rare enough
- *     that a report placed nowhere joins it too).
+ *     within 72 hours and 1,000 km (3,000 km from magnitude 7, whose tsunami warnings make news
+ *     an ocean away; one that big is rare enough that a report placed nowhere joins it too), or
+ *     in one country when one is placed only by its country. A report placed only by another
+ *     country is another quake when no part of that country is within that reach; one placed
+ *     in a region of the same country may be further, as the region is wide (Alaska's Aleutians
+ *     lie 2,000 km from its middle): those cannot tell.
+ * A report's place is where it is placed (locate.ts), not every country it names: "Magnitude 6.0
+ * earthquake strikes off Japan, US Geological Survey says" is no report from the United States.
  * When a report gives no place to compare, this cannot tell: then a big quake's reports join by
  * their words as before, and a small one's only when the headline is the same report again
  * (bots word reports of different quakes alike: "M3.0 earthquake strikes near Pica, Chile",
@@ -27,13 +37,15 @@
  * report of one quake.
  */
 import { foldDiacritics, haversineKm, type EventLocation } from '@worldlens/shared';
-import { extractEntities, type Entities } from './entities';
+import { countryByIso3 } from '@worldlens/shared/geo-data';
 
 const HOUR = 3_600_000;
 /** Magnitude 6.0, in tenths. */
 const BIG = 60;
 /** Magnitude 7.0: about fifteen a year, so two of one magnitude within days are rare. */
 const GREAT = 70;
+/** Magnitude 8.5: the first estimates of quakes this big fall short (Tōhoku 2011: 7.9, then 9.0). */
+const HUGE = 85;
 
 /** Words of a headline about earthquakes (the San Jose Earthquakes give no magnitude). */
 export const QUAKE_TERMS = 'quake|temblor|tremor|seism|aftershock|sismo|terremoto';
@@ -117,7 +129,7 @@ export function quakeMagnitude(headline: string): number | null {
 
 /**
  * The magnitudes a story gives, in tenths: its title's and its articles' (one, or a big quake's
- * few a tenth apart). Empty for a story that tells of no one quake.
+ * few as they were revised). Empty for a story that tells of no one quake.
  */
 export function storyMagnitudes(title: string, headlines: readonly string[] = []): number[] {
   const out = new Set<number>();
@@ -144,31 +156,13 @@ export function magnitudePattern(magnitudes: Iterable<number>): string | null {
   return forms.size ? `(^|[^0-9.,])(${[...forms].sort().join('|')})([^0-9]|$)` : null;
 }
 
-/** Countries a text names, by name, adjective or a town of theirs ("Chiapas, Mexico" → MEX). */
-export function countriesNamed(e: Entities): string[] {
-  return [...e.countries, ...e.demonyms, ...e.places.map((p) => p.iso3)].filter(
-    (c) => c.length === 3,
-  );
-}
-
-/** Countries these texts name (a title, a place's name), and the one a story is placed in. */
-export function countriesIn(
-  texts: readonly (string | null | undefined)[],
-  placedIn?: string | null,
-): Set<string> {
-  const out = new Set<string>();
-  for (const t of texts) if (t) for (const c of countriesNamed(extractEntities(t))) out.add(c);
-  if (placedIn) out.add(placedIn);
-  return out;
-}
-
 /** One report of a quake, or a story made of several. */
 export interface QuakeReport {
   /** Magnitudes given, in tenths: one, or a story's few. */
   magnitudes: readonly number[];
-  /** Countries it names or is placed in (ISO3). */
-  countries: ReadonlySet<string>;
-  location: Pick<EventLocation, 'lat' | 'lon' | 'precision'> | null;
+  /** Where it is placed, and in which country (ISO3): not every country it names. */
+  location:
+    (Pick<EventLocation, 'lat' | 'lon' | 'precision'> & { countryCode?: string | null }) | null;
   /** First and last report. */
   startMs: number;
   endMs: number;
@@ -182,26 +176,101 @@ export const smallQuake = (magnitudes: readonly number[]): boolean =>
 export const quakeNewsMs = (magnitudes: readonly number[]): number =>
   (smallQuake(magnitudes) ? 12 : 72) * HOUR;
 
+/** How far apart (tenths) agencies and first estimates may put one quake of this magnitude. */
+const revisedBy = (m: number) => (m >= HUGE ? 15 : m >= GREAT ? 10 : m >= BIG ? 5 : 0);
+
+/**
+ * Whether two reports' magnitudes are one quake's: 'same' when any two of them are a tenth
+ * apart at most (the very magnitude below 6), 'revised' when they are only as far apart as a
+ * big quake's estimates may be, else 'other'. Any two, so a story that took a 6.8 and a 6.7
+ * still takes a 6.9, as it would have alone.
+ */
+function magnitudesMatch(a: readonly number[], b: readonly number[]): 'same' | 'revised' | 'other' {
+  let found: 'revised' | 'other' = 'other';
+  for (const x of a)
+    for (const y of b) {
+      const top = Math.max(x, y);
+      const gap = Math.abs(x - y);
+      if (gap <= (top >= BIG ? 1 : 0)) return 'same';
+      if (gap <= revisedBy(top)) found = 'revised';
+    }
+  return found;
+}
+
+/** How far (km) from each other two reports of one quake may be placed. */
+const reachKm = (top: number) => (top >= GREAT ? 3000 : 1000);
+/** How far from its point a region placed only by it may reach (a US state, a province). */
+const REGION_KM = 1000;
+const countryReach = new Map<string, number>();
+
+/**
+ * How far from its point a report placed only by its country may be: to the furthest corner of
+ * the country's box (Mexico's label point is 1,400 km from Chiapas). Zero when placed more
+ * precisely.
+ */
+function reachOf(p: NonNullable<QuakeReport['location']>): number {
+  if (p.precision !== 'country' || !p.countryCode) return 0;
+  let km = countryReach.get(p.countryCode);
+  if (km === undefined) {
+    const c = countryByIso3(p.countryCode);
+    km = 0;
+    if (c) {
+      const [w, s, e, n] = c.bbox;
+      const [lon, lat] = c.label ?? [(w + e) / 2, (s + n) / 2];
+      for (const [y, x] of [
+        [s, w],
+        [s, e],
+        [n, w],
+        [n, e],
+      ] as const)
+        km = Math.max(km, haversineKm(lat, lon, y, x));
+    }
+    countryReach.set(p.countryCode, km);
+  }
+  return km;
+}
+
+/**
+ * Whether two reports of a quake this big (tenths) are placed where one quake's would be: true,
+ * false, or null when their places cannot tell.
+ */
+function samePlace(
+  p: QuakeReport['location'],
+  q: QuakeReport['location'],
+  top: number,
+): boolean | null {
+  if (!p || !q) return top >= GREAT ? true : null;
+  const km = haversineKm(p.lat, p.lon, q.lat, q.lon);
+  const oneCountry = !!p.countryCode && p.countryCode === q.countryCode;
+  const byCountry = p.precision === 'country' || q.precision === 'country';
+  if (top < BIG) {
+    if (byCountry) return oneCountry ? (top >= 50 ? true : null) : false;
+    return km <= (p.precision === 'region' || q.precision === 'region' ? 500 : 150);
+  }
+  const reach = reachKm(top);
+  if (byCountry) {
+    if (oneCountry) return true;
+    return km - reachOf(p) - reachOf(q) <= reach ? null : false;
+  }
+  if (km <= reach) return true;
+  const regions = Number(p.precision === 'region') + Number(q.precision === 'region');
+  return top < GREAT && oneCountry && km - regions * REGION_KM <= reach ? null : false;
+}
+
 /**
  * Whether two reports tell the same quake: false when their magnitudes, times or places
- * disagree, true when they agree, null when there is no place to compare (a report the
- * gazetteer cannot place, or a small quake placed only in the same country) or no magnitude.
+ * disagree, true when they agree, null when they cannot tell — a big quake's magnitudes as far
+ * apart as its estimates may be, no place to compare (a report the gazetteer cannot place), a
+ * small quake placed only by the same country — or no magnitude.
  */
 export function sameQuake(a: QuakeReport, b: QuakeReport): boolean | null {
   if (a.magnitudes.length === 0 || b.magnitudes.length === 0) return null;
+  const magnitudes = magnitudesMatch(a.magnitudes, b.magnitudes);
+  if (magnitudes === 'other') return false;
   const all = [...a.magnitudes, ...b.magnitudes];
-  const top = Math.max(...all);
-  const big = top >= BIG;
-  if (top - Math.min(...all) > (big ? 1 : 0)) return false;
   const gap = Math.max(a.startMs, b.startMs) - Math.min(a.endMs, b.endMs);
   if (gap > quakeNewsMs(all)) return false;
-  const country = [...a.countries].some((c) => b.countries.has(c));
-  if (big && country) return true;
-  const [p, q] = [a.location, b.location];
-  if (!p || !q) return top >= GREAT ? true : null;
-  const km = haversineKm(p.lat, p.lon, q.lat, q.lon);
-  if (big) return km <= (top >= GREAT ? 3000 : 1000);
-  if (p.precision === 'country' || q.precision === 'country')
-    return country ? (top >= 50 ? true : null) : false;
-  return km <= (p.precision === 'region' || q.precision === 'region' ? 500 : 150);
+  const place = samePlace(a.location, b.location, Math.max(...all));
+  if (place === false) return false;
+  return magnitudes === 'same' ? place : null;
 }

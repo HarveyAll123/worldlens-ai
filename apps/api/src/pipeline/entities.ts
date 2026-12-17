@@ -301,6 +301,35 @@ const WHO_NOT_WHERE = new Set([
   'style',
 ]);
 
+/**
+ * Agencies that measure earthquakes or warn of tsunamis, with the country or place in their
+ * names ('*'): who reported a quake, not where it struck. Reuters' "Magnitude 6.0 earthquake
+ * strikes off Japan, US Geological Survey says" happened in Japan, and the Japan Meteorological
+ * Agency warns of tsunamis from quakes off Kamchatka. No organisation either: reports of two
+ * quakes that cite one agency have nothing in common.
+ */
+const AGENCIES: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ['* geological survey', ['us', 'u s', 'united states', 'british']],
+  [
+    '* tsunami warning center',
+    ['us', 'u s', 'united states', 'us national', 'national', 'pacific', 'alaska'],
+  ],
+  ['* warning center', ['us', 'u s']],
+  ['* research center for geosciences', ['german']],
+  ['* seismological center', ['european mediterranean', 'euro mediterranean']],
+  ['* earthquake networks center', ['china']],
+  ['* earthquake administration', ['china']],
+  ['* meteorological agency', ['japan']],
+  ['* meteorological department', ['india', 'indian']],
+  ['* national center for seismology', ['india', 'indian']],
+  ['* institute of volcanology and seismology', ['philippine']],
+  ['geoscience *', ['australia']],
+];
+/** Each agency's name as words, longest first, and the place in it. */
+const AGENCY_NAMES = AGENCIES.flatMap(([name, places]) =>
+  places.map((place) => ({ words: name.replace('*', place).split(' '), place })),
+).sort((a, b) => b.words.length - a.words.length);
+
 interface Lexicon {
   countries: Map<string, string>;
   places: Map<string, PlaceEntry>;
@@ -351,6 +380,19 @@ export function extractEntities(text: string): Entities {
   after.push(folded.slice(end));
   const words = original.map((w) => w.toLowerCase());
   const used = new Array<boolean>(words.length).fill(false);
+  // Agencies first: their words name no place ("US Geological Survey", "centre" or "center").
+  const agencyPlaces: string[] = [];
+  for (const { words: name, place } of AGENCY_NAMES)
+    for (let i = 0; i + name.length <= words.length; i++)
+      if (
+        name.every(
+          (w, j) => !used[i + j] && (words[i + j] === 'centre' ? 'center' : words[i + j]) === w,
+        )
+      ) {
+        for (let j = 0; j < name.length; j++) used[i + j] = true;
+        agencyPlaces.push(place);
+      }
+  const agency = [...used];
   const out: Entities = {
     countries: [],
     demonyms: [],
@@ -432,7 +474,24 @@ export function extractEntities(text: string): Entities {
       for (let j = i; j <= last; j++) used[j] = true;
     }
   }
+  // A place an agency is named after is not where the quake was, unless the headline also names
+  // it: then hints GDELT made of it ("Japan", "Alaska, United States") are dropped (locate.ts).
+  for (const place of agencyPlaces) {
+    const iso3 = lexicon.countries.get(place) ?? DEMONYMS[place];
+    if (iso3) {
+      if (!out.countries.includes(iso3) && !out.demonyms.includes(iso3))
+        push(out.notCountries, iso3);
+    } else if (!named(words, agency, place)) push(out.notPlaces, normalizeName(place));
+  }
   return out;
+}
+
+/** Whether a headline's words (lower case) name a place outside the agencies' names. */
+function named(words: readonly string[], agency: readonly boolean[], place: string): boolean {
+  const name = place.split(' ');
+  for (let i = 0; i + name.length <= words.length; i++)
+    if (!agency[i] && name.every((w, j) => words[i + j] === w)) return true;
+  return false;
 }
 
 /** Keys used for entity overlap in clustering. Specific keys weigh more than countries. */

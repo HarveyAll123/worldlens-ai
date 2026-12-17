@@ -354,6 +354,177 @@ describe('clustering earthquake reports by their magnitude', () => {
     expect(clusters.map((c) => c.members.length).sort()).toEqual([1, 1, 3]);
   });
 
+  // Hints as GDELT gives them for these headlines.
+  const at = (name: string, lat: number, lon: number, precision: PlaceHint['precision']) => ({
+    name,
+    lat,
+    lon,
+    precision,
+  });
+  const KAMCHATKA = at('Kamchatka, Russia', 56, 160, 'region');
+  const RUSSIA = at('Russia', 60, 100, 'country');
+  const PNG = at('Papua New Guinea', -6, 147, 'country');
+  const KOKOPO = at('Kokopo, East New Britain, Papua New Guinea', -4.34, 152.26, 'city');
+  const MEXICO = at('Mexico', 23, -102, 'country');
+  const CHIAPAS = at('Chiapas, Chiapas, Mexico', 16.5, -91.75, 'city');
+  const JAPAN = at('Japan', 36, 138, 'country');
+  const ALASKA = at('Alaska, United States', 61.385, -152.268, 'region');
+  const FERNDALE = at('Ferndale, California, United States', 40.58, -124.26, 'city');
+
+  it('agencies’ and first estimates of a big quake join by their words', () => {
+    // Kamchatka, 29 July 2025: first M8.0, then 8.7 and 8.8.
+    const kamchatka = clusterArticles(
+      normalizeGdelt([
+        placed(
+          art(
+            "Magnitude 8.0 earthquake strikes off Russia's Kamchatka, tsunami warning issued",
+            'reuters.com',
+            0,
+          ),
+          KAMCHATKA,
+          RUSSIA,
+        ),
+        placed(
+          art('Magnitude 8.0 earthquake off Kamchatka triggers tsunami warnings', 'apnews.com', 10),
+          KAMCHATKA,
+        ),
+        placed(
+          art(
+            "Massive 8.7 magnitude earthquake strikes off Russia's Kamchatka, tsunami warning issued",
+            'cnn.com',
+            40,
+          ),
+          KAMCHATKA,
+          RUSSIA,
+        ),
+        placed(
+          art(
+            "Magnitude 8.8 earthquake off Russia's Kamchatka triggers tsunami warnings across Pacific",
+            'bbc.com',
+            90,
+          ),
+          KAMCHATKA,
+          RUSSIA,
+        ),
+      ]),
+    );
+    expect(kamchatka).toHaveLength(1);
+    expect(kamchatka[0]!.magnitudes.sort()).toEqual([80, 87, 88]);
+    // Taiwan, 3 April 2024: 7.4 by USGS, 7.2 by Taiwan's weather agency.
+    const taiwan = clusterArticles(
+      normalizeGdelt([
+        art('Magnitude 7.4 earthquake strikes Taiwan, tsunami warning for Japan', 'reuters.com', 0),
+        art(
+          "Taiwan earthquake: magnitude 7.2 quake strikes Hualien, Taiwan's weather agency says",
+          'focustaiwan.tw',
+          20,
+        ),
+        art('Taiwan earthquake: magnitude 7.4 quake kills 9, injures hundreds', 'bbc.com', 200),
+        art(
+          "Taiwan's strongest earthquake in 25 years: magnitude 7.2 quake kills 9",
+          'taipeitimes.com',
+          220,
+        ),
+      ]),
+    );
+    expect(taiwan).toHaveLength(1);
+    // GFZ's 6.2 and USGS's 6.0 off Papua New Guinea.
+    const png = clusterArticles(
+      normalizeGdelt([
+        placed(art('Magnitude 6.2 quake strikes Papua New Guinea - GFZ', 'reuters.com', 0), PNG),
+        placed(
+          art('M6.0 earthquake strikes near Kokopo, Papua New Guinea', 'cedarnews.net', 10),
+          KOKOPO,
+          PNG,
+        ),
+        placed(
+          art(
+            'Strong 6.0 magnitude earthquake shakes Papua New Guinea, no tsunami threat',
+            'abc.net.au',
+            40,
+          ),
+          PNG,
+        ),
+        placed(
+          art(
+            'Papua New Guinea earthquake: magnitude 6.2 quake rattles New Britain',
+            'rnz.co.nz',
+            60,
+          ),
+          PNG,
+        ),
+      ]),
+    );
+    expect(png).toHaveLength(1);
+  });
+
+  it('a story that took a 6.8 and a 6.7 takes a 6.9 too, as it would alone', () => {
+    const reports = [
+      placed(
+        art('M6.8 earthquake strikes near Julián Grajales, Mexico', 'cedarnews.net', 0),
+        MEXICO,
+      ),
+      placed(art('M6.7 earthquake strikes near Tapachula, Mexico', 'quakebot.example', 20), MEXICO),
+      placed(art('M6.9 earthquake strikes off Chiapas coast', 'quakebot2.example', 25), CHIAPAS),
+    ];
+    expect(clusterArticles(normalizeGdelt(reports))).toHaveLength(1);
+    expect(clusterArticles(normalizeGdelt([reports[0]!, reports[2]!]))).toHaveLength(1);
+  });
+
+  it('quakes of one magnitude far apart stay apart, whatever countries they name', () => {
+    const clusters = clusterArticles(
+      normalizeGdelt([
+        placed(
+          art('M6.1 earthquake strikes near Ferndale, California', 'cedarnews.net', 0),
+          FERNDALE,
+        ),
+        placed(
+          art(
+            'Magnitude 6.1 earthquake shakes Northern California coast, no major damage',
+            'latimes.com',
+            30,
+          ),
+          CALIFORNIA,
+        ),
+        // 30 hours later, off Japan: Reuters names the US Geological Survey.
+        placed(
+          art(
+            'Magnitude 6.0 earthquake strikes off Japan, US Geological Survey says',
+            'reuters.com',
+            60 * 30,
+          ),
+          JAPAN,
+        ),
+        placed(
+          art('Strong 6.0 quake hits Japan, no tsunami threat', 'nhk.or.jp', 60 * 30 + 20),
+          JAPAN,
+        ),
+        // Alaska, the same day as California's.
+        placed(
+          art(
+            'Magnitude 6.1 earthquake strikes Alaska Peninsula, no tsunami expected',
+            'adn.com',
+            300,
+          ),
+          ALASKA,
+        ),
+      ]),
+    );
+    expect(
+      clusters.map(titles).sort((a, b) => b.length - a.length || a[0]!.localeCompare(b[0]!)),
+    ).toEqual([
+      [
+        'M6.1 earthquake strikes near Ferndale, California',
+        'Magnitude 6.1 earthquake shakes Northern California coast, no major damage',
+      ],
+      [
+        'Magnitude 6.0 earthquake strikes off Japan, US Geological Survey says',
+        'Strong 6.0 quake hits Japan, no tsunami threat',
+      ],
+      ['Magnitude 6.1 earthquake strikes Alaska Peninsula, no tsunami expected'],
+    ]);
+  });
+
   it('the word "earthquake" alone joins nothing', () => {
     const clusters = clusterArticles(
       normalizeGdelt([

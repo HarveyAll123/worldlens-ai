@@ -26,7 +26,8 @@ import {
 } from '@worldlens/shared';
 import { fnv1a64 } from '../lib/cache';
 import { importanceFor, type BuiltEvent } from './build-events';
-import { countriesIn, quakeMagnitude, sameQuake, storyMagnitudes, type QuakeReport } from './quake';
+import { countryInName } from './locate';
+import { quakeMagnitude, sameQuake, storyMagnitudes, type QuakeReport } from './quake';
 
 /** An event stored by an earlier run. */
 export interface PriorEvent {
@@ -42,7 +43,10 @@ export interface PriorEvent {
   sourceIds: ReadonlySet<string>;
   /** The articles themselves, when the event is held in memory. */
   articles?: readonly Article[];
-  /** Its place's name ("Chiapas, Mexico"): an earthquake story's countries are named there too. */
+  /**
+   * Its place's name ("Chiapas, Mexico"), which says its country when the stored code is from
+   * before hintCountry (locate.ts) and wrong.
+   */
   locationName?: string;
 }
 
@@ -142,6 +146,16 @@ const whereabouts = (b: BuiltEvent): Whereabouts => ({
   countryCode: b.event.location.countryCode ?? null,
 });
 
+/** When and where an earlier event is, in the country its place's name gives (when it does). */
+const placed = (p: PriorEvent): Whereabouts => ({
+  startMs: p.startMs,
+  endMs: p.endMs,
+  lat: p.lat,
+  lon: p.lon,
+  precision: p.precision,
+  countryCode: countryInName(p.locationName, p.lat, p.lon) ?? p.countryCode,
+});
+
 /**
  * Two copies of one headline tell one story within 72 hours of each other and at the same
  * place: within 300 km, or in the same country when either is placed only by its country or
@@ -160,15 +174,14 @@ function oneStory(a: Whereabouts, b: Whereabouts): boolean {
 
 /**
  * What a story tells of an earthquake (quake.ts), or null when it gives no magnitude: the
- * magnitudes its title and articles give, the countries its title and place name, its place,
- * and when the articles that give the magnitude came out (its whole span when they are not at
- * hand: a stored event's articles are not loaded).
+ * magnitudes its title and articles give, its place, and when the articles that give the
+ * magnitude came out (its whole span when they are not at hand: a stored event's articles are
+ * not loaded).
  */
 function storyQuake(
   title: string,
   articles: readonly Pick<Article, 'headline' | 'publishedAt'>[],
   where: Whereabouts,
-  locationName: string | undefined,
 ): QuakeReport | null {
   const magnitudes = storyMagnitudes(
     title,
@@ -183,18 +196,12 @@ function storyQuake(
       endMs = Math.max(endMs, parseIso(a.publishedAt));
     }
   if (startMs > endMs) ({ startMs, endMs } = where);
-  return {
-    magnitudes,
-    countries: countriesIn([title, locationName], where.countryCode),
-    location: { lat: where.lat, lon: where.lon, precision: where.precision },
-    startMs,
-    endMs,
-  };
+  const { lat, lon, precision, countryCode } = where;
+  return { magnitudes, location: { lat, lon, precision, countryCode }, startMs, endMs };
 }
 
-const priorQuake = (p: PriorEvent) => storyQuake(p.title, p.articles ?? [], p, p.locationName);
-const builtQuake = (b: BuiltEvent) =>
-  storyQuake(b.event.title, b.articles, whereabouts(b), b.event.location.name);
+const priorQuake = (p: PriorEvent) => storyQuake(p.title, p.articles ?? [], placed(p));
+const builtQuake = (b: BuiltEvent) => storyQuake(b.event.title, b.articles, whereabouts(b));
 
 /** Most shared articles first, then the same headline, the same quake, then the bigger story. */
 const stronger = (a: Match, b: Match) =>
@@ -270,7 +277,7 @@ export function continueStories(
     const quake = builtQuake(b);
     for (const p of key ? (priorsByHeadline.get(key) ?? []) : []) {
       const q = priorQuakes.get(p);
-      if (!oneStory(here, p) || (quake && q && sameQuake(quake, q) === false)) continue;
+      if (!oneStory(here, placed(p)) || (quake && q && sameQuake(quake, q) === false)) continue;
       match(p).sameHeadline = true;
     }
     if (quake)
@@ -409,7 +416,8 @@ export function duplicateCopies(stored: readonly PriorEvent[]): Map<string, stri
       for (let j = i + 1; j < group.length; j++) {
         const [a, b] = [group[i]!, group[j]!];
         const [qa, qb] = [quakes.get(a), quakes.get(b)];
-        if (oneStory(a, b) && !(qa && qb && sameQuake(qa, qb) === false)) join(a, b);
+        if (oneStory(placed(a), placed(b)) && !(qa && qb && sameQuake(qa, qb) === false))
+          join(a, b);
       }
   // Earthquake stories in the order they began: those further apart than a quake stays news
   // (72 hours) are never the same quake.
