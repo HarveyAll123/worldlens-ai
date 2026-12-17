@@ -7,11 +7,11 @@ import { createPortal } from 'react-dom';
 import { parseIso, passwordProblem, type Resolution, type SearchResult } from '@worldlens/shared';
 import { ohmIndexQuery } from '../hooks/useData';
 import { account, authClient, authMessage, type HistoryItem } from '../lib/account';
-import { reopenCountry } from '../lib/countries';
+import { reopenCountry, savedCountry } from '../lib/countries';
 import { LIVE_WINDOW_MS, relativeTime } from '../lib/format';
 import { queryClient } from '../lib/queryClient';
 import { useAccount, type AccountPanel as Tab, type AccountSection } from '../state/account';
-import { useAppStore, type CountrySelection, type SearchPick } from '../state/store';
+import { useAppStore, type SearchPick } from '../state/store';
 import { applySearchResult } from './TopBar';
 import {
   CodeInput,
@@ -727,21 +727,13 @@ function reopenEvent(id: string, d: Record<string, unknown>) {
     s.flyTo({ lat: d.lat, lon: d.lon, altitudeKm: d.precision === 'city' ? 700 : 2200 });
 }
 
-/** A history item that reopens a country: one opened, or one picked in a search. */
-const opensCountry = (item: HistoryItem) =>
-  item.kind === 'country' ||
-  (item.kind === 'search' && (item.detail.result as SearchPick | undefined)?.type === 'COUNTRY');
-
 /** Back to what a history item showed: the search's chosen result, the event or the country. */
 function reopen(item: HistoryItem) {
-  if (item.kind === 'country')
-    return void reopenCountry(queryClient, item.detail as unknown as CountrySelection);
+  const country = savedCountry(item);
+  if (country) return void reopenCountry(queryClient, country);
   if (item.kind === 'event') return reopenEvent(item.ref, item.detail);
   const pick = item.detail.result as SearchPick | undefined;
-  if (!pick) return;
-  if (pick.type === 'COUNTRY' && 'country' in pick)
-    return void reopenCountry(queryClient, pick.country as CountrySelection);
-  applySearchResult(pick as unknown as SearchResult);
+  if (pick) applySearchResult(pick as unknown as SearchResult);
 }
 
 type Filter = 'all' | HistoryItem['kind'];
@@ -793,7 +785,7 @@ function History() {
         setItems(r.items);
         // A country reopens as the borders index has it now: load the index while the list is
         // read, so a click does not wait for it.
-        if (r.items.some(opensCountry)) void queryClient.prefetchQuery(ohmIndexQuery);
+        if (r.items.some(savedCountry)) void queryClient.prefetchQuery(ohmIndexQuery);
       })
       .catch(() => setFailed(true));
   }, []);

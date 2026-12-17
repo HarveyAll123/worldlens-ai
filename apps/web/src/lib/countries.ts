@@ -13,7 +13,7 @@ import {
   type PolityMatch,
 } from '../globe/ohm';
 import { ohmCoarseQuery, ohmIndexQuery, ohmSuccessionQuery } from '../hooks/useData';
-import { useAppStore, type CountrySelection } from '../state/store';
+import { useAppStore, type CountrySelection, type SearchPick } from '../state/store';
 
 function dayOf(s: { mode: string; timeMs: number }): string {
   return toIso(floorTo(s.mode === 'live' ? Date.now() : s.timeMs, 'day')).slice(0, 10);
@@ -103,6 +103,19 @@ export function currentPolity(c: CountrySelection, polities: OhmPolity[]): OhmPo
     activeOn(polities, firstDay(c.start)).find(sameCountry) ??
     null
   );
+}
+
+/**
+ * The country a viewing-history item reopens: one opened, or one picked in a search (its
+ * result); null for any other item.
+ */
+export function savedCountry(item: {
+  kind: string;
+  detail: Record<string, unknown>;
+}): CountrySelection | null {
+  if (item.kind === 'country') return item.detail as unknown as CountrySelection;
+  const pick = item.kind === 'search' ? (item.detail.result as SearchPick | undefined) : undefined;
+  return pick?.type === 'COUNTRY' && 'country' in pick ? (pick.country as CountrySelection) : null;
 }
 
 /** Reopens asked for so far: only the latest may still act when the index arrives. */

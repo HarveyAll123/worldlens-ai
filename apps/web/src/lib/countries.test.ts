@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { OhmIndex, OhmPolity } from '../globe/ohm';
 import { ohmIndexQuery } from '../hooks/useData';
 import { useAppStore, type CountrySelection } from '../state/store';
-import { currentPolity, reopenCountry, toSelection } from './countries';
+import { currentPolity, reopenCountry, savedCountry, toSelection } from './countries';
 
 const polity = (
   name: string,
@@ -114,6 +114,23 @@ describe('a country reopened from the viewing history', () => {
     } as unknown as QueryClient;
     await reopenCountry(offline, saved);
     expect(useAppStore.getState().flyRequest).toMatchObject({ lon: -5.1, lat: 46.2 });
+  });
+
+  it('comes from a country opened or picked in a search, not from other entries', () => {
+    const country = { kind: 'country', detail: { ...saved } };
+    expect(savedCountry(country)).toEqual(saved);
+    const picked = {
+      kind: 'search',
+      detail: { result: { type: 'COUNTRY', title: 'x', country: saved } },
+    };
+    expect(savedCountry(picked)).toEqual(saved);
+    const battle = {
+      kind: 'search',
+      detail: { result: { type: 'EVENT', title: 'Battle of Waterloo' } },
+    };
+    expect(savedCountry(battle)).toBe(null);
+    expect(savedCountry({ kind: 'search', detail: {} })).toBe(null);
+    expect(savedCountry({ kind: 'event', detail: { title: 'Taiwan Strait' } })).toBe(null);
   });
 
   it('gives way to what the user did while the index was loading', async () => {
