@@ -71,21 +71,35 @@ export async function identifyCountry(qc: QueryClient, lon: number, lat: number)
 /** "1941", "1941-04" or "1941-04-14" as the first day it names. */
 const firstDay = (d: string) => (d.length === 4 ? `${d}-01-01` : d.length === 7 ? `${d}-01` : d);
 
+/** When a version ends (ms); one still in force ends after every date. */
+const endMs = (end: string | null) => (end === null ? Infinity : Date.parse(firstDay(end)));
+
+/** Of versions with one start, the one that ends when the saved one does, else nearest to it. */
+function endingNearest(c: CountrySelection, versions: OhmPolity[]): OhmPolity | undefined {
+  const gap = (p: OhmPolity) => (p.end === c.end ? 0 : Math.abs(endMs(p.end) - endMs(c.end)));
+  let best: OhmPolity | undefined;
+  for (const p of versions) if (!best || gap(p) < gap(best)) best = p;
+  return best;
+}
+
 /**
  * The polity a saved selection stands for, as the borders index has it now. A country in the
  * viewing history keeps the label point and way indices of the data it was saved with, and a
  * rebuild may have changed them (the Kingdom of the Netherlands' name was once over the Bay of
- * Biscay): the same version — its name and Wikidata id, or either, with its start — else the
- * same country's version in force on that start; null if the index has neither.
+ * Biscay): the same version — its name and Wikidata id, or either, with its start, ending when
+ * it did or nearest then (OpenHistoricalMap has two States of Burma from 1 August 1943, one for
+ * 17 days and one until 1945) — else the same country's version in force on that start; null
+ * if the index has neither.
  */
 export function currentPolity(c: CountrySelection, polities: OhmPolity[]): OhmPolity | null {
   const sameCountry = (p: OhmPolity) =>
     c.wikidata && p.wikidata ? p.wikidata === c.wikidata : p.name === c.name;
   const sameStart = polities.filter((p) => p.start === c.start);
+  const version = (same: (p: OhmPolity) => boolean) => endingNearest(c, sameStart.filter(same));
   return (
-    sameStart.find((p) => p.name === c.name && p.wikidata === c.wikidata) ??
-    sameStart.find((p) => p.name === c.name) ??
-    sameStart.find(sameCountry) ??
+    version((p) => p.name === c.name && p.wikidata === c.wikidata) ??
+    version((p) => p.name === c.name) ??
+    version(sameCountry) ??
     activeOn(polities, firstDay(c.start)).find(sameCountry) ??
     null
   );

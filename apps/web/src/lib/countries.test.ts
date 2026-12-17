@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import { toIso } from '@worldlens/shared';
 import { describe, expect, it } from 'vitest';
 import type { OhmIndex, OhmPolity } from '../globe/ohm';
 import { ohmIndexQuery } from '../hooks/useData';
@@ -62,6 +63,39 @@ describe('a country reopened from the viewing history', () => {
     expect(currentPolity(saved, [polity('Belgium', '1985-12-01', null, 'Q31', [4.6, 50.6])])).toBe(
       null,
     );
+  });
+
+  it('tells apart two versions with one name, id and start by when they end', async () => {
+    // OpenHistoricalMap has the State of Burma from 1 August 1943 twice, one version ending on
+    // 18 August 1943 and one on 19 August 1945. Each reopens as itself: the longer one, saved
+    // in 1944, keeps the timeline where it is.
+    const short = polity(
+      'State of Burma',
+      '1943-08-01',
+      '1943-08-18',
+      'Q704358',
+      [96, 21.65],
+      [7, 8, 9],
+    );
+    const long = polity(
+      'State of Burma',
+      '1943-08-01',
+      '1945-08-19',
+      'Q704358',
+      [95.84, 21.63],
+      [7, 8],
+    );
+    expect(currentPolity(toSelection(long), [short, long])).toBe(long);
+    expect(currentPolity(toSelection(short), [short, long])).toBe(short);
+    // An end a rebuild has moved: the version ending nearest the saved end.
+    expect(currentPolity({ ...toSelection(long), end: '1945-09-02' }, [short, long])).toBe(long);
+    const qc = new QueryClient();
+    qc.setQueryData(ohmIndexQuery.queryKey, index([short, long]));
+    useAppStore.getState().setTime(Date.UTC(1944, 2, 1), 'day');
+    await reopenCountry(qc, toSelection(long));
+    const s = useAppStore.getState();
+    expect(s.selectedCountry).toMatchObject({ end: '1945-08-19', ways: [7, 8] });
+    expect(toIso(s.timeMs).slice(0, 10)).toBe('1944-03-01');
   });
 
   it('flies to the label point and opens the borders the index has now', async () => {
