@@ -1040,11 +1040,28 @@ const FRONT_TOP = -28;
 const FRONT_HEIGHT = 20;
 const FRONT_PAD = 7;
 
+/**
+ * A front's name plate on screen (CSS px) for the name's point at `x`, `y`: where
+ * FrontlineLayer.paint draws it, give or take the rounding to whole device pixels.
+ */
+function frontPlate(x: number, y: number, textWidth: number): Box {
+  return {
+    x: x - FRONT_PAD,
+    y: y + FRONT_TOP,
+    width: textWidth + FRONT_PAD * 2,
+    height: FRONT_HEIGHT,
+  };
+}
+
 export class FrontlineLayer {
   private lines: LineSet;
   private names: (NameAt & { near: number; far: number })[] = [];
   stats = { lines: 0 };
-  constructor(private readonly scene: Cesium.Scene) {
+  /** `sprites`: the text layer's, for the names' widths on this screen. */
+  constructor(
+    private readonly scene: Cesium.Scene,
+    private readonly sprites: TextSprites,
+  ) {
     this.lines = new LineSet(scene);
   }
   set(lines: Frontline[], clampToGround: boolean): void {
@@ -1080,6 +1097,21 @@ export class FrontlineLayer {
     this.lines.set(strokes, clampToGround);
     this.stats = { lines: lines.length };
     this.scene.requestRender();
+  }
+
+  /**
+   * Where the names' plates sit on screen now, for the place names, which are written under
+   * them and keep clear of them (a plate hid the city or the mountains it lay on). Names on the
+   * far side of the globe, or faded out from this far, take nothing.
+   */
+  labelRects(): Box[] {
+    const out: Box[] = [];
+    for (const n of this.names) {
+      if (nearness(this.scene, n.position, n.near, n.far) < 0.05) continue;
+      const w = onScreen(this.scene, n.position);
+      if (w) out.push(frontPlate(w.x, w.y, this.sprites.measure(n.text, FRONT_STYLE)));
+    }
+    return out;
   }
 
   /** The names, with every frame of the globe. */

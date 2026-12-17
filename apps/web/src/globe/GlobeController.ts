@@ -300,7 +300,7 @@ export class GlobeController {
     this.events = new EventLayer(scene, sprites);
     this.borders = new BordersLayer(scene, sprites);
     this.highlight = new HighlightLayer(scene);
-    this.frontlines = new FrontlineLayer(scene);
+    this.frontlines = new FrontlineLayer(scene, sprites);
     this.territory = new TerritoryLayer(this.viewer);
     this.countryOutline = new OutlineLayer(scene);
     this.places = new PlaceLabelLayer(scene, sprites);
@@ -319,8 +319,9 @@ export class GlobeController {
     this.text.add((f) => this.placeMark.paint(f));
     this.text.add((f) => this.events.paint(f));
     // Place names are placed after the event titles, around them — and while the view moves,
-    // a name that would run into an event (a marker or its title), a country name or a marked
-    // place steps aside. Country names stay where their countries are, and give way to events.
+    // a name that would run into an event (a marker or its title), a country name, a front's
+    // name or a marked place steps aside. Country names stay where their countries are, and
+    // give way to events.
     this.borders.keepClearOf = () => this.events.obstacles();
     // An event's title does not cover the marked place's name or pin.
     this.events.keepClearOf = () => this.placeMark.rects();
@@ -328,6 +329,7 @@ export class GlobeController {
     this.places.liveObstacles = () => [
       ...this.events.obstacles(),
       ...this.borders.labelRects(),
+      ...this.frontlines.labelRects(),
       ...this.placeMark.rects(),
     ];
     // A font arrived, or the window moved to a screen with other pixels: every text's width
@@ -774,7 +776,8 @@ export class GlobeController {
 
   /**
    * Re-place the names around everything already on screen: event markers and titles, country
-   * names, the marked place and open panels — in the area the top bar and timeline leave free.
+   * names, fronts' names, the marked place and open panels — in the area the top bar and
+   * timeline leave free.
    */
   private relabelPlaces(): void {
     const canvas = this.viewer.scene.canvas;
@@ -793,6 +796,7 @@ export class GlobeController {
       [
         ...this.events.obstacles(),
         ...this.borders.labelRects(),
+        ...this.frontlines.labelRects(),
         ...this.placeMark.rects(),
         ...panels,
       ],
@@ -808,6 +812,8 @@ export class GlobeController {
   setFrontlines(lines: Frontline[]): void {
     this.frontlinesState = lines;
     this.drawFrontlines();
+    // Their names have moved (a front moves with the hour): place names keep clear of them.
+    this.relabelPlaces();
   }
 
   private drawFrontlines(): void {
@@ -1688,28 +1694,32 @@ export class GlobeController {
 
   /**
    * Place names on screen and what they must leave free (event markers and titles — battles
-   * are events too — country names, the marked place), with every overlap between them: none
-   * expected, in a settled view or a moving one. And the country names written, with any two
-   * of them that overlap.
+   * are events too — country names, fronts' names, the marked place), with every overlap
+   * between them: none expected, in a settled view or a moving one. And the country names
+   * written, with any two of them that overlap; and how many fronts' names are written on
+   * this side of the globe.
    */
   labelCheck(): {
     names: number;
     obstacles: number;
-    overlaps: { name: string; with: 'name' | 'event' | 'country name' }[];
+    overlaps: { name: string; with: 'name' | 'event' | 'country name' | 'front name' }[];
     countries: number;
     countryOverlaps: { name: string; with: string }[];
+    fronts: number;
   } {
     const names = this.places.boxes();
     const events = this.events.obstacles();
     const others = [...this.borders.labelRects(), ...this.placeMark.rects()];
+    const fronts = this.frontlines.labelRects();
     const hit = (
       a: { x: number; y: number; width: number; height: number },
       b: { x: number; y: number; width: number; height: number },
     ) => a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
-    const overlaps: { name: string; with: 'name' | 'event' | 'country name' }[] = [];
+    const overlaps: { name: string; with: 'name' | 'event' | 'country name' | 'front name' }[] = [];
     names.forEach((n, i) => {
       if (events.some((o) => hit(n, o))) overlaps.push({ name: n.name, with: 'event' });
       if (others.some((o) => hit(n, o))) overlaps.push({ name: n.name, with: 'country name' });
+      if (fronts.some((o) => hit(n, o))) overlaps.push({ name: n.name, with: 'front name' });
       if (names.some((m, j) => j > i && hit(n, m))) overlaps.push({ name: n.name, with: 'name' });
     });
     const countries = this.borders.drawnNames();
@@ -1720,10 +1730,11 @@ export class GlobeController {
     });
     return {
       names: names.length,
-      obstacles: events.length + others.length,
+      obstacles: events.length + others.length + fronts.length,
       overlaps,
       countries: countries.length,
       countryOverlaps,
+      fronts: fronts.length,
     };
   }
 

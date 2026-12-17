@@ -455,6 +455,47 @@ test.describe('place names and clusters', () => {
     await expect.poll(async () => (await check()).names).toBe(0);
   });
 
+  test("a front's name is never written over a place name", async ({ page }) => {
+    // Jumps instead of flights: the view settles at once.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    type Check = { names: number; fronts: number; overlaps: { name: string; with: string }[] };
+    const check = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { __worldlens?: { labelCheck?: () => Check } }
+          ).__worldlens?.labelCheck?.() ?? { names: 0, fronts: 0, overlaps: [] },
+      );
+    await expect.poll(async () => (await check()).names, { timeout: 30_000 }).toBeGreaterThan(0);
+    const views = [
+      // Today over Korea: the demarcation line's name was written over Sokcho.
+      { day: null, view: { lat: 38, lon: 127, altitudeKm: 1200 }, fronts: 1 },
+      // 1 November 1918 over Europe: the Italian Front's name over the Alps, the Serbian and
+      // Macedonian fronts' over Bucharest.
+      { day: Date.UTC(1918, 10, 1, 12), view: { lat: 47, lon: 15, altitudeKm: 4500 }, fronts: 3 },
+    ];
+    for (const v of views) {
+      await page.evaluate(
+        new Function(
+          'v',
+          `return (async () => { ${store}
+            const s = useAppStore.getState();
+            if (v.day !== null) s.setTime(v.day, 'day');
+            s.flyTo(v.view); })()`,
+        ) as (v: unknown) => Promise<void>,
+        v,
+      );
+      await expect
+        .poll(async () => (await check()).fronts, { timeout: 30_000 })
+        .toBeGreaterThanOrEqual(v.fronts);
+      await page.waitForTimeout(1500);
+      const c = await check();
+      expect(c.names, `names at ${JSON.stringify(v.view)}`).toBeGreaterThan(0);
+      expect(c.overlaps, `overlaps at ${JSON.stringify(v.view)}`).toEqual([]);
+    }
+  });
+
   test('names stay sharp when the globe is rendered below the screen’s resolution', async ({
     page,
   }) => {
