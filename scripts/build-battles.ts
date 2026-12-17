@@ -14,7 +14,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFLICTS } from '../packages/shared/src/data/conflicts';
 import { HISTORICAL_EVENTS } from '../packages/shared/src/data/historical-events';
-import { intersects, temporalSpan } from '../packages/shared/src/temporal';
+import {
+  addUnits,
+  formatAt,
+  intersects,
+  parseIso,
+  periodAt,
+  temporalSpan,
+  toIso,
+} from '../packages/shared/src/temporal';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -75,35 +83,89 @@ function isoAt(time: string, precision: number): string | null {
 }
 
 const PRECISION_CODE = { 11: 'd', 10: 'm', 9: 'y' } as const;
+type PrecisionCode = (typeof PRECISION_CODE)[keyof typeof PRECISION_CODE];
 
-/** A battle's date: a day, a month or a year, or a range of them. */
+/**
+ * A battle's date: a day, a month or a year, or a range of them. `dateLabel` is set when the
+ * two ends are known to different precisions ("23 Jan 1942 – Feb 1942"): the range is then the
+ * part of the battle that is certain (`certainPart`) and the label gives the dates as known.
+ * `pointInTime` marks the date of a point in time statement (P585), which bestDate starts from.
+ */
 export interface BattleDate {
   start: string;
   end: string | null;
-  precision: 'd' | 'm' | 'y';
+  precision: PrecisionCode;
+  dateLabel?: string;
+  pointInTime?: true;
 }
 
-const FINENESS: Record<BattleDate['precision'], number> = { y: 0, m: 1, d: 2 };
+const FINENESS: Record<PrecisionCode, number> = { y: 0, m: 1, d: 2 };
+const GRANULARITY = { d: 'day', m: 'month', y: 'year' } as const;
+
+/** The start of a calendar unit → partial ISO date at that precision ("1942-02-01"). */
+const isoOf = (ms: number, code: PrecisionCode) =>
+  toIso(ms).slice(0, code === 'd' ? 10 : code === 'm' ? 7 : 4);
 
 /**
  * The date one result row gives — a point in time (P585), or a start time (P580) with any end
- * time (P582) — at the coarser of the two precisions; null when it has none to use. An end
- * date coarser than a year (decade, century) is ignored rather than coarsening the start.
+ * time (P582); null when it has none to use. An end date coarser than a year (decade, century)
+ * is ignored rather than coarsening the start, and one before the start is dropped. Ends known
+ * to different precisions give the part that is certain (`certainPart`).
  */
 export function dateOfRow(r: Binding): BattleDate | null {
   const prec = Number(r.prec?.value);
   if (!r.time || !(prec in PRECISION_CODE)) return null;
-  const endPrec = Number(r.endPrec?.value);
-  const endUsable = !!r.end && endPrec >= 9;
-  const precision = endUsable ? Math.min(prec, endPrec) : prec;
-  const code = PRECISION_CODE[precision as keyof typeof PRECISION_CODE];
-  const start = code ? isoAt(r.time.value, precision) : null;
-  if (!code || !start) return null;
-  const end = endUsable ? isoAt(r.end!.value, precision) : null;
-  return { start, end: end && end > start ? end : null, precision: code };
+  const code = PRECISION_CODE[prec as keyof typeof PRECISION_CODE];
+  const start = isoAt(r.time.value, prec);
+  if (!start) return null;
+  if (r.kind?.value === 'P585') return { start, end: null, precision: code, pointInTime: true };
+  // An end to the hour or minute is an end to the day.
+  const endPrec = Math.min(11, Number(r.endPrec?.value));
+  const end = r.end && endPrec >= 9 ? isoAt(r.end.value, endPrec) : null;
+  if (!end) return { start, end: null, precision: code };
+  const endCode = PRECISION_CODE[endPrec as keyof typeof PRECISION_CODE];
+  if (endCode === code) return { start, end: end > start ? end : null, precision: code };
+  return certainPart(start, code, end, endCode);
 }
 
-const GRANULARITY = { d: 'day', m: 'month', y: 'year' } as const;
+/**
+ * A range whose ends are known to different precisions, as the part of it that certainly
+ * took place, at the finer precision: from the last unit of the start to the first unit of
+ * the end. The battle of Rabaul began on 23 January 1942 and ended in February, so it was on
+ * from 23 January to 1 February at least; a siege of "1822 – 23 June 1822" on 23 June. Stored
+ * at the coarser precision instead ("Jan – Feb 1942"), it was on no day of the timeline, which
+ * lists a range of months only on the days between them. The label keeps the dates as known,
+ * and the end stays even where it is the start, so the card reads "date range", not an exact
+ * day.
+ */
+function certainPart(
+  start: string,
+  startCode: PrecisionCode,
+  end: string,
+  endCode: PrecisionCode,
+): BattleDate {
+  const fine = FINENESS[startCode] > FINENESS[endCode] ? startCode : endCode;
+  const first = periodAt(parseIso(start), GRANULARITY[startCode]);
+  const last = periodAt(parseIso(end), GRANULARITY[endCode]);
+  // An end before the start is a mistake: the start alone.
+  if (last.endMs <= first.startMs) return { start, end: null, precision: startCode };
+  let from = addUnits(first.endMs, GRANULARITY[fine], -1);
+  let until = last.startMs;
+  // A day inside the coarse unit at the other end ("26 May – May 1806"): that day alone.
+  if (from > until) {
+    if (fine === startCode) until = from;
+    else from = until;
+  }
+  const said = (iso: string, code: PrecisionCode) =>
+    formatAt(parseIso(iso), GRANULARITY[code], { upper: false });
+  return {
+    start: isoOf(from, fine),
+    end: isoOf(until, fine),
+    precision: fine,
+    dateLabel: `${said(start, startCode)} – ${said(end, endCode)}`,
+  };
+}
+
 const spanOf = (d: BattleDate) =>
   temporalSpan({
     start: d.start,
@@ -112,17 +174,52 @@ const spanOf = (d: BattleDate) =>
     approximate: false,
   });
 
+/** Whether date `a` takes in all of date `b`, and more. */
+function covers(a: BattleDate, b: BattleDate): boolean {
+  const x = spanOf(a);
+  const y = spanOf(b);
+  return x.startMs <= y.startMs && y.endMs <= x.endMs && x.endMs - x.startMs > y.endMs - y.startMs;
+}
+
 /**
- * Of two dates of one battle, the more precise one if they agree (the first otherwise, and on
- * a tie). Items often give a year as the point in time and the days as start and end time —
- * the siege of Fort St. Philip has "1815" and 9–18 January 1815. Keeping whichever row came
- * first lost the more precise date of 327 battles in the October 2026 snapshot, and a year
- * alone tells the timeline no day the battle was on. Dates that do not overlap are a mix-up in
- * Wikidata (the 2014 battle of Sievierodonetsk also carries the 2022 battle's days): the more
- * precise is no better there.
+ * Of two dates of one battle, the one that says more if they agree (the first otherwise): the
+ * more precise, or of two as precise the one that takes in the other. Items often give a year
+ * as the point in time and the days as start and end time — the siege of Fort St. Philip has
+ * "1815" and 9–18 January 1815 — or a day or a month inside the range: the Dunkirk evacuation
+ * has 4 June 1940 and 26 May – 4 June, the Ice Cruise of the Baltic Fleet March 1918 and
+ * February – May. Keeping whichever row came first lost the more precise date of 327 battles in
+ * the October 2026 snapshot, and the range around the point in time of 125 more: a year or a
+ * month alone is on no day of the timeline, and one day of a battle is not all of it.
+ * Dates that do not overlap are a mix-up in Wikidata (the 2014 battle of Sievierodonetsk also
+ * carries the 2022 battle's days): the more precise is no better there.
  */
-export function finerDate<T extends BattleDate>(a: T, b: BattleDate): T | BattleDate {
-  return FINENESS[b.precision] > FINENESS[a.precision] && intersects(spanOf(a), spanOf(b)) ? b : a;
+export function finerDate(a: BattleDate, b: BattleDate): BattleDate {
+  if (!intersects(spanOf(a), spanOf(b))) return a;
+  if (b.precision !== a.precision) return FINENESS[b.precision] > FINENESS[a.precision] ? b : a;
+  return covers(b, a) ? b : a;
+}
+
+const order = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+
+/**
+ * A battle's date from the dates of all its statements, folded with finerDate in a fixed
+ * order: the point in time first — the date Wikidata gives the battle as a whole — then the
+ * coarsest, then the earliest. A start and end time replace the point in time where they agree
+ * with it and say more; where they disagree, it stays: it is often the last day of a battle
+ * whose range Wikidata ends early or in the wrong month (the battle of Le Bourget: 30 October
+ * 1870, and 27–30 September). Folded in the order the query service returns the rows, which is
+ * not fixed, the same statements could give another date on the next run.
+ */
+export function bestDate(dates: BattleDate[]): BattleDate {
+  const [first, ...rest] = [...dates].sort(
+    (a, b) =>
+      Number(!!b.pointInTime) - Number(!!a.pointInTime) ||
+      FINENESS[a.precision] - FINENESS[b.precision] ||
+      order(a.start, b.start) ||
+      order(a.end ?? '', b.end ?? '') ||
+      order(a.dateLabel ?? '', b.dateLabel ?? ''),
+  );
+  return rest.reduce((best, d) => finerDate(best, d), first!);
 }
 
 interface Battle {
@@ -130,9 +227,10 @@ interface Battle {
   label: string;
   description: string | null;
   type: (typeof TYPES)[string];
-  start: string;
-  end: string | null;
-  precision: 'd' | 'm' | 'y';
+  /** The best of `dates` (bestDate), once every row is in. */
+  date: BattleDate;
+  /** The date of each of its statements. */
+  dates: BattleDate[];
   lat: number;
   lon: number;
   sitelinks: number;
@@ -141,16 +239,17 @@ interface Battle {
 }
 
 async function fetchBattles(): Promise<Map<string, Battle>> {
-  // One row per date statement (deprecated ones, known to be wrong, left out): the most
-  // precise date of each battle is kept below.
+  // One row per date statement (deprecated ones, known to be wrong, left out): the best
+  // date of each battle is chosen below.
   const rows = await sparql(`
-    SELECT ?b ?type ?label ?desc ?coord ?time ?prec ?end ?endPrec ?sitelinks ?article ?part WHERE {
+    SELECT ?b ?type ?label ?desc ?coord ?kind ?time ?prec ?end ?endPrec ?sitelinks ?article ?part WHERE {
       VALUES ?type { ${Object.keys(TYPES)
         .map((t) => `wd:${t}`)
         .join(' ')} }
       ?b wdt:P31 ?type ; wdt:P625 ?coord ; wikibase:sitelinks ?sitelinks ; rdfs:label ?label .
       FILTER(LANG(?label) = "en")
-      { ?b p:P585 ?date . ?date psv:P585 [ wikibase:timeValue ?time ; wikibase:timePrecision ?prec ] }
+      { ?b p:P585 ?date . ?date psv:P585 [ wikibase:timeValue ?time ; wikibase:timePrecision ?prec ] .
+        BIND("P585" AS ?kind) }
       UNION
       { ?b p:P580 ?date . ?date psv:P580 [ wikibase:timeValue ?time ; wikibase:timePrecision ?prec ] .
         OPTIONAL { ?b p:P582 ?until . ?until psv:P582 [ wikibase:timeValue ?end ; wikibase:timePrecision ?endPrec ] .
@@ -173,11 +272,11 @@ async function fetchBattles(): Promise<Map<string, Battle>> {
       continue;
     const existing = out.get(id);
     if (existing) {
-      // Several statements → several rows: keep the first record with the most precise date,
-      // collect every "part of".
+      // Several statements → several rows: keep the first record, collect every date and
+      // every "part of".
       const part = qid(r.part?.value);
       if (part && !existing.parents.includes(part)) existing.parents.push(part);
-      if (finerDate(existing, date) === date) Object.assign(existing, date);
+      existing.dates.push(date);
       continue;
     }
     const part = qid(r.part?.value);
@@ -186,7 +285,8 @@ async function fetchBattles(): Promise<Map<string, Battle>> {
       label: r.label!.value,
       description: r.desc?.value ?? null,
       type: TYPES[qid(r.type?.value)] ?? 'battle',
-      ...date,
+      date,
+      dates: [date],
       lat: Math.round(lat * 1e4) / 1e4,
       lon: Math.round(lon * 1e4) / 1e4,
       sitelinks: Number(r.sitelinks?.value ?? 0),
@@ -194,6 +294,7 @@ async function fetchBattles(): Promise<Map<string, Battle>> {
       parents: part ? [part] : [],
     });
   }
+  for (const b of out.values()) b.date = bestDate(b.dates);
   return out;
 }
 
@@ -335,7 +436,7 @@ async function main() {
       for (const id of chain) {
         const article = items.get(id)?.article;
         const match = article ? conflictByArticle.get(titleKey(article)) : undefined;
-        if (match && withinConflict(b.start, match)) {
+        if (match && withinConflict(b.date.start, match)) {
           conflictId = match.id;
           break;
         }
@@ -346,9 +447,9 @@ async function main() {
         b.label,
         b.description,
         b.type,
-        b.start,
-        b.end,
-        b.precision,
+        b.date.start,
+        b.date.end,
+        b.date.precision,
         b.lat,
         b.lon,
         importance(b.sitelinks),
@@ -358,6 +459,8 @@ async function main() {
         conflictId,
         d?.place ?? null,
         d?.participants ?? [],
+        // Only where the ends are known to different precisions (BattleDate.dateLabel).
+        ...(b.date.dateLabel ? [b.date.dateLabel] : []),
       ];
     })
     .sort(
@@ -385,6 +488,7 @@ async function main() {
       'conflictId',
       'place',
       'participants',
+      'dateLabel',
     ],
     rows,
   };
