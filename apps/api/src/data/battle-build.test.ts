@@ -222,6 +222,20 @@ describe('dating the battle layer (scripts/build-battles.ts)', () => {
     expect(battleDate('Q1', bayonne)).toEqual(bestDate(bayonne));
   });
 
+  it('refuses a date set by hand that is not in the calendar', () => {
+    // Stored as written, 30 February would be read as 2 March, and the data test below would
+    // compare the record with the same typo.
+    expect(() => statedDate('1942-02-30')).toThrow(/not a day of the calendar/);
+    expect(() => statedDate('1942-06-28', '1942-06-31')).toThrow(/1942-06-31/);
+    expect(() => statedDate('1942-13')).toThrow(/not a day of the calendar/);
+    expect(() => statedDate('1942-00')).toThrow(/not a day of the calendar/);
+    // 1900 was not a leap year in the Gregorian calendar; 1840 and 2000 were.
+    expect(() => statedDate('1900-02-29')).toThrow(/not a day of the calendar/);
+    expect(statedDate('1840-02-29')).toEqual({ start: '1840-02-29', end: null, precision: 'd' });
+    expect(statedDate('2000-02-29', '2000-03')).toMatchObject({ start: '2000-02-29' });
+    expect(statedDate('1942')).toEqual({ start: '1942', end: null, precision: 'y' });
+  });
+
   it('gives every date set by hand a reason, and battles.json those dates', () => {
     const byId = new Map(BATTLE_EVENTS.map((e) => [e.id, e]));
     for (const [qid, set] of Object.entries(DATE_OVERRIDES)) {
