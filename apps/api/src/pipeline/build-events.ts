@@ -9,11 +9,28 @@ import {
 import { countryByIso3 } from '@worldlens/shared/geo-data';
 import { fnv1a64 } from '../lib/cache';
 import { clusterConfidence, representative, type Cluster } from './cluster';
+import { storyLocation } from './locate';
 
 export interface BuiltEvent {
   event: WorldEvent;
   articles: Article[];
   sources: NewsSource[];
+  /**
+   * Where clustering placed the story, when it is shown somewhere more precise (storyLocation):
+   * story continuity compares stories by this place, as clustering did.
+   */
+  clusterLocation?: WorldEvent['location'];
+}
+
+/**
+ * Where to show a cluster's story (locate.ts). Inside an earthquake's country, the place is the
+ * one the reports that give its magnitude name: they tell where it struck, others where it was
+ * felt ("Earthquake rocks Mexico City" of a quake off Chiapas).
+ */
+function shownAt(c: Cluster): WorldEvent['location'] | null {
+  const all = c.members.map((m) => m.candidates);
+  const reports = c.members.filter((m) => m.magnitude !== null).map((m) => m.candidates);
+  return storyLocation(all, reports.length > 0 ? reports : all);
 }
 
 /** 1–5 from how many outlets reported a story: 1 → 2, 3 → 3, 7 → 4, 15 or more → 5. */
@@ -23,6 +40,7 @@ export function importanceFor(sourceCount: number): WorldEvent['importance'] {
 
 export function buildEventFromCluster(c: Cluster, nowMs: number): BuiltEvent | null {
   if (!c.location) return null; // unlocated stories are not placed on the globe
+  const location = shownAt(c) ?? c.location;
   const rep = representative(c);
   const earliest = c.members.reduce((a, b) =>
     a.article.publishedAtMs <= b.article.publishedAtMs ? a : b,
@@ -62,7 +80,7 @@ export function buildEventFromCluster(c: Cluster, nowMs: number): BuiltEvent | n
       }
     }
   }
-  const confidence = Math.min(clusterConfidence(c), c.location.confidence + 0.2);
+  const confidence = Math.min(clusterConfidence(c), location.confidence + 0.2);
   const repSource = rep.article.source;
   const event: WorldEvent = {
     id,
@@ -77,7 +95,7 @@ export function buildEventFromCluster(c: Cluster, nowMs: number): BuiltEvent | n
       precision: 'hour',
       approximate: false,
     },
-    location: c.location,
+    location,
     extraLocations: [],
     participants: participants.slice(0, 12),
     ...(rep.article.imageUrl
@@ -105,5 +123,14 @@ export function buildEventFromCluster(c: Cluster, nowMs: number): BuiltEvent | n
     },
     updatedAt: toIso(c.lastMs),
   };
-  return { event, articles, sources: [...sources.values()] };
+  const moved =
+    location.lat !== c.location.lat ||
+    location.lon !== c.location.lon ||
+    location.precision !== c.location.precision;
+  return {
+    event,
+    articles,
+    sources: [...sources.values()],
+    ...(moved ? { clusterLocation: c.location } : {}),
+  };
 }

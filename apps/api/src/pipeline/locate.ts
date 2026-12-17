@@ -195,24 +195,21 @@ export function locationCandidates(e: Entities): LocationCandidate[] {
   return out;
 }
 
+/** A confidence from a place's own and the share of the votes or articles behind it. */
+export const placeConfidence = (own: number, share: number): number =>
+  Math.round(Math.max(0.2, Math.min(0.95, own * (0.6 + 0.4 * share))) * 100) / 100;
+
 /**
  * Vote across one or more articles' candidates. A place inside a mentioned country
  * reinforces that country (and vice versa) so "Kharkiv, Ukraine" resolves to Kharkiv.
- *
- * A country that wins is only the container: when the articles name places inside it, the story
- * goes to the most-named of them. An article that names only "Mexico" does not contradict one
- * that names Chiapas, it agrees with it — yet counted against it, five copies of "Powerful
- * Magnitude 6.8 Earthquake Rocks Mexico" kept "…rocks Chiapas in southern Mexico" on Mexico's
- * label point, 1,000 km from the epicentre. Only places in the winning country are taken, so
- * "…rocks Mexico after big quakes in California and Alaska" stays in Mexico.
  */
 export function resolveLocation(candidateSets: LocationCandidate[][]): EventLocation | null {
-  const votes = new Map<string, { c: LocationCandidate; own: number; total: number }>();
+  const votes = new Map<string, { c: LocationCandidate; total: number; count: number }>();
   for (const set of candidateSets) {
     for (const c of set) {
-      const v = votes.get(c.key) ?? { c, own: 0, total: 0 };
-      v.own += c.score;
+      const v = votes.get(c.key) ?? { c, total: 0, count: 0 };
       v.total += c.score;
+      v.count += 1;
       votes.set(c.key, v);
     }
   }
@@ -221,34 +218,54 @@ export function resolveLocation(candidateSets: LocationCandidate[][]): EventLoca
   for (const v of votes.values()) {
     if (v.c.location.precision === 'city' && v.c.location.countryCode) {
       const parent = votes.get(`country:${v.c.location.countryCode}`);
-      if (parent) v.total += parent.own * 0.5;
+      if (parent) v.total += parent.total * 0.5;
     }
   }
   const ranked = [...votes.values()].sort((a, b) => b.total - a.total);
-  let best = ranked[0]!;
+  const best = ranked[0]!;
   const totalVotes = ranked.reduce((s, v) => s + v.total, 0);
-  let share = best.total / totalVotes;
-  const country = best.c.location.precision === 'country' ? best.c.location.countryCode : null;
-  if (country) {
-    const inside = ranked.filter(
-      (v) => v.c.location.precision !== 'country' && v.c.location.countryCode === country,
-    );
-    // The most-named place; on a tie the one ranked first (a city, with its country's support).
-    const place = inside.reduce<(typeof inside)[number] | null>(
-      (a, v) => (!a || v.own > a.own ? v : a),
-      null,
-    );
-    if (place) {
-      // Honest about places in the country that disagree (Chiapas or Mexico City).
-      share *= place.own / inside.reduce((s, v) => s + v.own, 0);
-      best = place;
+  const share = best.total / totalVotes;
+  return { ...best.c.location, confidence: placeConfidence(best.c.location.confidence, share) };
+}
+
+/**
+ * Where to show a story. A country its articles place it in is only the container: when more
+ * of them name one place inside it than any other, the story is shown there. Five copies of
+ * "Powerful Magnitude 6.8 Earthquake Rocks Mexico" do not contradict "…rocks Chiapas in
+ * southern Mexico", they agree with it — yet counted against it, they kept the story on
+ * Mexico's label point, 1,400 km from Chiapas. A tie (Karachi and Lahore in a story of
+ * Pakistan's floods) leaves it in the country. The place's confidence is its own: the share of
+ * the articles that name it. `naming`: the articles whose places count, when not all do (an
+ * earthquake's reports that give its magnitude, build-events.ts).
+ *
+ * Only for showing: clustering and story continuity keep resolveLocation's place, so a story's
+ * place does not change which articles and stories join it.
+ */
+export function storyLocation(
+  candidateSets: LocationCandidate[][],
+  naming: LocationCandidate[][] = candidateSets,
+): EventLocation | null {
+  const found = resolveLocation(candidateSets);
+  const country = found?.precision === 'country' ? found.countryCode : null;
+  if (!country) return found;
+  const places = new Map<string, { c: LocationCandidate; articles: number }>();
+  let placed = 0;
+  for (const set of naming) {
+    if (set.length > 0) placed++;
+    const counted = new Set<string>();
+    for (const c of set) {
+      if (c.location.precision === 'country' || c.location.countryCode !== country) continue;
+      if (counted.has(c.key)) continue;
+      counted.add(c.key);
+      const v = places.get(c.key) ?? { c, articles: 0 };
+      v.articles++;
+      places.set(c.key, v);
     }
   }
-  const confidence = Math.max(
-    0.2,
-    Math.min(0.95, best.c.location.confidence * (0.6 + 0.4 * share)),
-  );
-  return { ...best.c.location, confidence: Math.round(confidence * 100) / 100 };
+  const [first, second] = [...places.values()].sort((a, b) => b.articles - a.articles);
+  if (!first || (second && second.articles === first.articles)) return found;
+  const { location } = first.c;
+  return { ...location, confidence: placeConfidence(location.confidence, first.articles / placed) };
 }
 
 /**
