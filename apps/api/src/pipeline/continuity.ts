@@ -27,7 +27,7 @@ import {
 import { fnv1a64 } from '../lib/cache';
 import { importanceFor, type BuiltEvent } from './build-events';
 import { countryInName, placeConfidence } from './locate';
-import { quakeMagnitude, sameQuake, storyMagnitudes, type QuakeReport } from './quake';
+import { namedAs, quakeMagnitude, sameQuake, storyMagnitudes, type QuakeReport } from './quake';
 
 /** An event stored by an earlier run. */
 export interface PriorEvent {
@@ -464,22 +464,15 @@ export interface KeptPlace {
   confidence: number;
 }
 
-const SPECIFIC: Record<EventLocation['precision'], number> = {
-  exact: 0,
-  city: 1,
-  region: 2,
-  approximate: 3,
-  country: 4,
-};
-
 /**
  * Where a story kept in one of its stored copies is shown (duplicateCopies, then the tidy-up):
  * when the kept copy is placed only by its country, the place in that country its copies'
- * articles name most, then the more precise, the surer, the first. The copies of the M6.8 off
- * Chiapas (30 Nov 2026) are kept in the one with the most articles, on Mexico's label point,
- * 1,400 km from Chiapas; another was placed in Chiapas. A copy placed in another country does
- * not move it. Its confidence is the place's share of the story's articles (locate.ts). Null:
- * it stays where it is.
+ * articles name most. The copies of the M6.8 off Chiapas (30 Nov 2026) are kept in the one with
+ * the most articles, on Mexico's label point, 1,400 km from Chiapas; another was placed in
+ * Chiapas. As where a run shows a quake (build-events.ts), a quake's copy placed where its title
+ * says the quake was felt does not count ("…, Temporarily Disrupting Mexico City Metro"), and
+ * places named alike leave it in its country, as does a copy placed in another country. Its
+ * confidence is the place's share of the story's articles (locate.ts). Null: it stays where it is.
  */
 export function keptPlace(kept: PriorEvent, copies: readonly PriorEvent[]): KeptPlace | null {
   const country = placed(kept).countryCode;
@@ -489,20 +482,16 @@ export function keptPlace(kept: PriorEvent, copies: readonly PriorEvent[]): Kept
   for (const p of [kept, ...copies]) {
     for (const a of p.articleIds) all.add(a);
     if (p.precision === 'country' || placed(p).countryCode !== country) continue;
+    const felt =
+      quakeMagnitude(p.title) !== null && namedAs(p.title, p.locationName ?? '') === 'felt';
+    if (felt) continue;
     const key = `${p.precision} ${p.lat.toFixed(3)} ${p.lon.toFixed(3)}`;
     const v = places.get(key) ?? { p, articles: new Set<string>() };
     for (const a of p.articleIds) v.articles.add(a);
     places.set(key, v);
   }
-  const [best] = [...places.values()].sort(
-    (x, y) =>
-      y.articles.size - x.articles.size ||
-      SPECIFIC[x.p.precision] - SPECIFIC[y.p.precision] ||
-      (y.p.locationConfidence ?? 0) - (x.p.locationConfidence ?? 0) ||
-      x.p.startMs - y.p.startMs ||
-      (x.p.id < y.p.id ? -1 : x.p.id > y.p.id ? 1 : 0),
-  );
-  if (!best) return null;
+  const [best, next] = [...places.values()].sort((x, y) => y.articles.size - x.articles.size);
+  if (!best || (next && next.articles.size === best.articles.size)) return null;
   const { p } = best;
   return {
     name: p.locationName ?? kept.locationName ?? '',
