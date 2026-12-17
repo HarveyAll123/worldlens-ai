@@ -11,6 +11,7 @@ import {
   isBattleLayerEvent,
   sourceForDomain,
 } from '../data';
+import { withoutStrayYear } from '../data/battles';
 import {
   ActionOptionSchema,
   ArticleSchema,
@@ -84,6 +85,39 @@ describe('Wikidata battle layer', () => {
       if (e.conflictId) expect(conflictIds.has(e.conflictId)).toBe(true);
     }
     for (const e of HISTORICAL_EVENTS) expect(isBattleLayerEvent(e)).toBe(false);
+  });
+  it("leaves out a description's first year when the record's dates are not of it", () => {
+    // Battle of Feistritz, 6 September 1813; Battle of Bomboná, 7 April 1822.
+    expect(
+      withoutStrayYear(
+        '1816 Austrian-French engagement of War of the Sixth Coalition',
+        '1813-09-06',
+        null,
+      ),
+    ).toBe('Austrian-French engagement of War of the Sixth Coalition');
+    expect(withoutStrayYear('2026 battle', '1822-04-07', null)).toBe('battle');
+    // A year of the record stays, at either end of its range, at any precision.
+    expect(withoutStrayYear('1917 battle', '1916-12-06', '1917-01-02')).toBe('1917 battle');
+    expect(withoutStrayYear('1916 battle', '1916-12-06', '1917-01-02')).toBe('1916 battle');
+    expect(withoutStrayYear('1915 battle', '1915', null)).toBe('1915 battle');
+    // Ranges, decades and dates are not a year and a word: they stay as Wikidata gives them.
+    for (const kept of [
+      '1992 - 1995 siege during the Bosnian War',
+      '1936–39 siege during Spanish Civil War',
+      '2010s siege by the Syrian government',
+      '1813-1814',
+      'battle of the Korean War (1–15 September 1950)',
+    ])
+      expect(withoutStrayYear(kept, '1995-05-09', '1995-07-11')).toBe(kept);
+  });
+  it('never starts a summary with a year its dates contradict', () => {
+    const year = (iso: string) => Number(iso.slice(0, 4));
+    for (const e of BATTLE_EVENTS) {
+      const first = /^(\d{4}) (?=\p{L})/u.exec(e.summary ?? '');
+      if (!first) continue;
+      const y = Number(first[1]);
+      if (y < year(e.time.start) || y > year(e.time.end ?? e.time.start)) throw new Error(e.id);
+    }
   });
 });
 
