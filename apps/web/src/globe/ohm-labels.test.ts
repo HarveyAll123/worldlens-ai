@@ -141,8 +141,9 @@ describe('OpenHistoricalMap label points', () => {
   });
 
   it('labels the Kingdom of Sardinia on Piedmont once the court is back in Turin', () => {
-    // 1796–1815 it held only its island (France held Piedmont); the island, held throughout,
-    // would keep the name after 1815 by the rule. Turin's part is named while it holds Turin.
+    // OpenHistoricalMap's version of 1796–1815 holds only the island; the island, held
+    // throughout, would keep the name after 1815 by the rule. Turin's part is named while it
+    // holds Turin.
     const w = world();
     const island = w.way(box(8.1, 38.9, 9.8, 41.3));
     const piedmont = w.way(box(6.6, 43.8, 9.2, 46.4));
