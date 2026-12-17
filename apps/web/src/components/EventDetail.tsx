@@ -13,7 +13,7 @@ import {
 import { api, type PublisherPlace, type SourcesResponse } from '../lib/api';
 import { eventPrompts } from '../lib/askPrompts';
 import { relativeTime, safeExternalUrl, temporalWithPrecision } from '../lib/format';
-import { learnMoreLink } from '../lib/learnMore';
+import { learnMoreLink, sourceLine } from '../lib/learnMore';
 import { scrollToSection } from '../lib/sectionScroll';
 import { useEventDetail, useRelated, useSources, useWikipedia } from '../hooks/useData';
 import { useAppStore } from '../state/store';
@@ -786,6 +786,7 @@ function NewsBody({ e, actions }: { e: WorldEvent; actions: ActionOption[] }) {
 function HistoryBody({ e }: { e: WorldEvent }) {
   const wiki = useWikipedia(e.wikipediaTitle);
   const link = learnMoreLink(e);
+  const source = sourceLine(e);
   return (
     <>
       <Section id="sec-summary" title="What happened">
@@ -816,10 +817,11 @@ function HistoryBody({ e }: { e: WorldEvent }) {
             {link.label} →
           </ExternalLink>
         )}
-        <p className="mt-2 text-[10.5px] text-white/35">
-          Dates and summaries are from the WorldLens curated dataset; Wikipedia is linked for
-          further reading.
-        </p>
+        {source && (
+          <p className="mt-2 text-[10.5px] text-white/35" data-testid="learn-more-source">
+            {source}
+          </p>
+        )}
       </Section>
       <AskAi key={e.id} e={e} />
     </>

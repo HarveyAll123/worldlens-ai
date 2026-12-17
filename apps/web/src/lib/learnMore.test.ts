@@ -1,6 +1,6 @@
 import { BATTLE_EVENTS, HISTORICAL_EVENTS } from '@worldlens/shared/data';
 import { describe, expect, it } from 'vitest';
-import { learnMoreLink } from './learnMore';
+import { learnMoreLink, sourceLine } from './learnMore';
 
 const battle = (id: string) => BATTLE_EVENTS.find((e) => e.id === id)!;
 // The Battle of Bayonne: from Wikidata, with its dates set from its Wikipedia article.
@@ -27,5 +27,15 @@ describe('"Learn more" on a history card', () => {
       label: 'View on Wikidata',
     });
     expect(learnMoreLink({ references: [] })).toBe(null);
+  });
+
+  it('says where the record is from: the curated dataset, or Wikidata and why dates were set', () => {
+    expect(sourceLine(trafalgar)).toMatch(/^Dates and summaries are from the WorldLens curated/);
+    expect(sourceLine(bayonne)).toMatch(
+      /^Wikidata item Q3485838 \(CC0\), snapshot [\d-]+\. Dates set by WorldLens from Wikipedia: a sortie from the besieged city on 14 April 1814/,
+    );
+    const asIs = BATTLE_EVENTS.find((e) => e.id === 'wd-Q2636580')!; // Battle of Auerstädt
+    expect(sourceLine(asIs)).toMatch(/Wikidata item Q2636580 \(CC0\).*Not curated by WorldLens\.$/);
+    expect(sourceLine({ provenance: { provider: 'wikidata' } })).toBe(null);
   });
 });

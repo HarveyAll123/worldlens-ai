@@ -13,3 +13,14 @@ export function learnMoreLink(
   const first = e.references[0];
   return first ? { href: first.url, label: `View on ${first.publisher}` } : null;
 }
+
+/**
+ * The line under it, on where the record comes from: the curated dataset, or what its provider's
+ * note says (a battle's Wikidata item and snapshot, and why WorldLens set its dates from
+ * Wikipedia where it did). Null when a record says nothing about it.
+ */
+export function sourceLine(e: Pick<WorldEvent, 'provenance'>): string | null {
+  if (e.provenance.provider === 'curated')
+    return 'Dates and summaries are from the WorldLens curated dataset; Wikipedia is linked for further reading.';
+  return e.provenance.note ?? null;
+}
