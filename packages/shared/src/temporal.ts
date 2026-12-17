@@ -266,11 +266,26 @@ export function inPeriod(
   period: { startMs: number; endMs: number },
   resolution: Granularity,
 ): boolean {
-  if (!intersects(temporalSpan(t), period)) return false;
-  if (isFinerOrEqual(t.precision, resolution) || isFinerOrEqual(t.precision, 'day')) return true;
+  const listed = listedSpan(t, resolution);
+  return listed !== null && intersects(listed, period);
+}
+
+/**
+ * The time over which the periods of `resolution` list a record (`inPeriod`): its whole span,
+ * or in a view finer than its precision only the units between its first and its last — null
+ * when there are none, as for a siege of "1815" in a month or day view. The timeline's density
+ * bars count a record where this begins, so a bar never marks a day that does not list it.
+ */
+export function listedSpan(
+  t: Temporal,
+  resolution: Granularity,
+): { startMs: number; endMs: number } | null {
+  if (isFinerOrEqual(t.precision, resolution) || isFinerOrEqual(t.precision, 'day'))
+    return temporalSpan(t);
   const first = floorTo(parseIso(t.start), t.precision);
   const last = t.end ? floorTo(parseIso(t.end), t.precision) : first;
-  return intersects({ startMs: addUnits(first, t.precision, 1), endMs: last }, period);
+  const startMs = addUnits(first, t.precision, 1);
+  return startMs < last ? { startMs, endMs: last } : null;
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   floorTo,
   inPeriod,
   intersects,
+  listedSpan,
   parseIso,
   periodAt,
   TEMPORAL_CONFIG,
@@ -18,6 +19,7 @@ import {
   type EventSummary,
   type Frontline,
   type NewsSource,
+  type Resolution,
   type SearchResult,
   type WorldEvent,
 } from '@worldlens/shared';
@@ -188,23 +190,28 @@ export class MemoryRepository implements EventRepository {
     return this.index.search(query, opts);
   }
 
-  async density(fromMs: number, toMs: number, bins: number): Promise<number[]> {
+  async density(
+    fromMs: number,
+    toMs: number,
+    bins: number,
+    resolution: Resolution = 'century',
+  ): Promise<number[]> {
     const counts = new Array<number>(bins).fill(0);
     const width = (toMs - fromMs) / bins;
     if (width <= 0) return counts;
-    for (const e of HISTORICAL_EVENTS) {
-      const t = parseIso(e.time.start);
-      if (t < fromMs || t >= toMs) continue;
-      counts[Math.min(bins - 1, Math.floor((t - fromMs) / width))]! += e.importance >= 4 ? 2 : 1;
-    }
+    // A record counts where the track's periods first list it (listedSpan, the test of
+    // inPeriod): a siege known only as "1815" on the year track, but on no month or day
+    // track, where 1815 lists it nowhere; 1 January used to get its bar. A war of "1812 –
+    // 1815" counts on 1 January 1813 of a day track, the first day that lists it.
+    const add = (e: WorldEvent, weight: number) => {
+      const t = listedSpan(e.time, resolution)?.startMs;
+      if (t === undefined || t < fromMs || t >= toMs) return;
+      counts[Math.min(bins - 1, Math.floor((t - fromMs) / width))]! += weight;
+    };
+    for (const e of HISTORICAL_EVENTS) add(e, e.importance >= 4 ? 2 : 1);
     // Only the better-known Wikidata battles, so thousands of minor ones do not swamp the
     // curated timeline.
-    for (const e of BATTLE_EVENTS) {
-      if (e.importance < 3) continue;
-      const t = parseIso(e.time.start);
-      if (t < fromMs || t >= toMs) continue;
-      counts[Math.min(bins - 1, Math.floor((t - fromMs) / width))]! += 1;
-    }
+    for (const e of BATTLE_EVENTS) if (e.importance >= 3) add(e, 1);
     return counts;
   }
 

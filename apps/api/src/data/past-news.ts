@@ -10,6 +10,7 @@ import {
   type ActionOption,
   type Article,
   type NewsSource,
+  type Resolution,
   type SearchResult,
   type WorldEvent,
 } from '@worldlens/shared';
@@ -154,8 +155,8 @@ export class WithPastNews implements EventRepository {
     return [...base, ...extra].sort((a, b) => b.score - a.score).slice(0, opts.limit);
   }
 
-  density(fromMs: number, toMs: number, bins: number): Promise<number[]> {
-    return this.inner.density(fromMs, toMs, bins);
+  density(fromMs: number, toMs: number, bins: number, resolution?: Resolution): Promise<number[]> {
+    return this.inner.density(fromMs, toMs, bins, resolution);
   }
 
   /** News of the past offers no donation: Take Action is for what is happening now. */
