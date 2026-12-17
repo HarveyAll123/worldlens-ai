@@ -342,6 +342,47 @@ test.describe('borders of the day', () => {
     await bordersOn(false);
   });
 
+  test('two countries named on one spot get one name, not two written over each other', async ({
+    page,
+  }) => {
+    // Jumps instead of flights: the view settles at once.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    type Check = {
+      names: number;
+      countries: number;
+      countryOverlaps: { name: string; with: string }[];
+    };
+    const check = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { __worldlens?: { labelCheck?: () => Check } }
+          ).__worldlens?.labelCheck?.() ?? { names: 0, countries: 0, countryOverlaps: [] },
+      );
+    // The globe loads after the page: place names once it has.
+    await expect.poll(async () => (await check()).names, { timeout: 30_000 }).toBeGreaterThan(0);
+    // 1 January 1950 over the Solomon Islands: OpenHistoricalMap maps the British Western
+    // Pacific Territories over the Protectorate, and both are named at the islands' heart.
+    await page.evaluate(
+      new Function(
+        `return (async () => {
+          const url = performance.getEntriesByType('resource').map((e) => e.name)
+            .find((n) => n.includes('/src/state/store.ts'));
+          const { useAppStore } = await import(/* @vite-ignore */ url);
+          const s = useAppStore.getState();
+          s.setQuality('HIGH');
+          s.setTime(Date.UTC(1950, 0, 1), 'day');
+          s.flyTo({ lat: -9.6, lon: 160, altitudeKm: 2500 });
+        })()`,
+      ) as () => Promise<void>,
+    );
+    await expect
+      .poll(async () => (await check()).countries, { timeout: 30_000 })
+      .toBeGreaterThan(0);
+    expect((await check()).countryOverlaps).toEqual([]);
+  });
+
   test.describe('phones', () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
