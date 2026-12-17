@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { inPeriod, periodAt, utcMs, type Temporal } from '@worldlens/shared';
+import { BATTLE_EVENTS } from '@worldlens/shared/data';
 import {
+  DATE_OVERRIDES,
+  battleDate,
   bestDate,
   dateOfRow,
   finerDate,
+  statedDate,
   type BattleDate,
   type Binding,
 } from '../../../../scripts/build-battles';
@@ -188,5 +192,48 @@ describe('dating the battle layer (scripts/build-battles.ts)', () => {
       best([point('2014-01-01', 9), row('2022-05-22', 11, '2022-07-24', 11), row('2014-06-01', 10)])
         .start,
     ).toBe('2014-06');
+  });
+
+  it("keeps the dates set by hand where Wikidata gives a range that is not the battle's own", () => {
+    // Battle of Bayonne (Q3485838): a sortie on 14 April 1814. The range Wikidata also gives,
+    // 27 February – 5 June, takes in that day, so the rules keep it: listed for 99 days.
+    const bayonne = [point('1814-04-14', 11), row('1814-02-27', 11, '1814-06-05', 11)].map((r) =>
+      dateOfRow(r)!,
+    );
+    expect(bestDate(bayonne)).toMatchObject({ start: '1814-02-27', end: '1814-06-05' });
+    const sortie = battleDate('Q3485838', bayonne);
+    expect(sortie).toEqual({ start: '1814-04-14', end: null, precision: 'd' });
+    expect(onDay(sortie, 1814, 4, 14)).toBe(true);
+    expect(onDay(sortie, 1814, 3, 1)).toBe(false);
+    // Battle of Kilometer 7 (Q4871442): 7 November 1932 – February 1933, with 1931 for 1932 in
+    // Wikidata's start. Set by hand, the ends known to different precisions are stored as the
+    // rules store Wikidata's.
+    const km7 = [point('1932-11-07', 11), row('1931-11-07', 11, '1933-02-01', 10)].map((r) =>
+      dateOfRow(r)!,
+    );
+    expect(bestDate(km7)).toMatchObject({ start: '1931-11-07', end: '1933-02-01' });
+    expect(battleDate('Q4871442', km7)).toEqual({
+      start: '1932-11-07',
+      end: '1933-02-01',
+      precision: 'd',
+      dateLabel: '7 Nov 1932 – Feb 1933',
+    });
+    // Any other battle: the best of its statements.
+    expect(battleDate('Q1', bayonne)).toEqual(bestDate(bayonne));
+  });
+
+  it('gives every date set by hand a reason, and battles.json those dates', () => {
+    const byId = new Map(BATTLE_EVENTS.map((e) => [e.id, e]));
+    for (const [qid, set] of Object.entries(DATE_OVERRIDES)) {
+      expect(set.why.length, qid).toBeGreaterThan(20);
+      const d = statedDate(set.start, set.end);
+      // A rebuild applies them (battleDate); the committed snapshot must already have them.
+      const e = byId.get(`wd-${qid}`);
+      expect(e, qid).toBeDefined();
+      expect(e!.time, qid).toEqual(temporal(d));
+      expect(e!.provenance.note, qid).toContain(set.why);
+    }
+    const noted = BATTLE_EVENTS.filter((e) => e.provenance.note?.includes('set by WorldLens'));
+    expect(noted.map((e) => e.id.slice(3)).sort()).toEqual(Object.keys(DATE_OVERRIDES).sort());
   });
 });
