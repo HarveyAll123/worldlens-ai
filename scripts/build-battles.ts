@@ -314,7 +314,7 @@ export const DATE_OVERRIDES: Record<
   // Battle of Maniaki
   Q3394852: {
     start: '1825-06-01',
-    why: '20 May 1825 in the Julian calendar Greece then used, as the English and Greek articles give it: 1 June in the Gregorian calendar the timeline uses. Wikidata gives 13 June, marked as Julian, which moves it to 25 June.',
+    why: '20 May 1825, as the English and Greek articles give it: a day of the Julian calendar, in which the Greek articles on the war are dated (Valtetsi, Doliana, the Lerna Mills), so 1 June in the Gregorian calendar the timeline uses. Wikidata gives 13 June, marked as Julian, which moves it to 25 June.',
   },
   // Battle of the Lerna Mills
   Q3402827: {
