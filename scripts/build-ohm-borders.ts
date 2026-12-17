@@ -28,7 +28,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { simplifyLine, type LonLat, type Poly } from '../packages/shared/src/geo';
 import { classifyLine, loadLandMask } from './lib/land-mask';
-import { landFrom, polityLabelPoints, seatsFrom, type Land, type PlaceRow } from './lib/ohm-labels';
+import { landFrom, polityLabelPlaces, seatsFrom, type Land, type PlaceRow } from './lib/ohm-labels';
 import { literal, qidOf, sparql } from './lib/wikidata';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -400,7 +400,7 @@ type Row = [
   string,
   string | null,
   string | null,
-  [number, number],
+  [number, number] | [number, number, number],
   [number, number, number, number],
   number[],
   number,
@@ -460,10 +460,11 @@ async function relabel(rows: unknown[][], coarse: number[][], today: string): Pr
       seats: seats(r[3]),
     };
   });
-  const labels = polityLabelPoints(polities, coarse, today, await loadLand());
+  const labels = polityLabelPlaces(polities, coarse, today, await loadLand());
   let kept = 0;
   labels.forEach((label, i) => {
-    if (label) rows[i]![4] = label;
+    // Where the name is written, and the land it is written on (km²; see LabelPlace).
+    if (label) rows[i]![4] = [...label.at, label.land];
     else kept++;
   });
   console.log(`label points: ${labels.length - kept}; kept the vertex mean (no area): ${kept}`);

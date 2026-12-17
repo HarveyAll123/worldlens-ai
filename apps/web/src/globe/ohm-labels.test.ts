@@ -3,6 +3,7 @@ import { haversineKm, insidePolygon, type LonLat, type Poly } from '@worldlens/s
 import {
   joinRings,
   landFrom,
+  polityLabelPlaces,
   polityLabelPoints,
   polygonsFromRings,
   seatsFrom,
@@ -229,6 +230,19 @@ describe('OpenHistoricalMap label points', () => {
     const seated = label('Viceroyalty of New Spain');
     expect(appSaysInside(comancheria, w.coarse, seated)).toBe(false);
     expect(km(seated)).toBeLessThan(1000);
+  });
+
+  it('gives the land each name is written on, none for islands too small for the land data', () => {
+    const w = world();
+    const state = w.polity('State', '1900', null, [w.way(box(0, 0, 2, 2))]);
+    const islands = w.polity('Islands', '1900', null, [w.way(box(10, 10, 11, 11))]);
+    const land = landFrom([[box(0, 0, 1, 2)] as Poly]); // the state's western half
+    const [onState, onIslands] = polityLabelPlaces([state, islands], w.coarse, '2026', land);
+    // 1° × 2° at the equator: about 24,700 km², two significant figures.
+    expect(onState!.land).toBeGreaterThan(22_000);
+    expect(onState!.land).toBeLessThan(27_000);
+    expect(String(onState!.land)).toMatch(/^\d\d0+$/);
+    expect(onIslands!.land).toBe(0);
   });
 
   it('finds a capital among the place names however either source spells it', () => {
