@@ -181,7 +181,7 @@ const placed = (p: PriorEvent): Whereabouts => ({
   lat: p.lat,
   lon: p.lon,
   precision: p.precision,
-  countryCode: countryInName(p.locationName, p.lat, p.lon) ?? p.countryCode,
+  countryCode: countryInName(p.locationName, p.lat, p.lon, p.countryCode) ?? p.countryCode,
 });
 
 /**

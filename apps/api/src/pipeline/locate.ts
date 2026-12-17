@@ -351,23 +351,36 @@ export function stateCandidates(headline: string): LocationCandidate[] {
   }));
 }
 
+/** Whether one of a country's names has `name` as a word of it: "Dem. Rep. Congo" has "Congo". */
+const answersTo = (c: Country, name: string) =>
+  [c.name, c.nameLong, c.formal].some(
+    (n) => !!n && ` ${normalizeName(n)} `.includes(` ${normalizeName(name)} `),
+  );
+
 /**
  * The country a place's stored name ends with: "Chiapas, Mexico" → MEX, "Okinawa, Japan" → JPN,
  * and a US state's places are in the United States ("Rat Islands, Alaska"). Georgia is both:
  * the country when its box holds the place. Stories stored before hintCountry carry the box
- * lookup's country: Guatemala for Chiapas, Mexico for Texas, Canada for Washington's coast,
- * China for Okinawa (outside Japan's box) and Russia, whose box spans the globe, for the
- * Aleutians west of 180°.
+ * lookup's country (`stored`): Guatemala for Chiapas, Mexico for Texas, Canada for Washington's
+ * coast, China for Okinawa (outside Japan's box) and Russia, whose box spans the globe, for the
+ * Aleutians west of 180°. Outside the named country's box, a stored country that answers to
+ * the name as well stands: the live site's "Congo Basin, Congo" lies at (0, 20), in the
+ * Democratic Republic of the Congo it was stored in, east of the Republic of the Congo's box;
+ * "Juba, Sudan" would be in South Sudan.
  */
-export function countryInName(name: string | undefined, lat: number, lon: number): string | null {
+export function countryInName(
+  name: string | undefined,
+  lat: number,
+  lon: number,
+  stored?: string | null,
+): string | null {
   const parts = (name ?? '').split(',');
   if (parts.length < 2) return null;
   const last = parts[parts.length - 1]!;
-  const state = US_STATES.has(normalizeName(last));
   const c = findCountry(last);
-  if (c) {
-    const [w, s, e, n] = c.bbox;
-    if (!state || (lat >= s && lat <= n && lon >= w && lon <= e)) return c.iso3;
-  }
-  return state ? 'USA' : null;
+  if (c && inBox(c, lat, lon)) return c.iso3;
+  if (US_STATES.has(normalizeName(last))) return 'USA';
+  if (!c) return null;
+  const other = stored && stored !== c.iso3 ? countryByIso3(stored) : null;
+  return other && answersTo(other, last) ? other.iso3 : c.iso3;
 }
