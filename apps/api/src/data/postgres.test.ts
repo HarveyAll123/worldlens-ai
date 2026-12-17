@@ -206,6 +206,13 @@ describe('PostgreSQL repository: tidying up copies stored earlier', () => {
         importance: 3,
         time_start: new Date(NOW - 150 * MIN).toISOString().replace('.000', ''),
         time_end: new Date(NOW - 10 * MIN).toISOString().replace('.000', ''),
+        // Placed in a town already: it stays there.
+        location_name: null,
+        location_precision: null,
+        location_confidence: null,
+        country_code: null,
+        lat: null,
+        lon: null,
       },
     ]);
     expect(json(1)).toEqual([{ event_id: 'news-kept', article_id: 'art-wral.com-150' }]);
@@ -245,6 +252,86 @@ describe('PostgreSQL repository: tidying up copies stored earlier', () => {
     const [statements] = db.transactions;
     expect(JSON.parse(statements![2]!.params![0] as string)).toEqual([
       { id: 'news-778e5cd5dd941a', into_id: 'news-f96cba08b11575' },
+    ]);
+  });
+
+  it('a quake kept on its country’s label point moves to the place its copies name', async () => {
+    const quake = (
+      id: string,
+      title: string,
+      articleIds: string[],
+      where: Partial<ReturnType<typeof storedCopy>> & {
+        location_name: string;
+        location_confidence?: number;
+      },
+    ) => ({
+      ...storedCopy(id, articleIds, NOW - 600 * MIN),
+      title,
+      location_confidence: 0.56,
+      ...where,
+    });
+    const MEXICO = {
+      lat: 23.92,
+      lon: -102.29,
+      location_precision: 'country',
+      country_code: 'MEX',
+      location_name: 'Mexico',
+    };
+    const db = new FakeDb((text) =>
+      isStoredNews(text)
+        ? [
+            quake(
+              'news-f96cba08b11575',
+              'Powerful Magnitude 6.8 Earthquake Rocks Mexico',
+              ['art-a.com-1', 'art-b.com-2', 'art-c.com-3'],
+              MEXICO,
+            ),
+            quake(
+              'news-db9b0ec7008da2',
+              'Magnitude 6.8 Earthquake Hits Mexico, Temporarily Disrupting Mexico City Metro',
+              ['art-d.com-4'],
+              {
+                lat: 19.444,
+                lon: -99.133,
+                location_precision: 'city',
+                country_code: 'MEX',
+                location_name: 'Mexico City, Mexico',
+                location_confidence: 0.75,
+              },
+            ),
+            // Stored with Guatemala's code, before hintCountry.
+            quake(
+              'news-8be53134c7afa9',
+              'Deep Magnitude 6.8 Earthquake Shakes Chiapas, Injuring Seven and Forcing More Than 1,000 Evacuations',
+              ['art-e.com-5'],
+              {
+                lat: 16.5,
+                lon: -91.75,
+                location_precision: 'city',
+                country_code: 'GTM',
+                location_name: 'Chiapas, Mexico',
+                location_confidence: 0.8,
+              },
+            ),
+          ]
+        : [],
+    );
+    expect(await repoOn(db).repo.mergeStoredCopies()).toEqual({ stories: 1, merged: 2 });
+    const [statements] = db.transactions;
+    expect(statements![0]!.text).toContain('location_name = coalesce(x.location_name');
+    // Mexico City and Chiapas are named once each: the surer place, its confidence from one
+    // article in five (0.8 × (0.6 + 0.4 / 5)).
+    expect(JSON.parse(statements![0]!.params![0] as string)).toEqual([
+      expect.objectContaining({
+        id: 'news-f96cba08b11575',
+        article_count: 5,
+        location_name: 'Chiapas, Mexico',
+        location_precision: 'city',
+        location_confidence: 0.54,
+        country_code: 'MEX',
+        lat: 16.5,
+        lon: -91.75,
+      }),
     ]);
   });
 

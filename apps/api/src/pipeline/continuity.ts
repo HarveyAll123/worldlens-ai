@@ -26,7 +26,7 @@ import {
 } from '@worldlens/shared';
 import { fnv1a64 } from '../lib/cache';
 import { importanceFor, type BuiltEvent } from './build-events';
-import { countryInName } from './locate';
+import { countryInName, placeConfidence } from './locate';
 import { quakeMagnitude, sameQuake, storyMagnitudes, type QuakeReport } from './quake';
 
 /** An event stored by an earlier run. */
@@ -48,6 +48,8 @@ export interface PriorEvent {
    * before hintCountry (locate.ts) and wrong.
    */
   locationName?: string;
+  /** How sure its place is (a stored event's). */
+  locationConfidence?: number;
 }
 
 /** An event of this run, with what it carries over from earlier copies of its story. */
@@ -450,4 +452,64 @@ export function duplicateCopies(stored: readonly PriorEvent[]): Map<string, stri
     for (const c of others) into.set(c.id, keeper!.id);
   }
   return into;
+}
+
+/** A place a kept story moves to (keptPlace). */
+export interface KeptPlace {
+  name: string;
+  lat: number;
+  lon: number;
+  precision: EventLocation['precision'];
+  countryCode: string;
+  confidence: number;
+}
+
+const SPECIFIC: Record<EventLocation['precision'], number> = {
+  exact: 0,
+  city: 1,
+  region: 2,
+  approximate: 3,
+  country: 4,
+};
+
+/**
+ * Where a story kept in one of its stored copies is shown (duplicateCopies, then the tidy-up):
+ * when the kept copy is placed only by its country, the place in that country its copies'
+ * articles name most, then the more precise, the surer, the first. The copies of the M6.8 off
+ * Chiapas (30 Nov 2026) are kept in the one with the most articles, on Mexico's label point,
+ * 1,400 km from Chiapas; another was placed in Chiapas. A copy placed in another country does
+ * not move it. Its confidence is the place's share of the story's articles (locate.ts). Null:
+ * it stays where it is.
+ */
+export function keptPlace(kept: PriorEvent, copies: readonly PriorEvent[]): KeptPlace | null {
+  const country = placed(kept).countryCode;
+  if (kept.precision !== 'country' || !country) return null;
+  const all = new Set<string>();
+  const places = new Map<string, { p: PriorEvent; articles: Set<string> }>();
+  for (const p of [kept, ...copies]) {
+    for (const a of p.articleIds) all.add(a);
+    if (p.precision === 'country' || placed(p).countryCode !== country) continue;
+    const key = `${p.precision} ${p.lat.toFixed(3)} ${p.lon.toFixed(3)}`;
+    const v = places.get(key) ?? { p, articles: new Set<string>() };
+    for (const a of p.articleIds) v.articles.add(a);
+    places.set(key, v);
+  }
+  const [best] = [...places.values()].sort(
+    (x, y) =>
+      y.articles.size - x.articles.size ||
+      SPECIFIC[x.p.precision] - SPECIFIC[y.p.precision] ||
+      (y.p.locationConfidence ?? 0) - (x.p.locationConfidence ?? 0) ||
+      x.p.startMs - y.p.startMs ||
+      (x.p.id < y.p.id ? -1 : x.p.id > y.p.id ? 1 : 0),
+  );
+  if (!best) return null;
+  const { p } = best;
+  return {
+    name: p.locationName ?? kept.locationName ?? '',
+    lat: p.lat,
+    lon: p.lon,
+    precision: p.precision,
+    countryCode: country,
+    confidence: placeConfidence(p.locationConfidence ?? 0.6, best.articles.size / all.size),
+  };
 }

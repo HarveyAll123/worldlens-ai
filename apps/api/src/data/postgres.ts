@@ -28,6 +28,7 @@ import {
   continueStories,
   duplicateCopies,
   headlineKey,
+  keptPlace,
   mergePriors,
   SAME_STORY_MS,
   type PriorEvent,
@@ -251,6 +252,7 @@ on conflict do nothing`;
 /** A stored news event with all its articles and their publishers (see PriorRow). */
 const PRIOR_COLUMNS = `e.id, e.title, e.time_start, e.time_end, st_y(e.geom::geometry) as lat,
   st_x(e.geom::geometry) as lon, e.location_precision, e.country_code, e.location_name,
+  e.location_confidence,
   coalesce((select array_agg(ea.article_id order by ea.article_id) from event_articles ea
             where ea.event_id = e.id), '{}') as article_ids,
   coalesce((select array_agg(distinct a.source_id) from event_articles ea
@@ -279,16 +281,27 @@ order by e.id`;
 /** Every stored news event, for the one-off tidy-up of earlier copies (mergeStoredCopies). */
 const STORED_NEWS = `select ${PRIOR_COLUMNS} from events e where ${LIVE_STORED} order by e.id`;
 
-/** The event a story is kept in takes on its copies' coverage and time span ($1 rows). */
+/**
+ * The event a story is kept in takes on its copies' coverage and time span ($1 rows), and the
+ * place keptPlace (continuity.ts) moves it to, when a row gives one.
+ */
 const ADD_UP_KEPT = `
 update events e set article_count = greatest(e.article_count, x.article_count),
   source_count = greatest(e.source_count, x.source_count),
   importance = greatest(e.importance, x.importance),
   time_start = least(e.time_start, x.time_start),
   time_end = case when x.time_end is null then e.time_end
-                  else greatest(coalesce(e.time_end, e.time_start), x.time_end) end
+                  else greatest(coalesce(e.time_end, e.time_start), x.time_end) end,
+  location_name = coalesce(x.location_name, e.location_name),
+  location_precision = coalesce(x.location_precision, e.location_precision),
+  location_confidence = coalesce(x.location_confidence, e.location_confidence),
+  country_code = case when x.lat is null then e.country_code else x.country_code end,
+  geom = case when x.lat is null or x.lon is null then e.geom
+              else st_setsrid(st_makepoint(x.lon, x.lat), 4326)::geography end
 from jsonb_to_recordset($1::jsonb) as x(id text, article_count integer, source_count integer,
-  importance smallint, time_start timestamptz, time_end timestamptz)
+  importance smallint, time_start timestamptz, time_end timestamptz, location_name text,
+  location_precision text, location_confidence real, country_code text, lat double precision,
+  lon double precision)
 where e.id = x.id and e.kind = 'news'`;
 
 /**
@@ -310,6 +323,7 @@ interface PriorRow {
   location_precision: WorldEvent['location']['precision'];
   country_code: string | null;
   location_name?: string | null;
+  location_confidence?: number | null;
   article_ids: string[] | null;
   source_ids: string[] | null;
 }
@@ -329,6 +343,9 @@ const priorFromRow = (r: PriorRow): PriorEvent => ({
   articleIds: new Set(r.article_ids ?? []),
   sourceIds: new Set(r.source_ids ?? []),
   ...(r.location_name ? { locationName: r.location_name } : {}),
+  ...(typeof r.location_confidence === 'number'
+    ? { locationConfidence: r.location_confidence }
+    : {}),
 });
 
 export class PostgresNewsRepository implements EventRepository {
@@ -654,7 +671,9 @@ export class PostgresNewsRepository implements EventRepository {
    * One-off tidy-up (pnpm db:merge-duplicates) for news stored before stories kept their ids
    * across runs: copies of one story the window no longer brings back are merged into the copy
    * with the most articles, which links their articles and adds up their coverage and time span.
-   * Nothing is deleted, and running it again changes nothing. Throws when the database fails.
+   * A kept copy placed only by its country moves to the place in it its copies name most
+   * (keptPlace): the M6.8 off Chiapas is kept in a copy on Mexico's label point. Nothing is
+   * deleted, and running it again changes nothing. Throws when the database fails.
    */
   async mergeStoredCopies(): Promise<{ stories: number; merged: number }> {
     const stored = (await this.db.query<PriorRow>(STORED_NEWS, [], { idempotent: true })).map(
@@ -682,6 +701,7 @@ export class PostgresNewsRepository implements EventRepository {
         start = Math.min(start, c.startMs);
         end = Math.max(end, c.endMs);
       }
+      const place = keptPlace(k, copies);
       kept.push({
         id,
         article_count: articles.size,
@@ -689,6 +709,12 @@ export class PostgresNewsRepository implements EventRepository {
         importance: importanceFor(sources.size),
         time_start: toPgTimestamp(toIso(start)),
         time_end: end - start > 3_600_000 ? toPgTimestamp(toIso(end)) : null,
+        location_name: place?.name ?? null,
+        location_precision: place?.precision ?? null,
+        location_confidence: place?.confidence ?? null,
+        country_code: place?.countryCode ?? null,
+        lat: place?.lat ?? null,
+        lon: place?.lon ?? null,
       });
     }
     if (into.size > 0)

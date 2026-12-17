@@ -4,7 +4,13 @@ import { MemoryRepository } from '../data/memory-repository';
 import type { ListEventsQuery } from '../data/repository';
 import type { PlaceHint } from '../providers/gdelt';
 import { CONGRESS, copy, DC, ingestWindow as run, MIN, NOW, publisherOf } from '../testing/stories';
-import { continueStories, duplicateCopies, headlineKey, type PriorEvent } from './continuity';
+import {
+  continueStories,
+  duplicateCopies,
+  headlineKey,
+  keptPlace,
+  type PriorEvent,
+} from './continuity';
 
 const HOUR = 60 * MIN;
 const FLOODS = 'Floods hit Selangor as thousands are evacuated overnight';
@@ -500,6 +506,46 @@ describe('earthquake stories', () => {
       'news-d41af3c2a5d9b5': alaska,
       'news-17a46172b03c0d': alaska,
     });
+  });
+
+  it('a story kept on its country’s label point is shown where its copies place it', () => {
+    const MEXICO_CITY = at(19.444, -99.133, 'city', 'MEX', 'Mexico City, Mexico');
+    // Chiapas, stored with Guatemala's country code.
+    const CHIAPAS = at(16.5, -91.75, 'city', 'GTM', 'Chiapas, Mexico');
+    const story = (id: string, n: number, where: ReturnType<typeof at>, confidence: number) =>
+      prior(
+        id,
+        Array.from({ length: n }, (_, i) => `art-${id}.com-${i}`),
+        { title: 'Magnitude 6.8 earthquake', ...where, locationConfidence: confidence },
+      );
+    const kept = story('news-f96cba08b11575', 146, MEXICO, 0.56);
+    const copies = [
+      story('news-778e5cd5dd941a', 46, MEXICO, 0.47),
+      story('news-db9b0ec7008da2', 1, MEXICO_CITY, 0.75),
+      story('news-8be53134c7afa9', 1, CHIAPAS, 0.8),
+      story('news-926189d9dd2a8a', 1, MEXICO, 0.6),
+    ];
+    // One article each for Mexico City and Chiapas: the surer place, in Mexico.
+    expect(keptPlace(kept, copies)).toEqual({
+      name: 'Chiapas, Mexico',
+      lat: 16.5,
+      lon: -91.75,
+      precision: 'city',
+      countryCode: 'MEX',
+      confidence: 0.48,
+    });
+    // More articles name Mexico City: there.
+    const metro = story('news-metro', 3, MEXICO_CITY, 0.75);
+    expect(keptPlace(kept, [...copies, metro])).toMatchObject({ name: 'Mexico City, Mexico' });
+    // A place in another country does not move it, and a story placed in a town stays there.
+    const guatemala = story(
+      'news-41f8e6d268785c',
+      2,
+      at(14.6, -90.5, 'city', 'GTM', 'Guatemala City, Guatemala'),
+      0.8,
+    );
+    expect(keptPlace(kept, [copies[0]!, guatemala])).toBeNull();
+    expect(keptPlace(copies[1]!, [kept, copies[2]!])).toBeNull();
   });
 
   // Reuters' "…, US Geological Survey says" made the United States a country both named.
