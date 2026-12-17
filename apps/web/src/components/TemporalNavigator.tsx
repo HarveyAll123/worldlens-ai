@@ -127,9 +127,11 @@ export function TemporalNavigator({ compact }: { compact: boolean }) {
     }
   }, [allowed, events.data, events.isFetching, mode, resolution, setResolution]);
 
+  // Bars where the track's unit lists records: a battle known only to the year has one on
+  // the year track and none on the month or day track, which list it in no month or day.
   const density = useQuery({
-    queryKey: ['density', viewRes === 'century' ? 'all' : `${span.startMs}-${span.endMs}`],
-    queryFn: () => api.density(toIso(span.startMs), toIso(span.endMs), 120),
+    queryKey: ['density', unitRes, viewRes === 'century' ? 'all' : `${span.startMs}-${span.endMs}`],
+    queryFn: () => api.density(toIso(span.startMs), toIso(span.endMs), 120, unitRes),
     staleTime: 3_600_000,
     retry: 0,
   });

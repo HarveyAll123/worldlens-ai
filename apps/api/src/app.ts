@@ -375,9 +375,11 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
         from: IsoInstantSchema,
         to: IsoInstantSchema,
         bins: z.coerce.number().int().min(1).max(400).default(120),
+        // The resolution the track picks at: its bars count records where that lists them.
+        res: ResolutionSchema.optional(),
       })
       .parse(c.req.query());
-    const counts = await deps.repo.density(parseIso(q.from), parseIso(q.to), q.bins);
+    const counts = await deps.repo.density(parseIso(q.from), parseIso(q.to), q.bins, q.res);
     c.header('Cache-Control', 'public, max-age=3600');
     return c.json({ counts });
   });

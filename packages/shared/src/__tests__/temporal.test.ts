@@ -10,10 +10,12 @@ import {
   formatTemporal,
   inPeriod,
   isBeforeNavigable,
+  listedSpan,
   minNavigableMs,
   parseIso,
   periodAt,
   precisionLabel,
+  RESOLUTIONS,
   temporalSpan,
   toIso,
   trackSpan,
@@ -151,6 +153,36 @@ describe('temporal model', () => {
       const news = { start: '2026-10-14T11:25:42Z', precision: 'hour' } as const;
       expect(shown(news, utcMs(2026, 10, 14, 11), 'hour')).toBe(true);
       expect(shown(news, utcMs(2026, 10, 14, 12), 'hour')).toBe(false);
+    });
+
+    it('a record is listed from where its listed span begins (the density bars count it there)', () => {
+      const listed = (t: Omit<Temporal, 'approximate'>, res: Resolution) =>
+        listedSpan({ approximate: false, ...t }, res);
+      // A siege known only as "1815": in its year, in no month or day of it.
+      const siege = { start: '1815', precision: 'year' } as const;
+      expect(listed(siege, 'year')?.startMs).toBe(utcMs(1815));
+      expect(listed(siege, 'decade')?.startMs).toBe(utcMs(1815));
+      expect(listed(siege, 'month')).toBeNull();
+      expect(listed(siege, 'day')).toBeNull();
+      // October 1965 to March 1966: in October's month, but on days from 1 November only.
+      const killings = { start: '1965-10', end: '1966-03', precision: 'month' } as const;
+      expect(listed(killings, 'month')).toEqual({
+        startMs: utcMs(1965, 10),
+        endMs: utcMs(1966, 4),
+      });
+      expect(listed(killings, 'day')).toEqual({ startMs: utcMs(1965, 11), endMs: utcMs(1966, 3) });
+      const war = { start: '1812', end: '1815', precision: 'year' } as const;
+      expect(listed(war, 'day')).toEqual({ startMs: utcMs(1813), endMs: utcMs(1815) });
+      const waterloo = { start: '1815-06-18', precision: 'day' } as const;
+      expect(listed(waterloo, 'hour')).toEqual({ startMs: waterlooDay, endMs: utcMs(1815, 6, 19) });
+      // The periods at either end of it list the record.
+      for (const t of [siege, killings, war, waterloo])
+        for (const res of RESOLUTIONS) {
+          const span = listed(t, res);
+          if (!span) continue;
+          expect(shown(t, span.startMs, res)).toBe(true);
+          expect(shown(t, span.endMs - 1, res)).toBe(true);
+        }
     });
   });
 

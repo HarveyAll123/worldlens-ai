@@ -76,7 +76,12 @@ export interface EventRepository {
   hydrateLive?(nowMs: number): Promise<void>;
   /** When any instance last stored live news (database repositories only). */
   latestIngestionMs?(nowMs: number): Promise<number | null>;
-  density(fromMs: number, toMs: number, bins: number): Promise<number[]>;
+  /**
+   * How many records the timeline lists in each of `bins` equal slices of [from, to): each
+   * counts where the periods of `resolution` (the track's) first list it — see `listedSpan`.
+   * Without a resolution, at its start.
+   */
+  density(fromMs: number, toMs: number, bins: number, resolution?: Resolution): Promise<number[]>;
   actionOptions(event: WorldEvent): ActionOption[];
   actionOption(id: string): ActionOption | null;
   frontlinesAt(dateMs: number, conflictId?: string): Promise<Frontline[]>;
