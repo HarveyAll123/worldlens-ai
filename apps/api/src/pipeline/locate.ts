@@ -26,13 +26,20 @@ function distanceKm(a: { lat: number; lon: number }, b: { lat: number; lon: numb
   return Math.hypot(x, b.lat - a.lat) * 111.2;
 }
 
+type Country = (typeof COUNTRIES)[number];
+
+const inBox = (c: Country, lat: number, lon: number) => {
+  const [w, s, e, n] = c.bbox;
+  return lon >= w && lon <= e && lat >= s && lat <= n;
+};
+
 /** The country whose box contains a point, nearest label first (no outlines are bundled). */
 function countryNear(lat: number, lon: number) {
-  let best: (typeof COUNTRIES)[number] | null = null;
+  let best: Country | null = null;
   let bestD = Infinity;
   for (const c of COUNTRIES) {
+    if (!inBox(c, lat, lon)) continue;
     const [w, s, e, n] = c.bbox;
-    if (lon < w || lon > e || lat < s || lat > n) continue;
     const [lx, ly] = c.label ?? [(w + e) / 2, (s + n) / 2];
     const d = distanceKm({ lat, lon }, { lat: ly, lon: lx });
     if (d < bestD) [best, bestD] = [c, d];
@@ -48,6 +55,17 @@ function countryNear(lat: number, lon: number) {
 function hintCountry(h: PlaceHint) {
   const parts = h.name.split(',');
   return (parts.length > 1 && findCountry(parts[parts.length - 1]!)) || countryNear(h.lat, h.lon);
+}
+
+/**
+ * The country a country hint is: the one it names, when that country's box holds GDELT's point
+ * for it. The box lookup alone put the point GDELT gives for Chile (-30, -71) in Argentina,
+ * whose box holds it too and whose label is nearer. A name whose country's box does not hold
+ * the point is left to the box lookup: the point is GDELT's own, the reading of the name ours.
+ */
+function hintedCountry(h: PlaceHint) {
+  const named = findCountry(h.name);
+  return named && inBox(named, h.lat, h.lon) ? named : countryNear(h.lat, h.lon);
 }
 
 /**
@@ -77,7 +95,7 @@ export function hintCandidates(
   const out: LocationCandidate[] = [];
   for (const h of hints ?? []) {
     if (h.precision === 'country') {
-      const c = countryNear(h.lat, h.lon);
+      const c = hintedCountry(h);
       if (!c) continue;
       const [lon, lat] = c.label ?? [(c.bbox[0] + c.bbox[2]) / 2, (c.bbox[1] + c.bbox[3]) / 2];
       out.push({
@@ -135,7 +153,7 @@ export function withHints(
     if (!headline) return true;
     if (headline.notPlaces.includes(normalizeName(h.name.split(',')[0]!))) return false;
     if (h.precision !== 'country') return true;
-    const c = countryNear(h.lat, h.lon);
+    const c = hintedCountry(h);
     return !c || !headline.notCountries.includes(c.iso3);
   });
   const longer = usable.map((h) => ` ${normalizeName(h.name.split(',')[0]!)} `);
