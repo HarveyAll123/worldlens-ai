@@ -8,7 +8,13 @@ import {
 } from '@worldlens/shared';
 import { countryByIso3 } from '@worldlens/shared/geo-data';
 import { fnv1a64 } from '../lib/cache';
-import { clusterConfidence, representative, type ArticleFeatures, type Cluster } from './cluster';
+import {
+  clusterConfidence,
+  representative,
+  struckPlaces,
+  type ArticleFeatures,
+  type Cluster,
+} from './cluster';
 import { storyLocation } from './locate';
 
 export interface BuiltEvent {
@@ -30,7 +36,9 @@ export interface BuiltEvent {
  * otherwise. The M6.8 off Chiapas (30 Nov 2026) had 35 copies of "…shakes southern Mexico,
  * triggers alarm in Mexico City" and one of "…shakes Mexico city, tremors felt across southern
  * states". A report that names no other place keeps it: "Tsunami warning for Kamchatka after
- * magnitude 7.0 quake" is of a quake off Kamchatka.
+ * magnitude 7.0 quake" is of a quake off Kamchatka. An article without the magnitude is read
+ * the same way (struckPlaces): six of "Earthquake shakes southern Mexico, triggers alarm in
+ * Mexico City" do not outvote three reports naming Chiapas.
  */
 function struckAt(reports: readonly ArticleFeatures[]) {
   // Per place: reports naming it only where the quake was felt, less those naming it otherwise.
@@ -40,7 +48,7 @@ function struckAt(reports: readonly ArticleFeatures[]) {
     for (const key of new Set(m.candidates.map((x) => x.key)))
       balance.set(key, (balance.get(key) ?? 0) + (struck.has(key) ? -1 : 1));
   }
-  return (m: ArticleFeatures) => m.struck.filter((x) => (balance.get(x.key) ?? 0) <= 0);
+  return (m: ArticleFeatures) => struckPlaces(m).filter((x) => (balance.get(x.key) ?? 0) <= 0);
 }
 
 /**

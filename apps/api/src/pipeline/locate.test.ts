@@ -449,6 +449,38 @@ describe('the clustered story', () => {
     });
   });
 
+  it('a quake is not shown where articles without its magnitude say it was felt', () => {
+    // Three reports name Chiapas; six articles that give no magnitude, Mexico City's alarm.
+    const story = (gkg: (place: 'chiapas' | 'mexicoCity') => string[]) => {
+      const clusters = clusterArticles(
+        normalizeGdelt([
+          ...[0, 1, 2].map((m) =>
+            article(
+              'Magnitude 6.8 earthquake strikes Chiapas, Mexico',
+              [GKG.mexico, ...gkg('chiapas')],
+              m,
+            ),
+          ),
+          ...[5, 6].map((m) =>
+            article('6.8-magnitude earthquake strikes southern Mexico', [GKG.mexico], m),
+          ),
+          ...[10, 11, 12, 13, 14, 15].map((m) =>
+            article(
+              'Earthquake shakes southern Mexico, triggers alarm in Mexico City',
+              [GKG.mexico, ...gkg('mexicoCity')],
+              m,
+            ),
+          ),
+        ]),
+      );
+      expect(clusters).toHaveLength(1);
+      return buildEventFromCluster(clusters[0]!, NOW)!.event.location;
+    };
+    expect(story((place) => [GKG[place]])).toMatchObject({ name: 'Chiapas, Mexico' });
+    // Without GDELT's places Chiapas is unknown, and Mexico City is where it was felt: Mexico.
+    expect(story(() => [])).toMatchObject({ name: 'Mexico', precision: 'country' });
+  });
+
   it('a story that names other towns in the country stays one story', () => {
     // Pakistan's floods: the article naming Lahore joins the one naming Karachi.
     const clusters = clusterArticles(
