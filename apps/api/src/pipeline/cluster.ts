@@ -194,6 +194,17 @@ function struckCandidates(
 }
 
 /**
+ * Where an article of a quake's story says the quake struck, to show the story there
+ * (build-events.ts): a report's `struck`, and an article without a magnitude read the same way.
+ * "Earthquake shakes southern Mexico, triggers alarm in Mexico City" of the M6.8 off Chiapas does
+ * not vote for Mexico City. Clustering compares the reports alone, by their own `struck`.
+ */
+export const struckPlaces = (a: ArticleFeatures): LocationCandidate[] =>
+  a.magnitude !== null
+    ? a.struck
+    : struckCandidates(a.article.headline, a.candidates, namedPlaces(a.entities));
+
+/**
  * Where an article says its quake struck: its place, without those it names only as felt. Its
  * place when it says so of a place the gazetteer does not know ("Rocks Chiapas"): a great quake's
  * report placed nowhere would join any other of its magnitude (sameQuake).
