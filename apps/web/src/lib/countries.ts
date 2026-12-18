@@ -23,13 +23,18 @@ function currentDay(): string {
   return dayOf(useAppStore.getState());
 }
 
+/**
+ * A polity as the app selects it, and as the viewing history saves it. Only the label point:
+ * the index's label also holds the land the name is written on (labelLand), which a selection
+ * does not use.
+ */
 export function toSelection(p: OhmPolity): CountrySelection {
   return {
     name: p.name,
     start: p.start,
     end: p.end,
     wikidata: p.wikidata,
-    label: p.label,
+    label: [p.label[0], p.label[1]],
     bbox: p.bbox,
     ways: p.ways,
   };
@@ -156,19 +161,20 @@ const numbers = (v: unknown, length?: number): v is number[] =>
  * A country as the viewing history keeps it (the selection as opened), or null. An entry saved
  * by an older or another client may lack its end or Wikidata id, read as none; it cannot lack
  * the name and start that find it in the borders index, nor the label point, extent and ways
- * that show it without the index.
+ * that show it without the index. A label saved with the land its name is written on after the
+ * point (as the index has it) reads as the point.
  */
 function asSelection(d: unknown): CountrySelection | null {
   if (typeof d !== 'object' || d === null) return null;
   const { name, start, end, wikidata, label, bbox, ways } = d as Record<string, unknown>;
   if (typeof name !== 'string' || typeof start !== 'string' || !OHM_DATE.test(start)) return null;
-  if (!numbers(label, 2) || !numbers(bbox, 4) || !numbers(ways)) return null;
+  if (!numbers(label) || label.length < 2 || !numbers(bbox, 4) || !numbers(ways)) return null;
   return {
     name,
     start,
     end: typeof end === 'string' && OHM_DATE.test(end) ? end : null,
     wikidata: typeof wikidata === 'string' ? wikidata : null,
-    label: label as [number, number],
+    label: [label[0]!, label[1]!],
     bbox: bbox as [number, number, number, number],
     ways,
   };
