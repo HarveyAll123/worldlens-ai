@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { QueryClient } from '@tanstack/react-query';
 import { toIso } from '@worldlens/shared';
 import { describe, expect, it } from 'vitest';
-import type { OhmIndex, OhmPolity } from '../globe/ohm';
+import { parseOhmIndex, type OhmIndex, type OhmPolity } from '../globe/ohm';
 import { ohmIndexQuery } from '../hooks/useData';
 import { useAppStore, type CountrySelection } from '../state/store';
 import {
@@ -164,11 +166,37 @@ describe('a country reopened from the viewing history', () => {
       { name: 'State of Burma' },
       { ...noEnd, start: 1943 },
       { ...noEnd, label: null },
+      { ...noEnd, label: [95.84] },
       { ...noEnd, ways: ['7'] },
     ])
       expect(savedCountry({ kind: 'country', detail })).toBe(null);
     const pick = { type: 'COUNTRY', title: 'State of Burma', country: { name: 'State of Burma' } };
     expect(savedCountry({ kind: 'search', detail: { result: pick } })).toBe(null);
+  });
+
+  it('reopens every country of the bundled borders index as the history stores it', () => {
+    // The history keeps a country opened, or picked in a search, as JSON. Each must read back
+    // as that country: the index's label points carry a third number, the land the name is
+    // written on, and History once passed over every entry saved with one.
+    const file = path.resolve(__dirname, '../../public/data/ohm/polities.json');
+    const { polities } = parseOhmIndex(JSON.parse(readFileSync(file, 'utf8')));
+    const stored = (v: unknown) => JSON.parse(JSON.stringify(v)) as Record<string, unknown>;
+    const lost = polities.filter((p) => {
+      const c = toSelection(p);
+      const opened = savedCountry({ kind: 'country', detail: stored(c) });
+      const result = { type: 'COUNTRY', title: p.name, country: c };
+      const picked = savedCountry({ kind: 'search', detail: stored({ result }) });
+      return !opened || !picked || opened.name !== p.name || picked.start !== p.start;
+    });
+    expect(lost.map((p) => `${p.name} ${p.start}`)).toEqual([]);
+    const france = polities.find((p) => p.name === 'France' && p.end === null)!;
+    expect(france.label).toHaveLength(3);
+    expect(toSelection(france).label).toEqual(france.label.slice(0, 2));
+    // An entry already saved with the third number reopens at its label point.
+    const withLand = { ...toSelection(france), label: [2.07, 47.14, 510000] };
+    expect(savedCountry({ kind: 'country', detail: stored(withLand) })).toMatchObject({
+      label: [2.07, 47.14],
+    });
   });
 
   it('gives way to what the user did while the index was loading', async () => {
