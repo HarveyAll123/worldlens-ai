@@ -39,6 +39,22 @@ describe('events at the selected time', () => {
   const leipzig = event('leipzig', '1813-10-16', '1813-10-19');
   const loaded = response([waterloo, vienna, leipzig]);
 
+  it('rechecks a cached month against the map day for battles only', () => {
+    const berlin = event('hist-battle-of-berlin', '1945-04-16', '1945-05-02');
+    const siege = event('wd-Q664581', '1945-02-13', '1945-05-06');
+    const treaty = event('treaty', '1945-04-30');
+    const month = response([berlin, siege, treaty]);
+    const at = (day: number) =>
+      ids(eventsAt(month, 'historical', utcMs(1945, 4, day), 'month', true));
+    expect(at(20)).toEqual([siege.id, treaty.id]);
+    expect(at(21)).toEqual([berlin.id, siege.id, treaty.id]);
+    expect(ids(eventsAt(month, 'historical', utcMs(1945, 5, 3), 'month', true))).toEqual([
+      siege.id,
+    ]);
+    expect(ids(eventsAt(month, 'historical', utcMs(1945, 5, 3), 'month', true, false))).toEqual([]);
+    expect(eventsAt(month, 'historical', utcMs(1945, 4, 1), 'month')).toBe(month);
+  });
+
   it('drops the events of a response that fall outside the selected period', () => {
     expect(ids(eventsAt(loaded, 'historical', utcMs(1813), 'year'))).toEqual(['leipzig']);
     expect(ids(eventsAt(loaded, 'historical', utcMs(1815), 'year'))).toEqual([

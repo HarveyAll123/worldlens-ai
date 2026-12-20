@@ -25,6 +25,8 @@ export const NAPOLEON_1812: TheatreSource = {
     'https://en.wikipedia.org/wiki/Battle_of_Smolensk_(1812)',
     'https://en.wikipedia.org/wiki/French_occupation_of_Moscow',
     'https://en.wikipedia.org/wiki/Battle_of_Berezina',
+    'https://en.wikipedia.org/wiki/Battle_of_Klyastitsy',
+    'https://www.napoleon-empire.org/en/battles/berezina.php',
   ],
   places: `
 # --- The road to Moscow and back
@@ -33,11 +35,13 @@ Vilna | @54.69,25.28 | 1812-06-28..1812-12-10
 Grodno | @53.68,23.83 | 1812-06-30..>
 Białystok | @53.13,23.16 | 1812-07-01..>
 Minsk | @53.9,27.57 | 1812-07-08..1812-11-16
-Borisov | @54.23,28.5 | 1812-07-12..1812-11-21
+# Oudinot retook the east-bank town on the 23rd. Partouneaux's rearguard left on the night of the 27th.
+Borisov | @54.23,28.5 | 1812-07-12..1812-11-21, 1812-11-23..1812-11-28
 Mogilev | @53.9,30.34 | 1812-07-20..1812-11-21
 Orsha | @54.51,30.42 | 1812-07-20..1812-11-20
 Mitau | @56.65,23.72 | 1812-07-20..1812-12-08
 Polotsk | @55.49,28.79 | 1812-07-26..1812-10-20
+Klyastitsy | @55.888,28.6 | 1812-07-30..1812-07-31
 Vitebsk | @55.19,30.2 | 1812-07-28..1812-11-07
 Krasny | @54.57,31.43 | 1812-08-14..1812-11-18
 Smolensk | @54.78,32.05 | 1812-08-18..1812-11-17

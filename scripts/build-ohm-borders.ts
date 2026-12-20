@@ -121,6 +121,15 @@ function simplified(points: LonLat[], o: { tolerance: number; digits: number }):
     if (flat.length && flat[flat.length - 2] === rx && flat[flat.length - 1] === ry) continue;
     flat.push(rx, ry);
   }
+  // A tiny closed outline can simplify to a single point or a pair of
+  // coincident segments, even in a detail tile. Keep its original vertices.
+  if (
+    flat.length < 8 &&
+    points.length >= 4 &&
+    points[0]![0] === points.at(-1)![0] &&
+    points[0]![1] === points.at(-1)![1]
+  )
+    return points.flat().map((v) => Math.round(v * 1e6) / 1e6);
   return flat;
 }
 

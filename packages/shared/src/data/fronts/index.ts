@@ -5,6 +5,7 @@
  */
 import {
   controlAreas,
+  controlLimits,
   dayNumber,
   dayToMs,
   frontAt,
@@ -14,10 +15,13 @@ import {
   type FrontPlace,
   type FrontTheatre,
   type LandMaskData,
+  type ShoreSections,
 } from '../../fronts';
 import type { LonLat } from '../../geo';
 import type { Frontline } from '../../schemas';
 import landMask from './land-mask.json';
+import battleTheatres from './battle-theatres.json';
+import { contactFilter } from '../../battle-contact';
 import { OCCUPATIONS, type Occupation } from './occupations';
 import theatresJson from './theatres.json';
 
@@ -39,23 +43,86 @@ export const FRONT_THEATRES: FrontTheatre[] = (
   })),
 }));
 
-/** True on land (Natural Earth 1:10m land, public domain, at a quarter of a degree). */
+/** True on land (Natural Earth 1:10m land, public domain, at 0.1°). */
 export const isLand = landTestFrom(landMask as LandMaskData);
+
+export function battleOnFront(ms: number, fronts: Frontline[]) {
+  return contactFilter(ms, FRONT_THEATRES, fronts, battleTheatres);
+}
 
 const isoDay = (day: number) => new Date(dayToMs(day)).toISOString().slice(0, 10);
 
+/** Jump to a day with a visible front. An opening day can precede the first
+ * mapped contact, and after a surrender the perimeter can vanish altogether. */
+export const frontCoverage = FRONT_THEATRES.map((t) => ({
+  id: t.id,
+  name: t.name,
+  from: isoDay(t.start),
+  through: isoDay(t.end),
+}));
+export function frontView(id: string) {
+  const t = FRONT_THEATRES.find((t) => t.id === id);
+  if (!t) return;
+  const examples: Record<string, string> = {
+    'soviet-afghan-war': '1988-01-07',
+    'afghanistan-2001': '2001-11-12',
+    'afghanistan-anaconda': '2002-03-04',
+    'afghanistan-insurgency': '2015-09-29',
+    'afghanistan-2021': '2021-08-12',
+    'chinese-civil-war': '1949-04-23',
+    'korean-war': '1950-09-16',
+    'ww2-eastern-front': '1943-07-12',
+  };
+  const mid = examples[id]
+    ? dayNumber(Date.parse(examples[id]!))
+    : Math.floor((t.start + t.end) / 2);
+  // Only control changes can open a new perimeter.
+  const dates = new Set([mid, t.start, ...t.places.flatMap((p) => p.held.flat())]);
+  for (const day of dates) {
+    const lines = frontAt(t, day + 0.5, isLand).lines;
+    if (!lines.length) continue;
+    const origin = lines[0]![0]![0];
+    let w = Infinity,
+      e = -Infinity,
+      s = Infinity,
+      n = -Infinity;
+    for (const line of lines)
+      for (const [lon, lat] of line) {
+        const x = origin + ((lon - origin + 540) % 360) - 180;
+        w = Math.min(w, x);
+        e = Math.max(e, x);
+        s = Math.min(s, lat);
+        n = Math.max(n, lat);
+      }
+    const lat = (s + n) / 2,
+      lon = (((w + e) / 2 + 540) % 360) - 180;
+    const altitudeKm = Math.max(
+      65,
+      Math.min(17000, Math.max(n - s, (e - w) * Math.cos((lat * Math.PI) / 180)) * 215),
+    );
+    return { ms: dayToMs(day + 0.5), camera: { lat, lon, altitudeKm } };
+  }
+}
+
 export const FRONT_METHOD =
-  'Reconstructed by WorldLens from the dates places changed hands: exact where and when a listed place was taken or retaken, interpolated in between. Approximate, never survey-grade.';
+  'Reconstructed by WorldLens from recorded changes of control at named places. Dates can be uncertain and the line between places is interpolated. Approximate, never survey-grade.';
 export const FRONT_LICENSE = 'WorldLens compilation; coordinates Wikidata (CC0)';
 
-/** The fronts in being at a moment, as frontline records the globe can draw. */
-export function reconstructedFrontlines(ms: number, conflictId?: string): Frontline[] {
+/**
+ * Standalone lines stay within supported positions. Supply map options only
+ * when the result will be cut against the dated territories in visibleFronts.
+ */
+export function reconstructedFrontlines(
+  ms: number,
+  conflictId?: string,
+  map?: { shore?: ShoreSections },
+): Frontline[] {
   const day = dayNumber(ms);
   const out: Frontline[] = [];
   for (const t of FRONT_THEATRES) {
     if (conflictId && t.conflictId !== conflictId) continue;
     if (!theatreActive(t, day)) continue;
-    const { lines } = frontAt(t, day, isLand);
+    const { lines } = frontAt(t, day, isLand, map);
     if (!lines.length) continue;
     out.push({
       id: `front-${t.id}`,
@@ -63,9 +130,8 @@ export function reconstructedFrontlines(ms: number, conflictId?: string): Frontl
       name: t.name,
       geometry: {
         type: 'MultiLineString',
-        coordinates: lines.map((line) =>
-          line.map(([lon, lat]) => [Math.round(lon * 1000) / 1000, Math.round(lat * 1000) / 1000]),
-        ),
+        // Preserve the exact control mesh intersections used to paint the two sides.
+        coordinates: lines,
       },
       validFrom: isoDay(t.start),
       validTo: isoDay(t.end),
@@ -89,23 +155,30 @@ export function reconstructedFrontlines(ms: number, conflictId?: string): Frontl
  */
 export function controlAt(
   ms: number,
-): Array<{ theatre: FrontTheatre; a: LonLat[][]; b: LonLat[][] }> {
+): Array<{ theatre: FrontTheatre; a: LonLat[][]; b: LonLat[][]; limits?: number[][] }> {
   const day = dayNumber(ms);
   return [
     // Occupations first: a front that moves over the same ground is painted over them.
-    ...occupationsAt(ms).map((o) => ({
-      theatre: asTheatre(o),
-      a: o.boxes.map(([w, s, e, n]): LonLat[] => [
-        [w, s],
-        [e, s],
-        [e, n],
-        [w, n],
-      ]),
-      b: [],
-    })),
+    ...occupationsAt(ms)
+      .filter(
+        (o) =>
+          !o.coveredBy ||
+          !FRONT_THEATRES.some((t) => t.id === o.coveredBy && theatreActive(t, day)),
+      )
+      .map((o) => ({
+        theatre: asTheatre(o),
+        a: o.boxes.map(([w, s, e, n]): LonLat[] => [
+          [w, s],
+          [e, s],
+          [e, n],
+          [w, n],
+        ]),
+        b: [],
+      })),
     ...FRONT_THEATRES.filter((t) => theatreActive(t, day)).map((theatre) => ({
       theatre,
       ...controlAreas(theatre, day, isLand),
+      limits: controlLimits(theatre, day, isLand),
     })),
   ];
 }
@@ -129,7 +202,7 @@ function asTheatre(o: Occupation): FrontTheatre {
       sideA: o.occupier,
       sideB: o.occupied,
       start: dayNumber(Date.parse(o.from)),
-      end: dayNumber(Date.parse(o.to)),
+      end: dayNumber(Date.parse(o.to)) - 1,
       horizonDays: 1,
       maxEdgeKm: 0,
       clipToLand: true,

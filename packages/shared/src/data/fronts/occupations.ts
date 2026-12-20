@@ -19,12 +19,55 @@ export interface Occupation {
   from: string;
   to: string;
   /** West, south, east, north: only the ground inside these boxes is painted. */
+  /** Where a full campaign now supplies local transfers, keep only the historical brief. */
+  coveredBy?: string;
   boxes: Array<[number, number, number, number]>;
   sources: string[];
   note?: string;
 }
 
 export const OCCUPATIONS: Occupation[] = [
+  {
+    id: 'occupation-norway-1940',
+    name: 'German occupation of mainland Norway',
+    war: 'Second World War',
+    conflictId: 'conflict-world-war-ii',
+    occupier: 'Germany',
+    occupied: 'Norway',
+    color: 'germany',
+    polities: '^norway$',
+    from: '1940-06-10',
+    to: '1944-10-18',
+    // OHM also maps Jan Mayen, Bjørnøya and Svalbard as Norway. Only
+    // mainland Norway and its coastal islands passed under occupation.
+    boxes: [[4, 57.5, 32, 72]],
+    sources: [
+      'https://snl.no/kampene_i_Midt-_og_Nord-Norge_i_1940',
+      'https://snl.no/Norges_forsvar_under_andre_verdenskrig',
+    ],
+    note: 'The Norwegian forces capitulated on 10 June 1940. German garrisons reached parts of Finnmark later. This phase ends when the Soviet offensive entered eastern Finnmark.',
+  },
+  {
+    id: 'occupation-norway-1944',
+    name: 'German occupation of Norway south and west of Lyngen',
+    war: 'Second World War',
+    conflictId: 'conflict-world-war-ii',
+    occupier: 'Germany',
+    occupied: 'Norway',
+    color: 'germany',
+    polities: '^norway$',
+    from: '1944-10-18',
+    to: '1945-05-08',
+    // Overlap the moving ww2-norway front in German-held Troms. The
+    // theatre alone supplies the withdrawal east of the Lyngen positions.
+    boxes: [[4, 57.5, 20.25, 72]],
+    sources: [
+      'https://snl.no/Operasjon_Nordlicht',
+      'https://snl.no/Lyngenlinjen',
+      'https://snl.no/kampene_i_Midt-_og_Nord-Norge_i_1940',
+    ],
+    note: 'As German troops withdrew through Finnmark and northern Troms, occupation continued farther south and west until the German surrender on 8 May 1945.',
+  },
   {
     id: 'occupation-denmark-1940',
     name: 'German occupation of Denmark',
@@ -57,6 +100,7 @@ export const OCCUPATIONS: Occupation[] = [
   },
   {
     id: 'occupation-kuwait-1990',
+    coveredBy: 'gulf-war-1991',
     name: 'Iraqi occupation of Kuwait',
     war: 'Gulf War',
     conflictId: 'conflict-gulf-war',

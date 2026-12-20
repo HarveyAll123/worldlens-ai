@@ -2,6 +2,7 @@ import { AccountButton } from './AccountButton';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  battleSiteWindows,
   floorTo,
   formatAt,
   formatLiveClock,
@@ -98,11 +99,19 @@ export function isPastNews(
 export function applySearchResult(r: SearchResult): void {
   const s = useAppStore.getState();
   const past = isPastNews(r);
+  const site =
+    s.layers.frontlines || s.layers.territories
+      ? battleSiteWindows(r.eventId ?? r.id)?.[0]
+      : undefined;
   if (r.type === 'NEWS' && !past) s.returnToLive();
   else if (r.time)
     s.setTime(
-      parseIso(r.time.start),
-      past || r.type === 'HISTORY' || r.type === 'ENTITY' ? resolutionFor(r.time) : 'year',
+      parseIso(site?.start ?? r.time.start),
+      site
+        ? 'day'
+        : past || r.type === 'HISTORY' || r.type === 'ENTITY'
+          ? resolutionFor(r.time)
+          : 'year',
     );
   if (r.lat !== undefined && r.lon !== undefined)
     s.flyTo({

@@ -18,18 +18,43 @@ export const WW2_EASTERN_FRONT: TheatreSource = {
   colorA: 'germany',
   colorB: 'ussr',
   politiesA:
-    '^(german reich|generalgouvernement|reichskommissariat|bezirk bialystok|protectorate of bohemia|slovak|kingdom of hungary|hungarian|kingdom of romania|tsardom of bulgaria|independent state of croatia|territory of the military commander in serbia|kingdom of yugoslavia)',
+    '^(german reich|generalgouvernement|reichskommissariat|bezirk bialystok|protectorate of bohemia|slovak|kingdom of hungary|hungarian|kingdom of romania|romanian administration of transnistria|tsardom of bulgaria|independent state of croatia|territory of the military commander in serbia|kingdom of yugoslavia)',
   politiesB: '^(soviet union|ussr)',
+  note: 'Control refers to the listed position. A city could remain divided, as at Stalingrad, Warsaw and Berlin. Encircled garrisons could hold out after the main front had passed.',
   sources: [
+    // M. L. Dudarenko et al., Liberation of Cities (1985), gazetteer by country.
+    // Use the dated entries for the place, not the later order celebrating the action.
+    'https://militera.lib.ru/enc/liberation/index.html',
+    'https://www.govinfo.gov/content/pkg/GOVPUB-D301-PURL-gpo30888/pdf/GOVPUB-D301-PURL-gpo30888.pdf',
+    'https://encyclopedia.ushmm.org/content/en/timeline-event/holocaust/1939-1941/occupation-of-kiev',
     'https://en.wikipedia.org/wiki/Eastern_Front_(World_War_II)',
     'https://en.wikipedia.org/wiki/Operation_Barbarossa',
+    'https://en.wikipedia.org/wiki/Defense_of_Brest_Fortress',
     'https://en.wikipedia.org/wiki/Battle_of_Moscow',
     'https://en.wikipedia.org/wiki/Case_Blue',
+    // History of the Cities and Villages of the Ukrainian SSR, Crimea volume.
+    'https://igsu.su/Krym/CZernomorskij.rajon/CZernomorskoe.html',
+    'https://igsu.su/Krym/Razdolxnenskij.rajon/Razdolxnoe.html',
+    'https://igsu.su/Krym/Sakskij.rajon/Saki.html',
     'https://en.wikipedia.org/wiki/Battle_of_Stalingrad',
+    // Robert Forczyk, Stalingrad 1942–43 (2), chronology, p. 8.
+    'https://api.pageplace.de/preview/DT0400.9781472842671_A41795268/preview-9781472842671_A41795268.pdf#page=8',
+    'https://en.wikipedia.org/wiki/Battle_of_Prokhorovka',
     'https://en.wikipedia.org/wiki/Battle_of_the_Dnieper',
+    'https://en.wikipedia.org/wiki/First_Battle_of_T%C3%A2rgu_Frumos',
     'https://en.wikipedia.org/wiki/Operation_Bagration',
+    'https://en.wikipedia.org/wiki/Vilnius_offensive',
+    'https://esm.ee/wp-content/uploads/2025/02/In-the-footsteps-of-the-Second-World-War-from-Vaivara-to-Viimsi_2.pdf',
+    'https://esm.ee/en/teadus/sojasuvi-1941/saaremaa-vallutamine-ja-lahingud-sorve-poolsaarel/',
+    'https://2024.wwii-refugees.ee/en/e-naitus/',
+    'https://encyclopedia.ushmm.org/content/en/article/the-warsaw-polish-uprising',
+    'https://en.wikipedia.org/wiki/Siege_of_Budapest',
     'https://en.wikipedia.org/wiki/Vistula%E2%80%93Oder_offensive',
+    'https://en.wikipedia.org/wiki/Battle_of_Pozna%C5%84_(1945)',
+    'https://www.stadtchronik-seelow.de/1934-1945.htm',
+    'https://www.bundesarchiv.de/themen-entdecken/online-entdecken/dokumente-zur-zeitgeschichte/lagekarte-zur-schlacht-um-berlin/',
     'https://en.wikipedia.org/wiki/Battle_of_Berlin',
+    'https://en.wikipedia.org/wiki/Battle_of_Halbe',
   ],
   places: `
 # --- East Prussia and the Baltic
@@ -37,29 +62,64 @@ Memel | Klaipėda | <..1945-01-28
 Tilsit | Sovetsk, Kaliningrad Oblast | <..1945-01-20
 Königsberg | Kaliningrad | <..1945-04-09
 Pillau | Baltiysk | <..1945-04-25
+Heiligenbeil | @54.46,19.94 | <..1945-03-25
+Braunsberg | @54.38,19.82 | <..1945-03-20
 Insterburg | Chernyakhovsk | <..1945-01-22
 Gumbinnen | Gusev, Kaliningrad Oblast | <..1945-01-21
 Suwałki | | <..1944-10-23
 Tauragė | | 1941-06-22..1944-10-10
+Palanga | @55.92,21.07 | 1941-06-22..1944-10-10
+Alytus | @54.39,24.05 | 1941-06-22..1944-07-15
+Raseiniai | @55.38,23.12 | 1941-06-23..1944-08-09, 1944-08-15..1944-10-07
 Kaunas | | 1941-06-24..1944-08-01
+Trakai | @54.64,24.93 | 1941-06-24..1944-07-12
 Vilnius | | 1941-06-24..1944-07-13
+Naujoji Vilnia | @54.69,25.42 | 1941-06-24..1944-07-07
+Oshmyany | @54.42,25.94 | 1941-06-26..1944-07-07
+Smorgon | @54.48,26.4 | 1941-06-25..1944-07-04
 Šiauliai | | 1941-06-26..1944-07-27
+Biržai | @56.2,24.76 | 1941-06-27..1944-07-30, 1944-08-03..1944-08-06
 Panevėžys | | 1941-06-27..1944-07-22
 Liepāja | | 1941-06-29..>
 Ventspils | | 1941-07-01..>
-Tukums | | 1941-07-01..>
+# The Soviet advance to the Gulf of Riga was briefly reversed in August.
+Tukums | | 1941-07-01..1944-07-30, 1944-08-21..1945-05-08
+Auce | @56.46,22.9 | 1941-06-27..1944-08-09, 1944-08-25..1944-10-28
+Bauska | @56.41,24.19 | 1941-06-28..1944-09-14
 Jelgava | | 1941-06-29..1944-07-31
 Riga | | 1941-07-01..1944-10-13
+Riga (west bank) | @56.94,24.03 | 1941-07-01..1944-10-15
+Jūrmala | @56.97,23.8 | 1941-06-29..1944-10-17
+Valmiera | @57.54,25.43 | 1941-07-04..1944-09-24
+Alūksne | @57.42,27.05 | 1941-07-05..1944-08-19
+Valga | @57.78,26.05 | 1941-07-10..1944-09-19
 Daugavpils | | 1941-06-26..1944-07-27
 Rēzekne | | 1941-07-03..1944-07-27
 Pärnu | | 1941-07-08..1944-09-23
 Tartu | | 1941-07-25..1944-08-25
 Tallinn | | 1941-08-28..1944-09-22
+Paldiski | @59.35,24.05 | 1941-08-28..1944-09-24
+Tapa | @59.26,25.96 | 1941-08-04..1944-09-21
+Rakvere | @59.35,26.36 | 1941-08-07..1944-09-20
+Jõhvi | @59.36,27.42 | 1941-08-12..1944-09-19
 Narva | | 1941-08-17..1944-07-26
+Kärdla | @59.0,22.75 | 1941-10-16..1944-10-02
 Kuressaare | | 1941-09-21..1944-10-07
+Tehumardi | @58.176,22.25 | 1941-09-23..1944-10-09
+Sõrve headland | @57.91,22.06 | 1941-10-05..1944-11-24
+# Keep the Estonian advance south of the Gulf of Finland. These are limits of this
+# theatre only. The separate Finnish front supplies control on the northern shore.
+~Gulf of Finland Hanko | @59.83,22.97 | -
+~Gulf of Finland Helsinki | @60.17,24.94 | -
+~Gulf of Finland Kotka | @60.47,26.94 | -
+~Gulf of Finland Koivisto | @60.37,28.61 | -
 # --- Leningrad and the north-west
 Kingisepp | | 1941-08-16..1944-02-01
+Gdov | @58.74,27.82 | 1941-07-19..1944-02-04
 Pskov | | 1941-07-09..1944-07-23
+Porkhov | @57.77,29.55 | 1941-07-11..1944-02-26
+Dno | @57.83,29.97 | 1941-07-18..1944-02-24
+Soltsy | @58.12,30.32 | 1941-07-13..1941-07-16, 1941-07-22..1944-02-21
 Ostrov | Ostrov, Ostrovsky District, Pskov Oblast | 1941-07-06..1944-07-21
 Luga | Luga, Leningrad Oblast | 1941-08-24..1944-02-12
 Novgorod | Veliky Novgorod | 1941-08-15..1944-01-20
@@ -90,8 +150,10 @@ Bologoye | Bologoye, Tver Oblast | -
 Vyshny Volochyok | | -
 Toropets | | 1941-08-29..1942-01-21
 Andreapol | | 1941-09-01..1942-01-16
-Velikiye Luki | | 1941-08-25..1943-01-17
-Nevel | Nevel (town) | 1941-07-16..1943-10-07
+Velikiye Luki | | 1941-07-19..1941-07-21, 1941-08-25..1943-01-17
+Nevel | Nevel (town) | 1941-07-16..1943-10-06
+Pustoshka | @56.34,29.37 | 1941-07-16..1944-02-27
+Sebezh | @56.29,28.47 | 1941-07-09..1944-07-17
 Novosokolniki | | 1941-07-25..1944-01-29
 Idritsa | | 1941-07-15..1944-07-12
 Opochka | | 1941-07-08..1944-07-15
@@ -101,7 +163,10 @@ Vitebsk | | 1941-07-11..1944-06-26
 Velizh | | 1941-07-13..1943-09-20
 Demidov | Demidov, Smolensk Oblast | 1941-07-13..1943-09-21
 Bely | Bely, Tver Oblast | 1941-10-04..1943-03-10
-Brest | Brest, Belarus | 1941-06-22..1944-07-28
+# The cached Brest coordinate is on the fortress. The city fell on the first day,
+# but organised resistance at the East Fort lasted until 29 June.
+Brest | @52.1,23.715 | 1941-06-22..1944-07-28
+Brest Fortress | Brest, Belarus | 1941-06-29..1944-07-28
 Grodno | | 1941-06-23..1944-07-16
 Białystok | | 1941-06-27..1944-07-27
 Lida | | 1941-06-27..1944-07-08
@@ -117,8 +182,9 @@ Orsha | | 1941-07-16..1944-06-27
 Gomel | | 1941-08-19..1943-11-26
 Rechitsa | Rechytsa | 1941-08-23..1943-11-18
 Mozyr | Mazyr | 1941-08-22..1944-01-14
-Zhlobin | | 1941-08-14..1944-06-26
-Rogachev | Rahachow | 1941-08-14..1944-02-24
+Zhlobin | | 1941-07-03..1941-07-13, 1941-08-14..1944-06-26
+Rogachev | Rahachow | 1941-07-03..1941-07-13, 1941-08-14..1944-02-24
+Chausy | @53.81,30.97 | 1941-07-15..1944-06-25
 Krichev | Krychaw | 1941-07-17..1943-09-30
 Lepel | | 1941-07-03..1944-06-28
 Osipovichi | Asipovichy | 1941-06-30..1944-06-28
@@ -130,8 +196,9 @@ Trubchevsk | | 1941-10-09..1943-09-18
 Smolensk | | 1941-07-16..1943-09-25
 Roslavl | | 1941-08-03..1943-09-25
 Yelnya | Yelnya, Yelninsky District, Smolensk Oblast | 1941-07-19..1941-09-06, 1941-10-06..1943-08-30
-Dorogobuzh | | 1941-10-05..1943-09-01
-Yartsevo | Yartsevo, Smolensk Oblast | 1941-10-05..1943-09-16
+# Soviet partisans held Dorogobuzh behind the main front in spring 1942.
+Dorogobuzh | | 1941-10-05..1942-02-15, 1942-06-07..1943-09-01
+Yartsevo | Yartsevo, Smolensk Oblast | 1941-07-16..1941-07-19, 1941-10-05..1943-09-16
 Dukhovshchina | Dukhovshchina, Smolensk Oblast | 1941-07-15..1943-09-19
 # --- Rzhev, Moscow and Tula
 Rzhev | | 1941-10-14..1943-03-03
@@ -184,7 +251,7 @@ Kursk | | 1941-11-02..1943-02-08
 Shchigry | Shchigry, Kursk Oblast | 1941-11-21..1943-02-05
 Fatezh | | 1941-10-22..1943-02-07
 Dmitriyev | Dmitriyev (town) | 1941-10-08..1943-03-02
-Sevsk | Sevsk, Bryansk Oblast | 1941-10-01..1943-08-27
+Sevsk | Sevsk, Bryansk Oblast | 1941-10-01..1943-03-02, 1943-03-27..1943-08-27
 Rylsk | Rylsk, Russia | 1941-10-05..1943-08-30
 Lgov | Lgov, Kursk Oblast | 1941-10-27..1943-03-03
 Oboyan | | 1941-11-15..1943-02-18
@@ -205,19 +272,23 @@ Michurinsk | | -
 Tambov | | -
 Borisoglebsk | | -
 Uryupinsk | | -
-Serafimovich | Serafimovich (town) | -
+Serafimovich | Serafimovich (town) | 1942-08-03..1942-08-27
 Frolovo | | -
 Kamyshin | | -
 Saratov | | -
 Morozovsk | | 1942-07-15..1943-01-05
-Tatsinskaya | @48.19,41.27 | 1942-07-18..1942-12-31
+Tatsinskaya | @48.19,41.27 | 1942-07-16..1942-12-24, 1942-12-28..1943-01-15
 Tormosin | | 1942-07-25..1942-12-31
 Kalach-na-Donu | | 1942-08-25..1942-11-23
 Kotelnikovo | Kotelnikovo, Volgograd Oblast | 1942-08-02..1942-12-29
 Abganerovo | @48.03,43.93 | 1942-08-08..1942-11-20
 Zimovniki | | 1942-08-01..1943-01-07
-Stalingrad | Volgograd | 1942-09-13..1943-02-02
-Gumrak | | 1942-08-28..1943-01-22
+# Stalingrad was never wholly in Axis hands. The Soviet foothold along the Volga
+# outlasted the assault. Paulus surrendered in the centre two days before the north.
+Stalingrad | @48.72,44.545 | -
+~Stalingrad centre | Volgograd | 1942-09-14..1943-01-31
+Stalingrad Tractor Factory | @48.8,44.6 | 1942-10-15..1943-02-02
+Gumrak | | 1942-09-07..1943-01-22
 Karpovka | @48.70,43.97 | 1942-08-25..1943-01-10
 Beketovka | @48.59,44.43 | -
 Dubovka | Dubovka, Volgograd Oblast | -
@@ -228,9 +299,13 @@ Elista | | 1942-08-12..1942-12-31
 # --- Donbas and Rostov
 Kharkov | Kharkiv | 1941-10-24..1943-02-16, 1943-03-15..1943-08-23
 Sumy | | 1941-10-10..1943-09-02
+Valki | @49.84,35.62 | 1941-10-19..1943-02-25, 1943-03-07..1943-09-16
+Volchansk | @50.29,36.94 | 1941-10-31..1941-11-12, 1942-07-11..1943-02-09
 Akhtyrka | Okhtyrka | 1941-10-15..1943-02-23, 1943-03-11..1943-08-25
 Poltava | | 1941-09-18..1943-09-23
 Krasnograd | Berestyn | 1941-09-20..1943-09-19
+Pavlograd | @48.53,35.87 | 1941-10-11..1943-02-17, 1943-02-22..1943-09-18
+Chaplino | @48.13,36.24 | 1941-10-02..1943-09-09, 1943-09-15..1943-09-16
 Lozovaya | Lozova | 1941-10-11..1942-01-27, 1942-05-25..1943-02-11, 1943-02-26..1943-09-16
 Barvenkovo | Barvinkove | 1941-10-24..1942-01-23, 1942-05-17..1943-02-06, 1943-02-28..1943-09-10
 Izyum | Izium | 1942-06-24..1943-02-05
@@ -239,6 +314,9 @@ Chuguyev | Chuhuiv | 1941-10-30..1943-02-10, 1943-03-18..1943-08-11
 Slavyansk | Sloviansk | 1941-10-28..1943-02-17, 1943-03-01..1943-09-06
 Kramatorsk | | 1941-10-27..1943-02-05, 1943-02-28..1943-09-06
 Artemovsk | Bakhmut | 1941-10-31..1943-09-05
+Gorlovka | @48.3,38.05 | 1941-11-02..1943-09-04
+Debaltsevo | @48.34,38.4 | 1941-12-07..1943-09-03
+Lisichansk | @48.92,38.43 | 1942-07-10..1943-02-06, 1943-03-03..1943-09-02
 Voroshilovgrad | Luhansk | 1942-07-17..1943-02-14
 Stalino | Donetsk | 1941-10-21..1943-09-08
 Mariupol | | 1941-10-08..1943-09-10
@@ -282,6 +360,11 @@ Armyansk | | 1941-09-26..1944-04-08
 Dzhankoy | | 1941-10-31..1944-04-11
 Simferopol | | 1941-11-01..1944-04-13
 Yevpatoria | | 1941-10-31..1944-04-13
+# Western Crimea, including the Tarkhankut Peninsula. Ak-Sheikh and Ak-Mechet
+# were later renamed Rozdolne and Chornomorske.
+Ak-Sheikh | @45.77,33.49 | 1941-10-30..1944-04-13
+Ak-Mechet | @45.502,32.703 | 1941-11-01..1944-04-14
+Saki | @45.145,33.598 | 1941-10-29..1944-04-13
 Feodosia | | 1941-11-03..1941-12-29, 1942-01-18..1944-04-13
 Kerch | | 1941-11-16..1941-12-30, 1942-05-15..1944-04-11
 Yalta | | 1941-11-08..1944-04-16
@@ -289,6 +372,7 @@ Sevastopol | | 1942-07-04..1944-05-09
 Bakhchysarai | | 1941-11-02..1944-04-14
 # --- Southern Ukraine and the Dnieper
 Kherson | | 1941-08-19..1944-03-13
+Ochakov | @46.62,31.55 | 1941-08-21..1944-03-30
 Nikolaev | Mykolaiv | 1941-08-16..1944-03-28
 Odessa | Odesa | 1941-10-16..1944-04-10
 Melitopol | | 1941-10-06..1943-10-23
@@ -309,6 +393,7 @@ Voznesensk | | 1941-08-06..1944-03-24
 Belaya Tserkov | Bila Tserkva | 1941-07-16..1944-01-04
 Fastov | Fastiv | 1941-07-22..1943-11-07
 Kiev | Kyiv | 1941-09-19..1943-11-06
+Chernobyl | @51.27,30.22 | 1941-08-26..1943-11-16
 Zhitomir | Zhytomyr | 1941-07-09..1943-11-12, 1943-11-19..1943-12-31
 Korosten | | 1941-08-07..1943-11-17, 1943-11-27..1943-12-29
 Berdichev | Berdychiv | 1941-07-07..1944-01-05
@@ -318,6 +403,8 @@ Proskurov | Khmelnytskyi, Ukraine | 1941-07-08..1944-03-25
 Kamenets-Podolsky | Kamianets-Podilskyi | 1941-07-10..1944-03-26
 Shepetovka | Shepetivka | 1941-07-05..1944-02-11
 Rovno | Rivne | 1941-06-28..1944-02-02
+Dubno | @50.39,25.74 | 1941-06-25..1944-03-17
+Korets | @50.62,27.16 | 1941-07-05..1944-01-12
 Lutsk | | 1941-06-25..1944-02-02
 Kovel | | 1941-06-28..1944-07-06
 Sarny | | 1941-07-08..1944-01-11
@@ -327,6 +414,8 @@ Stanislav | Ivano-Frankivsk | 1941-07-02..1944-07-27
 Chernovtsy | Chernivtsi | 1941-07-05..1944-03-29
 Drohobych | | 1941-07-01..1944-08-06
 Brody | | 1941-06-29..1944-07-17
+Rava-Russkaya | @50.23,23.63 | 1941-06-27..1944-07-20
+Ustilug | @50.86,24.15 | 1941-06-23..1944-07-21
 Vladimir-Volynsky | Volodymyr (city) | 1941-06-23..1944-07-20
 Mogilev-Podolsky | Mohyliv-Podilskyi | 1941-07-19..1944-03-19
 Balta | Balta, Ukraine | 1941-08-05..1944-03-29
@@ -349,6 +438,8 @@ Bendery | Bender, Moldova | 1941-07-23..1944-08-23
 Izmail | | 1941-07-22..1944-08-26
 Botoșani | | <..1944-04-07
 Iași | | <..1944-08-21
+Târgu Frumos | @47.21,27.01 | <..1944-04-09, 1944-04-10..1944-08-22
+Carei | @47.68,22.46 | <..1944-10-25
 Galați | | <..1944-08-27
 Focșani | | <..1944-08-27
 Constanța | | <..1944-08-29
@@ -375,21 +466,30 @@ Osijek | | <..1945-04-14
 Zagreb | | <..1945-05-08
 # --- Poland
 Łomża | | 1941-06-24..1944-09-13
+Mława | @53.11,20.38 | <..1945-01-18
 Ostrołęka | | <..1944-09-06
 Siedlce | | <..1944-07-31
 Biała Podlaska | | <..1944-07-26
 Lublin | | <..1944-07-24
 Chełm | | <..1944-07-22
 Zamość | | <..1944-07-25
-Przemyśl | | <..1944-07-27
+# Przemyśl was divided on the San until Barbarossa. This point is on the Soviet side.
+Przemyśl | | 1941-06-27..1944-07-27
 Jarosław | | <..1944-07-27
 Rzeszów | | <..1944-08-02
 Sandomierz | | <..1944-08-18
 Warsaw | | <..1945-01-17
+Warsaw (Praga) | @52.26,21.05 | <..1944-09-14
 Radom | | <..1945-01-16
 Kielce | | <..1945-01-15
 Kraków | | <..1945-01-19
 Łódź | | <..1945-01-19
+Łowicz | @52.11,19.95 | <..1945-01-18
+Kutno | @52.23,19.36 | <..1945-01-19
+Koło | @52.2,18.65 | <..1945-01-20
+Kalisz | @51.76,18.09 | <..1945-01-23
+Gniezno | @52.53,17.6 | <..1945-01-22
+Inowrocław | @52.8,18.26 | <..1945-01-21
 Częstochowa | | <..1945-01-17
 Katowice | | <..1945-01-28
 Poznań | | <..1945-02-23
@@ -401,16 +501,44 @@ Allenstein | Olsztyn | <..1945-01-22
 Danzig | Gdańsk | <..1945-03-30
 Gdynia | | <..1945-03-28
 Kolberg | Kołobrzeg | <..1945-03-18
+Köslin | @54.19,16.18 | <..1945-03-04
+Belgard | @54.01,15.99 | <..1945-03-05
+Treptow an der Rega | @54.06,15.27 | <..1945-03-04
 Stettin | Szczecin | <..1945-04-26
 Schneidemühl | Piła | <..1945-02-14
+Woldenberg | @52.97,15.75 | <..1945-01-28
+Landsberg an der Warthe | @52.73,15.24 | <..1945-01-31
+Meseritz | @52.44,15.58 | <..1945-01-30
+Schwiebus | @52.25,15.53 | <..1945-01-31
 Küstrin | Kostrzyn nad Odrą | <..1945-03-30
 Breslau | Wrocław | <..1945-05-06
+Oels | @51.21,17.38 | <..1945-01-25
+Ohlau | @50.94,17.3 | <..1945-01-29
+Neumarkt in Schlesien | @51.16,16.6 | <..1945-02-09
+Kanth | @51.03,16.77 | <..1945-02-09
+Striegau | @50.96,16.35 | <..1945-02-13, 1945-03-12..1945-05-07
+Neusalz | @51.8,15.72 | <..1945-02-14
 Glogau | Głogów | <..1945-04-01
 Oppeln | Opole | <..1945-01-24
+Brieg | @50.86,17.47 | <..1945-02-06
+Grottkau | @50.7,17.38 | <..1945-02-05
+Neustadt in Oberschlesien | @50.32,17.58 | <..1945-03-17
+Neisse | @50.47,17.33 | <..1945-03-24
 Liegnitz | Legnica | <..1945-02-09
 # --- Germany, Bohemia, Slovakia, Hungary, Austria
 Frankfurt (Oder) | | <..1945-04-23
+Seelow | @52.53,14.38 | <..1945-04-18
 Cottbus | | <..1945-04-22
+Sommerfeld | @51.79,14.97 | <..1945-02-13
+# Soviet forces reached Berlin's eastern outskirts on 21 April. The inner city held
+# out beyond the encirclement of 25 April until the surrender on 2 May.
+Berlin (Marzahn) | @52.55,13.56 | <..1945-04-21
+Berlin (Pankow) | @52.57,13.4 | <..1945-04-23
+Berlin (Karlshorst) | @52.48,13.53 | <..1945-04-23
+Berlin (Spandau) | @52.54,13.2 | <..1945-04-27
+Oranienburg | @52.75,13.24 | <..1945-04-23
+Teltow | @52.4,13.26 | <..1945-04-23
+Nauen | @52.61,12.88 | <..1945-04-24
 Berlin | | <..1945-05-02
 Potsdam | | <..1945-04-27
 Torgau | | <..1945-04-25
@@ -447,10 +575,16 @@ Beszterce | @47.13,24.5 | <..1944-10-13
 Uzhhorod | | <..1944-10-27
 Dukla | | <..1944-09-20
 Debrecen | | <..1944-10-20
+Nyíregyháza | @47.95,21.72 | <..1944-10-21, 1944-10-27..1944-10-31
 Szeged | | <..1944-10-11
 Miskolc | | <..1944-12-03
 Pécs | | <..1944-11-29
 Budapest | | <..1945-02-13
+Pest | @47.5,19.11 | <..1945-01-18
+Vác | @47.78,19.13 | <..1944-12-08
+Ercsi | @47.25,18.9 | <..1944-12-05
+Bicske | @47.49,18.64 | <..1944-12-24
+Esztergom | @47.79,18.74 | <..1944-12-26, 1945-01-06..1945-03-21
 Székesfehérvár | | <..1944-12-23, 1945-01-22..1945-03-22
 Győr | | <..1945-03-28
 Nagykanizsa | | <..1945-04-02
@@ -550,7 +684,11 @@ Sitomlya | @59.47,33.05 | 1941-11-05..1941-12-12
 @line upper don = 51.75,39.18; 51.67,39.24; 51.56,39.14; 51.4,39.15; 51.15,39.2; 51.0,39.25; 50.9,39.5; 50.7,39.75; 50.47,40.05 | - | 1942-07-08..1943-01-18 | 14 | 5
 @line middle don = 50.47,40.05; 50.25,40.25; 50.1,40.45; 49.95,40.72; 49.8,41.1; 49.68,41.5; 49.6,41.8 | - | 1942-07-10..1942-12-18 | 16 | 6
 @line don bend = 49.6,41.8; 49.58,42.2; 49.48,42.65; 49.4,42.95; 49.25,43.1; 49.38,43.4; 49.2,43.65; 49.05,43.95 | - | 1942-07-25..1942-11-21 | 16 | 6
-@line stalingrad = 49.05,43.95; 48.98,44.25; 48.93,44.6; 48.88,44.68; 48.8,44.62; 48.72,44.55; 48.65,44.47 | - | 1942-08-23..1943-01-28 | 9 | 4
+# The August dash to the Volga ended north of the city. The assault into the city
+# began in September. The tractor works held out until the October offensive.
+@line stalingrad north = 49.05,43.95; 48.98,44.25; 48.93,44.6; 48.88,44.68 | - | 1942-08-23..1943-01-28 | 9 | 4
+@line stalingrad factories = 48.88,44.68; 48.8,44.62; 48.75,44.585 | - | 1942-10-15..1943-02-02 | 5 | 3
+@line stalingrad centre = 48.75,44.585; 48.72,44.55; 48.65,44.47 | - | 1942-09-13..1943-01-31 | 5 | 3
 @line sarpa lakes = 48.65,44.47; 48.6,44.38; 48.5,44.42; 48.4,44.55; 48.28,44.62; 48.15,44.68; 47.98,44.72 | - | 1942-08-25..1942-11-21 | 12 | 5
 @line kalmyk steppe = 47.98,44.72; 47.6,44.9; 47.2,45.2; 46.8,45.6; 46.45,46.2; 46.3,46.45; 46.05,46.1; 45.6,45.6; 45.1,45.3; 44.6,45.3; 44.1,45.25; 43.74,45.2 | - | 1942-08-25..1942-12-30 | 25 | 10
 @line terek = 43.74,45.2; 43.58,44.95; 43.48,44.7; 43.38,44.42; 43.3,44.3 | - | 1942-08-28..1943-01-02 | 12 | 5
@@ -566,14 +704,25 @@ Sitomlya | @59.47,33.05 | 1941-11-05..1941-12-12
 # The Kursk salient, March to July 1943 (travelled with the salient on the left)
 @line kursk north = 52.95,36.9; 52.78,36.72; 52.62,36.55; 52.5,36.2; 52.35,35.6; 52.4,35.15 | 1941-11-02..1943-02-10 | 1941-10-05..1943-08-01 | 14 | 6
 @line kursk west = 52.4,35.15; 52.2,34.6; 51.8,34.5; 51.55,34.75; 51.2,34.75; 50.95,34.95; 50.75,35.15 | 1941-10-20..1943-02-25 | 1941-10-08..1943-08-30 | 16 | 6
-@line kursk south = 50.75,35.15; 50.6,35.6; 50.65,36.1; 50.7,36.6; 50.65,36.8 | 1941-10-28..1943-02-10 | 1941-10-24..1943-02-10, 1943-03-18..1943-08-05 | 14 | 6
+@line kursk south = 50.75,35.15; 50.6,35.6; 50.65,36.1; 50.69,36.4 | 1941-10-28..1943-02-10 | 1941-10-24..1943-02-10, 1943-03-18..1943-08-05 | 14 | 6
+# The southern thrust of Citadel reached Hill 252.2 just short of Prokhorovka.
+# The city of Kursk itself remained behind the Soviet line.
+@line kursk approach = 50.69,36.4; 50.7,36.6; 50.65,36.8 | 1941-10-28..1943-02-10, 1943-07-05..1943-07-23 | 1941-10-24..1943-02-10, 1943-03-18..1943-08-05 | 10 | 5
+@line prokhorovka = 50.85,36.36; 50.96,36.46; 51.01,36.57; 51.01,36.64; 50.94,36.72; 50.84,36.78 | 1942-07-02..1943-02-06 | 1942-07-02..1943-02-06, 1943-07-11..1943-07-17 | 9 | 4
 # The line the Red Army stood on from April to June 1944 (Vitebsk to the Dniester)
 @line belorussia = 55.6,29.2; 55.2,30.4; 54.8,30.75; 54.5,30.75; 54.2,30.85; 53.9,30.65; 53.5,30.5; 53.08,30.0; 52.9,30.1 | 1941-07-20..1943-10-05 | 1941-07-12..1944-06-25 | 22 | 8
 @line polesia = 52.9,30.1; 52.6,29.8; 52.35,29.3; 52.1,28.6; 51.9,27.8; 51.85,26.5; 51.75,25.5; 51.25,24.9 | 1941-08-20..1944-01-20 | 1941-07-05..1944-07-05 | 25 | 9
 @line galicia = 51.25,24.9; 50.9,24.9; 50.6,25.0; 50.2,25.1; 49.8,25.3; 49.55,25.35; 49.2,25.1; 48.9,24.95; 48.55,24.85 | 1941-07-02..1944-03-25 | 1941-06-30..1944-07-18 | 20 | 8
 @line bessarabia = 47.3,27.85; 47.38,28.4; 47.35,28.85; 47.25,29.15; 46.9,29.5; 46.6,29.75; 46.35,30.05; 46.1,30.4 | 1941-07-20..1944-04-08 | 1941-07-12..1944-08-23 | 18 | 7
 # The Vistula, August 1944 to January 1945, and the Courland pocket (travelled west to east: the Germans on the left)
-@line vistula = 53.1,21.65; 52.88,21.4; 52.7,21.1; 52.5,21.07; 52.25,21.03; 52.0,21.2; 51.8,21.3; 51.55,21.75; 51.4,21.9; 51.1,21.8; 50.85,21.75; 50.7,21.45; 50.5,21.05; 50.35,21.2; 50.2,21.3; 50.05,21.35; 49.8,21.4; 49.6,21.5 | <..1944-08-01 | <..1945-01-14 | 20 | 7
+@line narew = 53.1,21.65; 52.88,21.4; 52.7,21.1; 52.5,21.07 | <..1944-09-06 | <..1945-01-14 | 20 | 7
+@line warsaw = 52.5,21.07; 52.25,21.03; 52.1,21.12 | <..1944-09-14 | <..1945-01-17 | 12 | 5
+@line vistula = 52.1,21.12; 52.0,21.2; 51.8,21.3; 51.55,21.75; 51.4,21.9; 51.1,21.8; 50.85,21.75; 50.7,21.45; 50.5,21.05; 50.35,21.2; 50.2,21.3; 50.05,21.35; 49.8,21.4; 49.6,21.5 | <..1944-08-01 | <..1945-01-14 | 20 | 7
 @line courland = 56.3,21.0; 56.45,21.6; 56.6,22.5; 56.62,23.27; 56.8,23.3; 56.97,23.28; 57.0,23.32 | 1941-07-01..> | 1941-06-28..1944-10-12 | 18 | 7
+# Around Poznań, tank columns bypassed the forts and crossed the Warta in January.
+# The garrison held the citadel until 23 February.
+@line poznan approaches = 52.49,16.94; 52.46,17.02; 52.4,17.05; 52.34,17.01; 52.32,16.92; 52.36,16.83; 52.42,16.8; 52.48,16.85; 52.49,16.94 | <..1945-01-25 | skip | 9 | 3
+# The Ninth Army's pocket east of Halbe before the breakout on the night of 28 April.
+~Halbe pocket | @52.11,13.79 | <..1945-04-29
 `,
 };

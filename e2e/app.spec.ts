@@ -93,6 +93,15 @@ test.describe('history and search', () => {
     await expect(page.getByTestId('event-detail')).toContainText('Wellington');
   });
 
+  test('a campaign without a confirmed day stays searchable', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId('search-input').fill('Baltic Sea campaigns');
+    await page.getByTestId('search-result').filter({ hasText: 'Baltic Sea campaigns' }).click();
+    await expect(page.getByTestId('event-title')).toHaveText('Baltic Sea campaigns');
+    await expect(page.getByTestId('event-detail')).toContainText('No confirmed day');
+    await expect(page.locator('[data-event-id="wd-Q2005006"]')).toHaveCount(0);
+  });
+
   test('a day lists only what was happening on it (18 June 1815)', async ({ page }) => {
     // Jumps instead of flights.
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -134,7 +143,9 @@ test.describe('history and search', () => {
     await expect(list).not.toContainText('Congress of Vienna');
     await expect(list).not.toContainText('Siege of Fort St. Philip');
     await expect(list).not.toContainText('Siege of Valenciennes');
-    // The globe marks the same events: from out there, all of that day's face the camera.
+    // Waterloo and Wavre are on the Belgian front. The siege of Gaeta
+    // is in the list but has no reconstructed front in Italy on this day.
+    await expect(list).toContainText('Battle of Wavre');
     const marked = () =>
       page.evaluate(
         () =>
@@ -145,8 +156,14 @@ test.describe('history and search', () => {
           ).__worldlens.diagnostics().visibleEvents,
       );
     const listed = await list.getByTestId('event-list-item').count();
-    expect(listed).toBeGreaterThan(0);
+    expect(listed).toBe(3);
+    await expect.poll(marked).toBe(2);
+    await page.getByTestId('layers-button').click();
+    const other = page.getByTestId('setting-other-battles');
+    await other.locator('..').click();
+    await expect(other).toBeChecked();
     await expect.poll(marked).toBe(listed);
+    await page.keyboard.press('Escape');
     await goTo([1815, 1, 10]);
     await expect(page.getByTestId('historical-time')).toHaveText('10 JAN 1815');
     await expect(list).toContainText('Siege of Fort St. Philip');
@@ -502,6 +519,50 @@ test.describe('place names and clusters', () => {
       .find((n) => n.includes('/src/state/store.ts'));
     const { useAppStore } = await import(/* @vite-ignore */ url);`;
 
+  test('loads detailed present-day borders only at close zoom and returns to dated lines', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const tiles: string[] = [];
+    let overview = false;
+    page.on('response', (r) => {
+      if (r.ok() && r.url().endsWith('/live-borders/fills.json')) overview = true;
+      if (r.ok() && /live-borders\/\d+_\d+\.json/.test(r.url())) tiles.push(r.url());
+    });
+    await openApp(page);
+    await page.waitForFunction(() => '__worldlens' in window);
+    expect(tiles).toHaveLength(0);
+    await page.evaluate(
+      new Function(`return (async()=>{ ${store}
+      const s=useAppStore.getState();
+      s.setQuality('MEDIUM');
+      s.setLayer('borders',true);
+      s.flyTo({lat:45,lon:56,altitudeKm:150});
+    })()`) as () => Promise<void>,
+    );
+    const credit = page.locator('a[href*="terraecore/world-administrative-boundaries"]');
+    await expect(credit.first()).toBeVisible({ timeout: 30000 });
+    await expect.poll(() => tiles.length).toBeGreaterThan(0);
+    await expect.poll(() => overview).toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const w = window as unknown as {
+            __worldlens: { diagnostics(): { territoryTiles: number } };
+          };
+          return w.__worldlens.diagnostics().territoryTiles;
+        }),
+      )
+      .toBeGreaterThan(0);
+    expect(tiles.length).toBeLessThan(15);
+    await page.evaluate(
+      new Function(`return (async()=>{ ${store}
+      useAppStore.getState().setTime(Date.parse('1988-05-01T12:00Z'),'day');
+    })()`) as () => Promise<void>,
+    );
+    await expect(credit).toHaveCount(0);
+  });
+
   test('cities, rivers, seas and mountains are named — never over events or each other', async ({
     page,
   }) => {
@@ -697,6 +758,70 @@ test.describe('place names and clusters', () => {
     await expect(chip).toContainText('river');
     await page.getByTestId('mark-chip-clear').click();
     await expect(chip).toHaveCount(0);
+  });
+
+  test('the Kyiv marker follows the city even when stepping within a month', async ({ page }) => {
+    await openApp(page);
+    const go = (iso: string) =>
+      page.evaluate(
+        new Function(
+          'iso',
+          `return (async () => { ${store}
+        useAppStore.getState().setTime(Date.parse(iso), 'month'); })()`,
+        ) as (date: string) => Promise<void>,
+        iso,
+      );
+    const marker = page.locator('[data-event-id="wd-Q700960"]');
+    await go('1943-11-06');
+    await expect(marker).toHaveCount(1);
+    await go('1943-11-07');
+    await expect(marker).toHaveCount(0);
+    await go('1943-11-03');
+    await expect(marker).toHaveCount(1);
+    await go('1943-11-02');
+    await expect(marker).toHaveCount(0);
+  });
+
+  test('dated actions within a year leave a gap between attacks', async ({ page }) => {
+    await openApp(page);
+    const go = (iso: string) =>
+      page.evaluate(
+        new Function(
+          'iso',
+          `return (async () => { ${store}
+        useAppStore.getState().setTime(Date.parse(iso),'year'); })()`,
+        ) as (date: string) => Promise<void>,
+        iso,
+      );
+    const marker = page.locator('[data-event-id="wd-Q5507369"]');
+    await go('1864-10-09');
+    await expect(marker).toHaveCount(1);
+    await go('1864-10-10');
+    await expect(marker).toHaveCount(0);
+    await go('1864-10-14');
+    await expect(marker).toHaveCount(1);
+  });
+
+  test('explores the Afghan front and optionally shows other battle sites', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openApp(page);
+    await page.getByTestId('layers-button').click();
+    const select = page.getByTestId('front-coverage');
+    await expect(select).toBeVisible();
+    await select.selectOption('afghanistan-2021');
+    const state = async () =>
+      page.evaluate(
+        new Function(`return (async()=>{ ${store}
+      const s=useAppStore.getState();
+      return [new Date(s.timeMs).toISOString().slice(0,10),s.showOffFrontBattles,s.flyRequest?.lon];
+    })()`) as () => Promise<[string, boolean, number]>,
+      );
+    await expect.poll(async () => (await state()).slice(0, 2)).toEqual(['2021-08-12', false]);
+    const other = page.getByTestId('setting-other-battles');
+    await other.locator('..').click();
+    await expect(other).toBeChecked();
+    await select.selectOption('korean-war');
+    await expect.poll(async () => (await state()).slice(0, 2)).toEqual(['1950-09-16', true]);
   });
 
   test('a war year: countries are filled with colour and the fronts are drawn', async ({

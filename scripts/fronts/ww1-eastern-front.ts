@@ -25,10 +25,17 @@ export const WW1_EASTERN_FRONT: TheatreSource = {
   politiesB:
     '^(russian empire|russian republic|russian soviet federative|ukraine|ukrainian|belarusian|estonia|latvia|lithuania)',
   sources: [
+    'https://en.wikipedia.org/wiki/Gorlice%E2%80%93Tarn%C3%B3w_offensive',
+    'https://hnkurs.visitmalopolska.pl/documents/20194/905569/umwm_SF_BOOK_PL.pdf/9c3362df-4619-432d-9842-7660cac7801b#page=43',
     'https://en.wikipedia.org/wiki/Eastern_Front_(World_War_I)',
     'https://en.wikipedia.org/wiki/Great_Retreat_(Russia)',
     'https://en.wikipedia.org/wiki/Brusilov_offensive',
     'https://en.wikipedia.org/wiki/Operation_Faustschlag',
+    'https://radom.wyborcza.pl/radom/56%2C48201%2C13115308%2CFotoplastykon_Magiczny_Radom__Wojsko_idzie___ZDJECIA_.html',
+    'https://prussia.online/Data/Book/th/the-central-powers-on-the-russian-front-1914-1918/Bilton%20D.%20The%20Central%20Powers%20on%20the%20Russian%20Front%2C%201914-1918%20%282014%29%2C%20OCR.pdf#page=192',
+    'https://paperspast.natlib.govt.nz/newspapers/SUNCH19141031.2.47',
+    'https://www.mo.gov.cz/assets/multimedia-a-knihovna/casopisy/a-report/ar2_2018.pdf#page=44',
+    'https://mzv.gov.cz/jnp/cz/zahranicni_vztahy/verejna_diplomacie/vyroci_2018/rok_1918/ceskoslovenske_legie_v_bitve_u_bachmace.html?force_format=mobile',
   ],
   places: `
 # --- Germany and Austria-Hungary (with the Russian occupations)
@@ -44,6 +51,7 @@ Gumbinnen | @54.59,22.2 | <..1914-08-20, 1914-09-12..1914-11-10, 1915-02-12..>
 Lyck | @53.83,22.36 | <..1914-08-20, 1914-09-11..1914-11-07, 1915-02-14..>
 Cracow | @50.06,19.94 | <..>
 Tarnów | @50.01,20.99 | <..1914-11-10, 1915-05-06..>
+Gorlice | @49.655,21.16 | <..1914-11-15, 1914-12-12..1914-12-27, 1915-05-02..>
 Rzeszów | @50.04,22.0 | <..1914-09-21, 1915-05-13..>
 Jaroslau | @50.02,22.68 | <..1914-09-21, 1915-05-15..>
 Sanok | @49.56,22.2 | <..1914-09-26, 1915-05-10..>
@@ -71,7 +79,9 @@ Suwałki | @54.1,22.93 | 1915-02-15..>
 Libau | @56.51,21.01 | 1915-05-07..>
 Kielce | @50.87,20.63 | 1915-05-12..>
 Przasnysz | @53.02,20.88 | 1915-07-14..>
-Radom | @51.4,21.15 | 1915-07-19..>
+# The October 1914 advance reached the Radom–Iwangorod road before
+# the long occupation of 1915. Bilton dates Russian re-entry to 28 October.
+Radom | @51.4,21.15 | 1914-10-05..1914-10-28, 1915-07-19..>
 Schaulen | @55.93,23.31 | 1915-07-21..>
 Lublin | @51.25,22.57 | 1915-07-30..>
 Cholm | @51.14,23.47 | 1915-08-01..>
@@ -115,6 +125,9 @@ Gomel | @52.43,31.0 | 1918-03-01..>
 Mogilew | @53.9,30.34 | 1918-03-01..>
 Winniza | @49.23,28.47 | 1918-03-03..>
 Tschernigow | @51.49,31.29 | 1918-03-12..>
+# The last Czechoslovak train departed around midnight on 13–14 March.
+# German troops entered the junction at 04:00 on 14 March.
+Bakhmach junction | @51.1828,32.8272 | 1918-03-14..>
 Odessa | @46.48,30.72 | 1918-03-13..>
 Nikolajew | @46.97,32.0 | 1918-03-17..>
 Poltawa | @49.59,34.55 | 1918-03-29..>

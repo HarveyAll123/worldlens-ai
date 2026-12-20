@@ -26,6 +26,8 @@ export interface ListEventsQuery {
   includeDemo: boolean;
   /** Wikidata battle layer (historical kind). Default: included. */
   includeBattles?: boolean;
+  /** Show battle markers for the map day even when browsing a broader period. */
+  frontDay?: boolean;
   limit: number;
 }
 

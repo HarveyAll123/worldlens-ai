@@ -4,7 +4,8 @@ import type { EventCategory, EventKind } from '@worldlens/shared';
 
 export const COLORS = {
   news: Cesium.Color.fromCssColorString('#f2f2f2'),
-  historical: Cesium.Color.fromCssColorString('#d4d4d4').withAlpha(0.85),
+  offFront: Cesium.Color.fromCssColorString('#ffc76f'),
+  historical: Cesium.Color.fromCssColorString('#e3e5e8'),
   disaster: Cesium.Color.fromCssColorString('#f2f2f2'),
   demoOutline: Cesium.Color.WHITE.withAlpha(0.6),
   outline: Cesium.Color.fromCssColorString('#08080a').withAlpha(0.85),

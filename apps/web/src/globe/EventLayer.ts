@@ -93,6 +93,7 @@ function truncate(s: string, n: number): string {
 export class EventLayer {
   private points = new Cesium.PointPrimitiveCollection();
   private events: EventSummary[] = [];
+  private offFront?: ReadonlySet<string>;
   private byId = new Map<string, EventSummary>();
   private positions = new Map<string, Cesium.Cartesian3>();
   private selectedId: string | null = null;
@@ -128,7 +129,8 @@ export class EventLayer {
     this.scene.primitives.remove(this.points);
   }
 
-  setEvents(events: EventSummary[]): void {
+  setEvents(events: EventSummary[], offFront?: ReadonlySet<string>): void {
+    this.offFront = offFront;
     this.events = [...events].sort((a, b) => b.importance - a.importance);
     this.byId = new Map(this.events.map((e) => [e.id, e]));
     this.positions = new Map(
@@ -210,7 +212,7 @@ export class EventLayer {
     );
     const next = new Map<string, Drawn>();
     for (const c of clusters) {
-      const signature = `${c.ids.join(',')}|${c.ids.includes(this.selectedId ?? '') ? this.selectedId : ''}`;
+      const signature = `${this.offFront?.has(c.representativeId) ?? false}|${c.ids.join(',')}|${c.ids.includes(this.selectedId ?? '') ? this.selectedId : ''}`;
       const existing = this.drawn.get(c.key);
       if (existing && existing.signature === signature) {
         next.set(c.key, existing);
@@ -228,12 +230,13 @@ export class EventLayer {
   private create(ids: string[], repId: string, signature: string): Drawn {
     const rep = this.byId.get(repId)!;
     const position = this.positions.get(repId)!;
+    const color = this.offFront?.has(repId) ? COLORS.offFront : eventColor(rep.kind, rep.category);
     if (ids.length === 1) {
       const selected = rep.id === this.selectedId;
       const point = this.points.add({
         position,
         pixelSize: selected ? 16 : 7 + rep.importance * 1.4,
-        color: selected ? COLORS.selected : eventColor(rep.kind, rep.category),
+        color: selected ? COLORS.selected : color,
         outlineColor: rep.isDemo ? COLORS.demoOutline : COLORS.outline,
         outlineWidth: rep.isDemo ? 2.5 : 1.5,
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
@@ -255,7 +258,7 @@ export class EventLayer {
       position,
       pixelSize: Math.min(34, 14 + Math.log2(ids.length) * 5),
       color: COLORS.cluster,
-      outlineColor: eventColor(rep.kind, rep.category),
+      outlineColor: color,
       outlineWidth: 3,
       disableDepthTestDistance: Number.POSITIVE_INFINITY,
       id,

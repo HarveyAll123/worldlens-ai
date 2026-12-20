@@ -1,3 +1,7 @@
+import { RECENT_ADDITIONS } from './recent-additions';
+import { PHNOM_PENH } from './cambodia-1975';
+import { EARLY_ADDITIONS } from './early-additions';
+import { MODERN_ADDITIONS } from './modern-additions';
 import { AMERICAN_CIVIL_WAR } from './american-civil-war';
 import { CHINESE_CIVIL_WAR } from './chinese-civil-war';
 import { CONTINUATION_WAR } from './continuation-war';
@@ -13,6 +17,11 @@ import { RUSSO_JAPANESE_WAR } from './russo-japanese-war';
 import { SINO_JAPANESE_WAR } from './sino-japanese-war';
 import { SPANISH_CIVIL_WAR } from './spanish-civil-war';
 import type { TheatreSource } from './types';
+import { AFGHANISTAN_1979 } from './afghanistan-1979';
+import { AFGHANISTAN_2001 } from './afghanistan-2001';
+import { AFGHANISTAN_2002 } from './afghanistan-2002';
+import { AFGHANISTAN_2021 } from './afghanistan-2021';
+import { AFGHANISTAN_INSURGENCY } from './afghanistan-insurgency';
 import { WW1_BALKANS } from './ww1-balkans';
 import { WW1_EASTERN_FRONT, WW1_ROMANIA } from './ww1-eastern-front';
 import { WW1_ITALIAN_FRONT } from './ww1-italian-front';
@@ -34,6 +43,10 @@ import { WW2_WESTERN_FRONT } from './ww2-western-front';
 
 /** Every theatre `pnpm data:fronts` builds, oldest war first. */
 export const THEATRES: TheatreSource[] = [
+  ...RECENT_ADDITIONS,
+  PHNOM_PENH,
+  ...EARLY_ADDITIONS,
+  ...MODERN_ADDITIONS,
   NAPOLEON_1812,
   MEXICAN_AMERICAN_WAR,
   AMERICAN_CIVIL_WAR,
@@ -70,6 +83,11 @@ export const THEATRES: TheatreSource[] = [
   CHINESE_CIVIL_WAR,
   KOREAN_WAR,
   VIETNAM_1972_75,
+  AFGHANISTAN_1979,
   IRAN_IRAQ_WAR,
   YUGOSLAV_WARS,
-];
+  AFGHANISTAN_2001,
+  AFGHANISTAN_2002,
+  AFGHANISTAN_INSURGENCY,
+  AFGHANISTAN_2021,
+].sort((a, b) => a.start.localeCompare(b.start));

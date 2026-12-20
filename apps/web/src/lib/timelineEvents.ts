@@ -1,4 +1,10 @@
-import { inPeriod, periodAt, type Resolution } from '@worldlens/shared';
+import {
+  battlesOnDay,
+  inPeriod,
+  isBattleMarker,
+  periodAt,
+  type Resolution,
+} from '@worldlens/shared';
 import type { EventsResponse } from './api';
 
 /**
@@ -15,6 +21,8 @@ export function eventsAt(
   mode: 'live' | 'historical',
   timeMs: number,
   resolution: Resolution,
+  frontDay = false,
+  battles = true,
 ): EventsResponse {
   let events = data.events;
   if (mode === 'live') {
@@ -22,7 +30,12 @@ export function eventsAt(
     if (!data.live) events = [];
   } else {
     const period = periodAt(timeMs, resolution);
-    events = events.filter((e) => inPeriod(e.time, period, resolution));
+    const battleDay = frontDay ? battlesOnDay(timeMs) : null;
+    events = events.filter((e) => {
+      if (!battles && e.id.startsWith('wd-')) return false;
+      if (battleDay && isBattleMarker(e.id)) return battleDay(e);
+      return inPeriod(e.time, period, resolution);
+    });
   }
   // Same object when nothing was dropped, so the globe does not rebuild its markers.
   if (events.length === data.events.length) return data;

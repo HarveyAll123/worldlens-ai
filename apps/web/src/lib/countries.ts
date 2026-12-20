@@ -2,6 +2,7 @@
  * Selecting dated countries (OpenHistoricalMap polities): from a click on the globe, or from
  * search. The OHM files load on first use.
  */
+import { countryNearBorder, type LiveDetail } from '../globe/liveBorders';
 import type { QueryClient } from '@tanstack/react-query';
 import { floorTo, parseIso, toIso, type Resolution } from '@worldlens/shared';
 import {
@@ -89,7 +90,13 @@ function beginOpen(): () => boolean {
  * sea). A click that waits for the borders data gives way to a later open, or to whatever the
  * user opened meanwhile.
  */
-export async function identifyCountry(qc: QueryClient, lon: number, lat: number): Promise<void> {
+export async function identifyCountry(
+  qc: QueryClient,
+  lon: number,
+  lat: number,
+  fine?: Map<number, number[]>,
+  live?: LiveDetail,
+): Promise<void> {
   const mayAct = beginOpen();
   const day = currentDay();
   const [index, coarse] = await Promise.all([
@@ -98,7 +105,12 @@ export async function identifyCountry(qc: QueryClient, lon: number, lat: number)
   ]);
   if (!mayAct()) return;
   const s = useAppStore.getState();
-  const p = polityAt(activeOn(index.polities, day), coarse.ways, lon, lat);
+  const active = activeOn(index.polities, day);
+  let p = polityAt(active, coarse.ways, lon, lat, fine);
+  if (p && live && s.mode === 'live') {
+    const name = countryNearBorder(live, lon, lat, p.name);
+    if (name !== p.name) p = active.find((q) => q.name === name) ?? p;
+  }
   if (!p) {
     if (s.selectedCountry) s.selectCountry(null);
     return;

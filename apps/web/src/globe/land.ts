@@ -3,9 +3,10 @@
  * sea and the great lakes (OpenHistoricalMap bounds a country by its waters, not its coast).
  *
  * Built by `pnpm data:land` (scripts/build-land.ts) from OpenStreetMap's coastline, in two
- * levels: the whole world coarsely, for map tiles seen from far away, and a grid of cells in
- * detail (about 150 m), each fetched when a tile inside it is first painted.
+ * levels for distant and regional views. At close zoom scripts/build-detail-land.py
+ * supplies the full coastline in smaller cells shared across all dates.
  */
+import type { DetailLand } from './detailLand';
 
 export interface LandRing {
   /** Flat [lon, lat, …]; the ring closes back to its first point. */
@@ -76,6 +77,7 @@ export class LandSource {
     readonly low: LandShape,
     private readonly index: LandCellIndex | null,
     private readonly fetchCell: (name: string) => Promise<LandJson>,
+    readonly detail?: DetailLand,
   ) {}
 
   /** Whether tiles of this level are painted from the detailed cells. */
@@ -100,6 +102,15 @@ export class LandSource {
     const i = this.index;
     if (!i || level < i.level) return this.low;
     const cell = this.cellAt(west, south)!;
+    const base = this.medium(cell, i);
+    // A small island can occupy a cell classified as open sea in the
+    // simplified data. Only the close-up index may cull close-up tiles.
+    if (this.detail && level >= this.detail.index.sublevel && this.detail.index.level === i.level)
+      return this.detail.forTile(cell, west, south, base);
+    return base;
+  }
+
+  private medium(cell: { key: number }, i: LandCellIndex): TileLand | Promise<TileLand> {
     const known = this.cells.get(cell.key);
     if (known) return known;
     const kind = i.kinds[cell.key];

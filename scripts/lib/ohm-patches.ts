@@ -18,6 +18,12 @@
  */
 import type { LandTest } from '../../packages/shared/src/fronts';
 import { ringFrom, stitchOrder, unwrapRing } from '../../packages/shared/src/rings';
+import { patchRomania } from './ohm-romania';
+import { patchBelgium } from './ohm-belgium';
+import { patch1919, patchDaugavpils } from './ohm-1919';
+import { patchFalklands } from './ohm-falklands';
+import { reconcileAlps, reconcileBengal, reconcileVersions } from './ohm-versions';
+import { patchSuccessions } from './ohm-successions';
 
 export type Box = [west: number, south: number, east: number, north: number];
 
@@ -26,7 +32,7 @@ export type PolityRow = [
   start: string,
   end: string | null,
   wikidata: string | null,
-  label: [number, number],
+  label: [number, number, number?],
   bbox: [number, number, number, number],
   waysDelta: number[],
   tier?: 2 | 3,
@@ -59,6 +65,115 @@ const DATE_FIXES: Array<{
   set: { start?: string; end?: string | null };
   why: string;
 }> = [
+  // https://tile.loc.gov/storage-services/service/ll/lltreaties/lltreaties-ustbv012/lltreaties-ustbv012.pdf#page=69
+  {
+    name: 'Red River Colony',
+    start: '1819-01-29',
+    set: { start: '1819-01-30' },
+    why: 'The Convention of 1818 was ratified on 30 January. Do not overlap the two outlines.',
+  },
+  // https://sis.gov.eg/en/egyptians-abroad-portal/our-egyptian-identity/egypt-s-modern-history/
+  // The regional outlines do not resolve the later transfer of Taba.
+  {
+    name: 'Egypt',
+    start: '1971-09-11',
+    set: { end: '1982-04-25' },
+    why: 'End the Suez Canal boundary when the Sinai transfer took effect.',
+  },
+  {
+    name: 'Egypt',
+    start: '1982-04-26',
+    set: { start: '1982-04-25' },
+    why: 'Start the Sinai outline on the same day the Israeli outline changes.',
+  },
+  // Use the transfers of administration at New Orleans for the whole
+  // Louisiana outline. Upper Louisiana changed hands locally in March 1804.
+  // https://guides.loc.gov/louisiana-purchase-legislative-timeline/1803-1804
+  // https://www.loc.gov/static/collections/louisiana-european-explorations-and-the-louisiana-purchase/images/lapurchase.pdf#page=67
+  {
+    name: 'Viceroyalty of New Spain',
+    start: '1795',
+    set: { end: '1803-11-30' },
+    why: 'Spain administered Louisiana until the handover at New Orleans.',
+  },
+  {
+    name: 'Viceroyalty of New Spain',
+    start: '1803-11-03',
+    set: { start: '1803-11-30' },
+    why: 'Start the smaller Spanish outline at the same handover.',
+  },
+  {
+    name: 'French Louisiana',
+    start: '1800-10-01',
+    set: { start: '1803-11-30', end: '1803-12-20' },
+    why: 'Use the period of French administration at New Orleans.',
+  },
+  {
+    name: 'United States',
+    start: '1783-09-03',
+    set: { end: '1803-12-20' },
+    why: 'Retain the previous outline until the formal transfer at New Orleans.',
+  },
+  {
+    name: 'United States',
+    start: '1803-04-30',
+    set: { start: '1803-12-20' },
+    why: 'The April treaty preceded the December transfer of control.',
+  },
+  // These two Spanish outlines differ only in Florida. Use the same treaty
+  // date as the adjoining US outline. The local ceremonies followed in July.
+  // https://www.loc.gov/exhibits/exploring-the-early-americas/competition-for-empire.html
+  // https://npgallery.nps.gov/NRHP/GetAsset/NHLS/66000264_text#page=3
+  {
+    name: 'Viceroyalty of New Spain',
+    start: '1813-04-12',
+    set: { end: '1821-02-22' },
+    why: 'Keep Florida in the Spanish outline until the Adams–Onís Treaty took effect.',
+  },
+  {
+    name: 'Viceroyalty of New Spain',
+    start: '1819-02-22',
+    set: { start: '1821-02-22' },
+    why: 'The 1819 signing preceded the 1821 exchange of ratifications.',
+  },
+  // https://www.lrs.lt/sip/portal.show?p_k=1&p_r=35534
+  {
+    name: 'Lithuania',
+    start: '1939-10-28',
+    set: { end: '1940-07-21' },
+    why: 'Use the occupation administration from the proclamation of the Lithuanian SSR.',
+  },
+  {
+    name: 'Lithuanian SSR',
+    start: '1940-07-21',
+    set: { end: '1940-08-03' },
+    why: 'The Soviet outline expands on 3 August.',
+  },
+  // https://memory.nhcp.gov.ph/wp-content/uploads/2024/09/9-no-1-2-Historical-Bulletin-March-June-1965.pdf#page=45
+  {
+    name: 'Commonwealth of the Philippines',
+    start: '1935-11-15',
+    set: { end: '1942-01-23' },
+    why: 'Switch the administrative overlay at the creation of the Executive Commission. The Pacific theatre dates local control.',
+  },
+  {
+    name: 'Philippine Executive Commission',
+    start: '1942-01-03',
+    set: { start: '1942-01-23' },
+    why: 'The appointment of the Executive Commission followed the fall of Manila.',
+  },
+  {
+    name: 'Egyptian administration of Gaza',
+    start: '1957-03',
+    set: { end: '1967-06-06' },
+    why: 'Keep the end of Egyptian administration on 6 June. The gap rule had extended it to the end of the war. https://www.gov.il/blobfolder/generalpage/downloads_eng1/en/eng_turkel_eng_a.pdf#page=27',
+  },
+  {
+    name: 'Kingdom of Hungary',
+    start: '1941-12-14',
+    set: { end: '1945-02-01' },
+    why: 'Use the next Hungarian outline from its start. Northern Transylvania was under Soviet military administration before the return of the Romanian administration in March.',
+  },
   {
     name: 'Reichskommissariat Ostland',
     start: '1941',
@@ -146,10 +261,10 @@ const ADDITIONS: Array<{
   },
   {
     name: 'Kingdom of Romania',
-    start: '1944-04-01',
+    start: '1944-08-26',
     end: '1945-03-09',
     like: { name: 'Kingdom of Romania', start: '1940-09-07' },
-    why: 'OHM has no Romania between April 1944 and March 1945; drawn as it was before it retook Bessarabia in 1941 (the Red Army had reached the Prut).',
+    why: 'The 1940 outline applies again after the Soviet capture of Izmail on 26 August, until March 1945.',
   },
   {
     name: 'Khedivate of Egypt',
@@ -235,6 +350,108 @@ const CARRIED: Array<{
   clip?: Box;
   why: string;
 }> = [
+  // Backgrounds for gaps during reconstructed campaigns. Dated countries and
+  // enclaves paint over them. These shapes never add a sovereign border or label.
+  {
+    name: 'Colony of the Straits Settlement',
+    like: { name: 'Colony of the Straits Settlement', start: '1942-01-15' },
+    start: '1942-02-15',
+    end: '1945-09-12',
+    clip: [96, -13, 106, -10],
+    why: 'The fall of Singapore removes both Indian Ocean island groups from OHM. The Pacific campaign supplies the separate change of control on Christmas Island.',
+  },
+  {
+    name: 'France',
+    like: { name: 'France', start: '1944-08-25' },
+    start: '1943-09-08',
+    end: '1944-08-25',
+    clip: [6, 43, 8, 46],
+    why: 'Carry the French Alps, including the narrow Authion salient, across the gap after the end of Italian occupation.',
+  },
+  // https://home.army.mil/wood/5717/7187/4962/Occupation_of_Germany_After_WWII.pdf#page=51
+  // https://stellenmarkt.saarbruecken.de/kultur/stadtarchiv/schaufenster_stadtgeschichte/schnipsel_und_schnappschuesse/der_21_maerz_1945_in_saarbruecken
+  {
+    name: 'American occupation zone in Germany',
+    like: { name: 'Saar Protectorate', start: '1946-08-01' },
+    start: '1945-05-08',
+    end: '1945-07-10',
+    why: 'American forces held the Saar after the German surrender until the transfer to France.',
+  },
+  {
+    name: 'French occupation zone in Germany',
+    like: { name: 'Saar Protectorate', start: '1946-08-01' },
+    start: '1945-07-10',
+    end: '1946-08-01',
+    why: 'French military administration began on 10 July 1945. Use the same outline until the first separate Saar entry.',
+  },
+  // The US Army histories and Berlin State Monument Office sources are linked in BORDER_AUDIT.md.
+  {
+    name: 'Soviet occupation zone in Germany',
+    like: { name: 'West Germany', start: '1949-05-23' },
+    start: '1945-05-08',
+    end: '1945-07-01',
+    clip: [13, 52.25, 13.8, 52.75],
+    why: 'The later western sectors of Berlin were under Soviet control before the arrival of the Western Allies.',
+  },
+  {
+    name: 'British occupation zone in Germany',
+    like: { name: 'American occupation zone in Germany', start: '1945-08-01' },
+    start: '1945-05-08',
+    end: '1945-05-24',
+    clip: [8, 53, 9.1, 54],
+    why: 'The Bremen enclave was initially taken by British forces.',
+  },
+  {
+    name: 'American occupation zone in Germany',
+    like: { name: 'American occupation zone in Germany', start: '1945-08-01' },
+    start: '1945-05-08',
+    end: '1945-05-24',
+    clip: [7, 47, 14, 52],
+    why: 'Use the later southern US zone as a provisional background before the occupation boundaries were finalised, excluding Bremen.',
+  },
+  {
+    name: 'American occupation zone in Germany',
+    like: { name: 'American occupation zone in Germany', start: '1945-08-01' },
+    start: '1945-05-24',
+    end: '1945-08-01',
+    why: 'Include the Bremen enclave from its transfer to American forces. OHM begins this zone only in August.',
+  },
+  {
+    name: 'Piedmont',
+    like: { name: 'Kingdom of Sardinia', start: '1817-11-08' },
+    start: '1800-04-05',
+    end: '1800-06-16',
+    clip: [5, 43.3, 10.2, 46.6],
+    why: 'Marengo campaign. The missing mainland uses the later Sardinian outline, excluding the island.',
+  },
+  {
+    name: 'Austrian Empire',
+    like: { name: 'Austrian Empire', start: '1805-12-26' },
+    start: '1804-08-11',
+    end: '1805-12-26',
+    why: 'From the proclamation of the empire, fill gaps outside the Holy Roman Empire including Pressburg using the next outline.',
+  },
+  {
+    name: 'Zulu Kingdom',
+    like: { name: 'Colony of Natal', start: '1897' },
+    start: '1879-01-11',
+    end: '1879-07-05',
+    why: 'Approximate unmapped Zululand during the campaign from the later joined outline, beneath contemporary Natal and the Transvaal.',
+  },
+  {
+    name: 'Gaza Strip',
+    like: { name: 'All-Palestine Government', start: '1948-09-22' },
+    start: '1948-05-15',
+    end: '1948-09-22',
+    why: 'Carry the strip back over the gap after the end of the Mandate.',
+  },
+  {
+    name: 'Gaza Strip',
+    like: { name: 'Egyptian administration of Gaza', start: '1957-03' },
+    start: '1967-06-06',
+    end: '1967-06-10',
+    why: 'Keep the strip beneath the moving front between the Egyptian administration and the next mapped occupation.',
+  },
   {
     name: 'Denmark',
     like: { name: 'Denmark', start: '1932-01-30' },
@@ -341,6 +558,63 @@ const CARRIED: Array<{
     clip: [70, 28.8, 80.5, 37],
     why: 'The annexed Punjab, which OHM adds to British India only in 1858.',
   },
+  // German campaigns. Only carry later local shapes where the contemporary
+  // states leave a gap. No new sovereign borders or labels are drawn.
+  {
+    name: 'Grand Duchy of Würzburg',
+    like: { name: 'Kingdom of Bavaria', start: '1816-05-01' },
+    start: '1806-10-08',
+    end: '1806-11-17',
+    clip: [9.45, 49.45, 10.73, 50.55],
+    why: 'Approximate the Würzburg area from the later Bavarian outline. The duchy joined the Rhine Confederation in September 1806.',
+  },
+  {
+    name: 'Saxe-Coburg-Saalfeld',
+    like: { name: 'Saxe-Coburg and Gotha', start: '1826-11-12' },
+    start: '1806-10-08',
+    end: '1806-11-17',
+    clip: [10.64, 50.1, 11.3, 50.51],
+    why: 'Use only the Coburg portion, excluding Gotha and the distant western possessions.',
+  },
+  {
+    name: 'Saxe-Coburg-Saalfeld',
+    like: { name: 'Saxe-Meiningen', start: '1826-11-12' },
+    start: '1806-10-08',
+    end: '1806-11-17',
+    clip: [11.19, 50.49, 11.75, 50.84],
+    why: 'The Saalfeld district passed from Saxe-Coburg-Saalfeld to Saxe-Meiningen in the 1826 partition.',
+  },
+  {
+    name: 'Saxe-Weimar',
+    like: { name: 'Saxe-Weimar-Eisenach', start: '1826-11-12' },
+    start: '1806-10-08',
+    end: '1806-11-17',
+    clip: [11, 50.75, 11.92, 51.18],
+    why: 'Approximate Weimar and Jena from the later duchy, omitting Eisenach and the western districts.',
+  },
+  {
+    name: 'Free and Hanseatic City of Lübeck',
+    like: { name: 'Free and Hanseatic City of Lübeck', start: '1815-06-09' },
+    start: '1806-10-08',
+    end: '1806-11-17',
+    clip: [10.47, 53.71, 11, 54.1],
+    why: 'Use the restored territory around Lübeck and Travemünde without the distant joint possessions with Hamburg.',
+  },
+  {
+    name: 'Grand Duchy of Frankfurt',
+    like: { name: 'Frankfur', start: '1815-07-09' },
+    start: '1813-04-01',
+    end: '1813-11-12',
+    why: 'Use the restored city outline for Frankfurt itself. OHM spells this row “Frankfur”.',
+  },
+  {
+    name: 'Grand Duchy of Frankfurt',
+    like: { name: 'Electorate of Hesse', start: '1815-06-09' },
+    start: '1813-04-01',
+    end: '1813-11-12',
+    clip: [8.68, 50.04, 10.18, 50.81],
+    why: 'Hanau and Fulda were departments of the Grand Duchy of Frankfurt. Approximate them from the later southern Hessian districts.',
+  },
 ];
 
 /** The label-point rule keeps a small country at most this long; the ground rule, AUTO_GAP_YEARS. */
@@ -401,8 +675,28 @@ export function patchPolities(
   rows: PolityRow[],
   coarse: number[][],
   isLand: LandTest,
+  caspian?: { old: number[]; replacement: number },
 ): PatchResult {
   const log: string[] = [];
+  if (caspian) {
+    let changed = 0;
+    for (const row of rows) {
+      const ways = waysOf(row);
+      if (!caspian.old.every((w) => ways.includes(w))) continue;
+      const newWays = ways
+        .filter((w) => !caspian.old.includes(w))
+        .concat(caspian.replacement)
+        .sort((a, b) => a - b);
+      row[6] = newWays.map((w, i) => w - (newWays[i - 1] ?? 0));
+      changed++;
+    }
+    if (changed)
+      log.push(
+        'Aligned the northeastern Caspian shoreline in ' +
+          changed +
+          ' country outlines with the present land mask.',
+      );
+  }
   for (const drop of DROPS)
     for (let i = rows.length - 1; i >= 0; i--)
       if (drop.name.test(rows[i]![0])) {
@@ -444,6 +738,59 @@ export function patchPolities(
     rows.push([add.name, add.start, add.end, like[3], like[4], like[5], [...like[6]], like[7]]);
     log.push(`${add.name} added for ${add.start} to ${add.end}. ${add.why}`);
   }
+
+  patch1919(rows, coarse, settled, log);
+  patchDaugavpils(rows, coarse, settled, log);
+  patchRomania(rows, coarse, settled, log);
+  patchBelgium(rows, coarse, settled, log);
+  reconcileAlps(rows, coarse, log);
+  reconcileBengal(rows, coarse, log);
+  patchFalklands(rows, coarse, settled, log);
+  reconcileVersions(rows, coarse, settled, log);
+  // Compare the effective territories after removing projected claim sectors.
+  patchSuccessions(rows, settled, log);
+
+  // Do not let a gap at a single point prolong a regime over its successors.
+  // https://history.state.gov/milestones/1937-1945/potsdam-conf
+  const finalReich = rows
+    .filter((row) => row[0] === 'German Reich' && row[1] >= '1944-07-27' && row[1] < '1945-05-08')
+    .sort((a, b) => b[1].localeCompare(a[1]))[0];
+  if (finalReich) {
+    settled.add(finalReich);
+    if (finalReich[2] !== '1945-05-08') {
+      finalReich[2] = '1945-05-08';
+      log.push(
+        'End the German Reich at surrender on 8 May 1945. Gaps in occupation coverage are carried separately.',
+      );
+    }
+  }
+
+  // Bounding boxes are also used to pick a country and exclude overlapping
+  // label candidates. Rounding to 0.1° cropped thousands of outlines, including
+  // all of Vatican City. Derive the extents again after any change of ways.
+  let corrected = 0;
+  for (const row of rows) {
+    const box: Box = [180, 90, -180, -90];
+    for (const id of waysOf(row)) {
+      const line = coarse[id]!;
+      for (let i = 0; i < line.length; i += 2) {
+        box[0] = Math.min(box[0], line[i]!);
+        box[1] = Math.min(box[1], line[i + 1]!);
+        box[2] = Math.max(box[2], line[i]!);
+        box[3] = Math.max(box[3], line[i + 1]!);
+      }
+    }
+    if (box[0] <= box[2] && box.some((v, i) => row[5][i] !== v)) {
+      row[5] = box;
+      corrected++;
+    }
+  }
+  if (corrected)
+    log.push(
+      'Updated the geographic bounds of ' +
+        corrected +
+        ' outlines from the full precision endpoints.',
+    );
 
   // Shapes, and the land cells each covers.
   const ringsOf = new Map<PolityRow, number[][]>();
@@ -529,7 +876,7 @@ export function patchPolities(
     if (within(row[4][0], row[4][1])) continue;
     const twin = rows.find((r) => r[0] === row[0] && !wide(r) && within(r[4][0], r[4][1]));
     let at: [number, number];
-    if (twin) at = twin[4];
+    if (twin) at = [twin[4][0], twin[4][1]];
     else {
       const area = (ring: number[]) => {
         let a = 0;
@@ -573,6 +920,9 @@ export function patchPolities(
         const [lon, lat] = row[4];
         if (!covers(row, lon, lat)) continue;
         if (rows.some((q) => q !== row && activeOn(q, end) && covers(q, lon, lat))) continue;
+        // Use the whole-territory test below for countries large enough to
+        // sample. An uncovered label alone does not justify retaining them.
+        if (cellsOf(row).length > 1) continue;
         const next = rows
           .filter(
             (q) =>
@@ -674,7 +1024,11 @@ export function patchPolities(
         s = Math.min(s, lat);
         n = Math.max(n, lat);
       }
-      const pad = GRID * 0.75;
+      // Keep the whole edge cell and its immediate neighbour. Thin salients
+      // and coastal strips can fall between adjacent sample centres (notably
+      // Daugavpils in 1918 and Uzhhorod in 1945). The actual outline still
+      // bounds the paint and every mapped country takes priority.
+      const pad = GRID * 1.5;
       const clip: Box = [w - pad, s - pad, e + pad, n + pad];
       const key = `${next[0]}|${next[1]}|${row[2]}|${clip.join(',')}`;
       if (seen.has(key)) continue;

@@ -1,7 +1,7 @@
 import type { TheatreSource } from './types';
 
 /**
- * South Vietnam from the Easter Offensive to the fall of Saigon, 30 March 1972 – 30 April
+ * South Vietnam from the Easter Offensive through the Mekong Delta, 30 March 1972 – 1 May
  * 1975: what North Vietnam's army took in 1972 and kept under the Paris accords, and the
  * collapse of March and April 1975. Side A is North Vietnam and the Provisional Revolutionary
  * Government. Guerrilla-held countryside in the south is not shown: only the ground the
@@ -15,18 +15,22 @@ export const VIETNAM_1972_75: TheatreSource = {
   sideA: 'North Vietnam and the Provisional Revolutionary Government',
   sideB: 'South Vietnam',
   start: '1972-03-30',
-  end: '1975-04-30',
+  end: '1975-05-01',
   horizonDays: 14,
   maxEdgeKm: 480,
   colorA: 'north-vietnam',
   colorB: 'south-vietnam',
-  politiesA: '^$',
+  // On 30 April the base map switches to the provisional government, a day before Ca Mau fell.
+  politiesA: '^provisional revolutionary government of the republic of south vietnam$',
   politiesB: '^(south vietnam|republic of vietnam)',
   sources: [
+    'https://history.army.mil/portals/143/Images/Publications/catalog/90-29-1.pdf#page=99',
     'https://en.wikipedia.org/wiki/Easter_Offensive',
     'https://en.wikipedia.org/wiki/1975_spring_offensive',
     'https://en.wikipedia.org/wiki/Battle_of_Ban_Me_Thuot',
     'https://en.wikipedia.org/wiki/Fall_of_Saigon',
+    'https://en.nhandan.vn/april-30-1975-ho-chi-minh-campaign-marked-complete-victory-post147400.html',
+    'https://en.nhandan.vn/may-1-1975-liberation-of-the-remaining-provinces-in-the-mekong-delta-post147409.html',
   ],
   places: `
 # --- North Vietnam and the border
@@ -58,14 +62,18 @@ Phan Rang | @11.57,108.99 | 1975-04-16..>
 Phan Thiet | @10.93,108.1 | 1975-04-19..>
 Xuan Loc | @10.93,107.24 | 1975-04-21..>
 Tay Ninh | @11.31,106.1 | 1975-04-29..>
-# --- Held to the last day
-Bien Hoa | @10.95,106.82 | -
-Saigon | @10.78,106.7 | -
-Vung Tau | @10.35,107.08 | -
-My Tho | @10.36,106.36 | -
-Can Tho | @10.03,105.78 | -
-Rach Gia | @10.01,105.08 | -
-Ca Mau | @9.18,105.15 | -
+# --- Saigon and the Mekong Delta
+Bien Hoa | @10.95,106.82 | 1975-04-30..>
+Saigon | @10.78,106.7 | 1975-04-30..>
+Vung Tau | @10.35,107.08 | 1975-04-30..>
+# The 1974 attacks on the Tri Phap base area, followed by a renewed attack
+# on 26 April against the South Vietnamese Regional Force base in the village.
+~Tri Phap base area | @10.551,105.939 | 1974-02-12..1974-03-25, 1974-04-26..1974-04-27, 1975-04-30..>
+~Tri Phap eastern approach | @10.533,105.981 | 1975-04-30..>
+My Tho | @10.36,106.36 | 1975-04-30..>
+Can Tho | @10.03,105.78 | 1975-04-30..>
+Rach Gia | @10.01,105.08 | 1975-04-30..>
+Ca Mau | @9.18,105.15 | 1975-05-01..>
 `,
 };
 

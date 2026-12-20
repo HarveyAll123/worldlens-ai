@@ -361,15 +361,21 @@ export class PlaceLabelLayer {
       ctx.globalAlpha = s.alpha;
       const dot = PLACE_STYLE[kind].dot;
       if (dot === 'capital') {
-        // A capital is a ring, a city a dot — small and white, unlike event markers.
+        // A solid centre keeps the front from showing through a capital.
         ctx.beginPath();
         ctx.arc(x, y, 3.2 * dpr, 0, TAU);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
         ctx.lineWidth = 3.6 * dpr;
         ctx.strokeStyle = EDGE;
         ctx.stroke();
         ctx.lineWidth = 1.6 * dpr;
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, 1.5 * dpr, 0, TAU);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
       } else if (dot === 'city') {
         ctx.beginPath();
         ctx.arc(x, y, 3.2 * dpr, 0, TAU);

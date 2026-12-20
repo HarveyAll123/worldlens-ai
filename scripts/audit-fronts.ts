@@ -30,7 +30,9 @@ import {
   type FrontTheatre,
 } from '../packages/shared/src/fronts';
 import type { LonLat } from '../packages/shared/src/geo';
-import { ringFrom, stitchOrder, unwrapRing } from '../packages/shared/src/rings';
+import { insideRings } from '../packages/shared/src/rings';
+import { activeOn, parseOhmIndex } from '../apps/web/src/globe/ohm';
+import { territoryScene, warZone } from '../apps/web/src/globe/territory';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OHM = path.resolve(here, '../apps/web/public/data/ohm');
@@ -41,38 +43,10 @@ const DAYS = Number(process.env.DAYS ?? 36);
 const EVERY_DAYS = Number(process.env.EVERY_DAYS ?? 7);
 const LIST = Number(process.env.LIST ?? 12);
 
-type Row = [string, string, string | null, string | null, unknown, number[], number[], number?];
-const index = JSON.parse(await readFile(path.join(OHM, 'polities.json'), 'utf8')) as {
-  polities: Row[];
-  carried?: Row[];
-};
-const coarse = (
-  JSON.parse(await readFile(path.join(OHM, 'ways-coarse.json'), 'utf8')) as { ways: number[][] }
-).ways;
-const rows = [...index.polities, ...(index.carried ?? [])];
-const ringsOf = new Map<Row, number[][]>();
-function rings(row: Row): number[][] {
-  let r = ringsOf.get(row);
-  if (!r) {
-    let acc = 0;
-    const lines = row[6].map((d) => coarse[(acc += d)]);
-    r = stitchOrder(lines)
-      .map((steps) => ringFrom(steps, (i) => lines[i]!))
-      .filter((ring) => ring.length >= 8)
-      .map(unwrapRing)
-      .filter((x): x is number[] => !!x);
-    ringsOf.set(row, r);
-  }
-  return r;
-}
-const inRings = (list: number[][], x: number, y: number) => {
-  let hit = false;
-  for (const r of list)
-    for (let k = 0; k + 3 < r.length; k += 2) {
-      const [x1, y1, x2, y2] = [r[k]!, r[k + 1]!, r[k + 2]!, r[k + 3]!];
-      if (y1 > y !== y2 > y && x < x1 + ((y - y1) * (x2 - x1)) / (y2 - y1)) hit = !hit;
-    }
-  return hit;
+const index = parseOhmIndex(JSON.parse(await readFile(path.join(OHM, 'polities.json'), 'utf8')));
+const coarse = JSON.parse(await readFile(path.join(OHM, 'ways-coarse.json'), 'utf8')) as {
+  ways: number[][];
+  classes: string;
 };
 const inPoly = (poly: LonLat[], x: number, y: number) => {
   let hit = false;
@@ -84,17 +58,34 @@ const inPoly = (poly: LonLat[], x: number, y: number) => {
   return hit;
 };
 const iso = (day: number) => new Date(dayToMs(day)).toISOString().slice(0, 10);
-const km = (lon1: number, lat1: number, lon2: number, lat2: number) =>
-  Math.hypot((lon1 - lon2) * Math.cos((lat1 * Math.PI) / 180), lat1 - lat2) * 111.2;
+const km = (lon1: number, lat1: number, lon2: number, lat2: number) => {
+  const d = Math.abs(lon1 - lon2);
+  return Math.hypot(Math.min(d, 360 - d) * Math.cos((lat1 * Math.PI) / 180), lat1 - lat2) * 111.2;
+};
 
 function unsupported(t: FrontTheatre): string[] {
-  const reA = new RegExp(t.politiesA, 'i');
-  const reB = new RegExp(t.politiesB, 'i');
   const lons = t.places.map((p) => p.lon);
   const lats = t.places.map((p) => p.lat);
-  const [w, e] = [Math.min(...lons) - 2, Math.max(...lons) + 2];
+  let w = Math.min(...lons) - 2;
+  let e = Math.max(...lons) + 2;
   const s = Math.min(...lats) - 1.5;
-  if (e - w > 200) return []; // a theatre across the antimeridian: not gridded here
+  // Pacific polygons continue past 180°. Use their unwrapped extent for the grid,
+  // then wrap sample points for comparison with the land mask and country rings.
+  const crosses = e - w > 200;
+  if (crosses) {
+    const { a, b } = controlAreas(t, t.start, isLand);
+    const xs = [...a, ...b].flat().map(([lon]) => lon);
+    w = Math.min(...xs) - 2;
+    e = Math.max(...xs) + 2;
+  }
+  // A cell's nearest source is independent of the date. A warning requires
+  // the nearest source to be on the opposite side, so most cells never need
+  // a second distance scan. A null entry is water.
+  const sites = t.places.filter((p) => !p.neutral);
+  const closest = new Map<
+    number,
+    { site: FrontTheatre['places'][number]; distance: number } | null
+  >();
   const hits = new Map<string, { n: number; at: string; far: number; from: string; to: string }>();
   const cellKm2 = (lat: number) => (STEP_DEG * 111.2) ** 2 * Math.cos((lat * Math.PI) / 180);
   // Often: a salient may last a month.
@@ -103,16 +94,28 @@ function unsupported(t: FrontTheatre): string[] {
     const day = t.start + ((t.end - t.start) * (i + 0.5)) / (steps + 1);
     const date = iso(day);
     const { a, b } = controlAreas(t, day, isLand);
-    const active = rows.filter((r) => r[1] <= date && (!r[2] || r[2] > date));
-    const ownA = active.filter((r) => reA.test(r[0]));
-    const ownB = active.filter((r) => reB.test(r[0]));
-    for (const [held, own, side, isA] of [
-      [a, ownB, t.sideA, true],
-      [b, ownA, t.sideB, false],
+    const zone = warZone(t, { a, b });
+    if (!zone) continue;
+    // Match the globe's order, clipped backgrounds and neutral exclusions.
+    // A hidden claim below an enclave cannot produce a visible advance.
+    const scene = territoryScene({
+      active: activeOn(index.polities, date),
+      carried: activeOn(index.carried, date),
+      coarse: coarse.ways,
+      classes: coarse.classes,
+      zones: [zone],
+      baseKey: date,
+      zonesKey: t.id,
+      land: null,
+    });
+    const { paintA, paintB } = scene.zones[0]!;
+    for (const [held, own, side, isA, color] of [
+      [a, paintA, t.sideA, true, zone.colorA],
+      [b, paintB, t.sideB, false, zone.colorB],
     ] as const) {
       if (!held.length || !own.length) continue;
-      const holders = t.places.filter((p) => !p.neutral && heldByA(p, day) === isA);
-      const others = t.places.filter((p) => !p.neutral && heldByA(p, day) !== isA);
+      const holders = sites.filter((p) => heldByA(p, day) === isA);
+      if (!holders.length || holders.length === sites.length) continue;
       // Rows of the grid each polygon covers.
       const marked = new Set<number>();
       const cols = Math.ceil((e - w) / STEP_DEG);
@@ -132,9 +135,21 @@ function unsupported(t: FrontTheatre): string[] {
           }
       }
       for (const key of marked) {
-        const lon = w + (key % cols) * STEP_DEG;
+        const x = w + (key % cols) * STEP_DEG;
+        const lon = crosses ? ((x + 540) % 360) - 180 : x;
         const lat = s + Math.floor(key / cols) * STEP_DEG;
-        if (!isLand(lon, lat)) continue;
+        let source = closest.get(key);
+        if (source === undefined) {
+          source = null;
+          if (isLand(lon, lat)) {
+            for (const site of sites) {
+              const distance = km(lon, lat, site.lon, site.lat);
+              if (!source || distance < source.distance) source = { site, distance };
+            }
+          }
+          closest.set(key, source);
+        }
+        if (!source || heldByA(source.site, day) === isA) continue;
         let best = Infinity;
         let nearest = '';
         for (const p of holders) {
@@ -142,14 +157,22 @@ function unsupported(t: FrontTheatre): string[] {
           if (d < best) {
             best = d;
             nearest = p.name;
+            if (best <= SUPPORT_KM) break;
           }
         }
-        if (best <= SUPPORT_KM) continue;
-        // … and nearer to a place the other side holds: the evidence at hand says otherwise.
-        if (!others.some((p) => km(lon, lat, p.lon, p.lat) < best)) continue;
-        const where = own.find((r) => inRings(rings(r), lon, lat));
-        if (!where) continue;
-        const label = `${side.split(/[ ,(]/)[0]} ${Math.round(best / 50) * 50}+ km beyond ${unnamed({ name: nearest } as never) ? 'a line pin' : nearest} (in ${where[0]})`;
+        if (best <= SUPPORT_KM || source.distance >= best) continue;
+        const where = scene.polities.findLast((p) => {
+          const [west, south, east, north] = p.bbox;
+          if (
+            lat < south ||
+            lat > north ||
+            (east <= 180 && west >= -180 && (lon < west || lon > east))
+          )
+            return false;
+          return insideRings(p.rings, lon, lat);
+        });
+        if (!where || !own.includes(where) || where.color === color) continue;
+        const label = `${side.split(/[ ,(]/)[0]} ${Math.round(best / 50) * 50}+ km beyond ${unnamed({ name: nearest } as never) ? 'a line pin' : nearest} (in ${where.name})`;
         const v = hits.get(label) ?? { n: 0, at: '', far: 0, from: date, to: date };
         v.n += cellKm2(lat);
         if (best > v.far) {

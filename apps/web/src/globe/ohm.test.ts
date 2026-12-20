@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PLACES } from '@worldlens/shared/geo-data';
 import {
   activeOn,
   borderLines,
+  detailBounds,
   flagFor,
   flagForPolity,
   followCountry,
@@ -15,6 +17,7 @@ import {
   polityLabels,
   tilesInView,
   type OhmPolity,
+  type OhmWays,
   type Succession,
 } from './ohm';
 
@@ -72,6 +75,45 @@ describe('OpenHistoricalMap dated borders', () => {
     expect(landBorders([a, b])).toEqual([0, 1]); // without classes: shared ways only
   });
 
+  it('keeps the landward pieces of maritime limits and shared coastal rivers', () => {
+    const a = polity('A', '1900', null, [0, 1, 2]);
+    const b = polity('B', '1900', null, [0, 1]);
+    expect(landBorders([a, b], undefined, '011222', { 0: [3], 1: [4], 2: [5] })).toEqual([1, 3, 5]);
+    expect(landBorders([a], undefined, '011222', { 0: [3], 1: [4], 2: [5] })).toEqual([3, 4, 5]);
+  });
+
+  it('preserves a short branch at a junction and a neighbouring line with a distinct end', () => {
+    const a = polity('A', '1900', null, [0]);
+    const b = polity('B', '1900', null, [1, 2]);
+    const lines = [
+      [0, 0, 1, 0],
+      [0, 0, 0.85, 0, 1, 0.09],
+      [0.4, 0, 0.4, 0.004],
+    ];
+    expect(landBorders([a, b], lines, '222')).toEqual([0, 1, 2]);
+  });
+
+  it('picks either side of a date-line island, ignoring a stray open line', () => {
+    const island = polity('Island', '1900', null, [0, 1]);
+    island.bbox = [-179, -1, 179, 1];
+    const lines = [
+      [179, -1, -179, -1, -179, 1, 179, 1, 179, -1],
+      [5, -1, 5, 1],
+    ];
+    for (const x of [-179.5, 179.5]) expect(polityAt([island], lines, x, 0)).toBe(island);
+    expect(polityAt([island], lines, 0, 0)).toBeNull();
+  });
+
+  it('picks and draws a bend outside the simplified outline once the fine tile arrives', () => {
+    const country = polity('Coast', '1900', null, [0]);
+    country.bbox = [0, 0, 1, 1];
+    const coarse = [[0, 0, 1, 0, 1, 1, 0, 1, 0, 0]];
+    const fine = new Map([[0, [0, 0, 1, 0, 1.015, 0.5, 1, 1, 0, 1, 0, 0]]]);
+    expect(polityAt([country], coarse, 1.01, 0.5)).toBeNull();
+    expect(polityAt([country], coarse, 1.01, 0.5, fine)).toBe(country);
+    expect(borderLines([0], coarse, fine, '1.009,0.49,1.02,0.51')).toHaveLength(1);
+  });
+
   it('decodes delta-encoded way lists', () => {
     const idx = parseOhmIndex({
       retrieved: '2026-10-15',
@@ -123,6 +165,20 @@ describe('OpenHistoricalMap dated borders', () => {
     ]);
   });
 
+  it('reuses nearby views while keeping both sides of the date line in detail', () => {
+    const view = detailBounds('179.13,2.14,-179.27,3.26');
+    expect(view).toBe('179,2,-179.25,3.5');
+    expect(detailBounds('179.15,2.16,-179.28,3.28')).toBe(view);
+    const ways = [
+      [179.5, 2, 179.6, 3],
+      [-179.5, 2, -179.6, 3],
+      [0, 2, 0, 3],
+    ];
+    expect(borderLines([0, 1, 2], ways, new Map(), view)).toHaveLength(2);
+    expect(detailBounds(null)).toBeNull();
+    expect(detailBounds('-180,-90,180,90')).toBe('-180,-90,180,90');
+  });
+
   it('finds detail tiles in view, across the antimeridian too', () => {
     const idx = parseOhmIndex({
       retrieved: '',
@@ -133,6 +189,16 @@ describe('OpenHistoricalMap dated borders', () => {
     expect(tilesInView('5,45,25,55', idx).sort()).toEqual(['6_4']);
     expect(tilesInView('170,40,-170,50', idx).sort()).toEqual(['0_4', '11_4']);
     expect(tilesInView(null, idx)).toEqual([]);
+    expect(tilesInView('27,47,28,48', idx, { '7_4': [[27.5, 47, 32, 50]] }).sort()).toEqual([
+      '6_4',
+      '7_4',
+    ]);
+    expect(tilesInView('10,47,11,48', idx, { '7_4': [[27.5, 47, 32, 50]] })).toEqual(['6_4']);
+    expect(tilesInView('177,48,-178,49', idx, { '7_4': [[-179, 46, -173, 49]] }).sort()).toEqual([
+      '0_4',
+      '11_4',
+      '7_4',
+    ]);
   });
 
   it('labels the polities in view, largest first', () => {
@@ -219,6 +285,89 @@ describe('the bundled OpenHistoricalMap snapshot', () => {
   const file = path.resolve(__dirname, '../../public/data/ohm/polities.json');
   const index = parseOhmIndex(JSON.parse(readFileSync(file, 'utf8')));
   const names = (day: string) => new Set(activeOn(index.polities, day).map((p) => p.name));
+  it('hands the Sinai outline over without leaving a one-day gap', () => {
+    const data: OhmWays = JSON.parse(
+      readFileSync(path.resolve(__dirname, '../../public/data/ohm/ways-coarse.json'), 'utf8'),
+    );
+    expect(polityAt(activeOn(index.polities, '1982-04-25'), data.ways, 33.3, 30.6)?.name).toBe(
+      'Egypt',
+    );
+    for (const day of ['1819-01-29', '1819-01-30'])
+      expect(
+        activeOn(index.polities, day).filter((p) => p.name === 'Red River Colony'),
+      ).toHaveLength(1);
+  });
+  it('omits the Korean prewar division only while drawing the war front', () => {
+    const data: OhmWays = JSON.parse(
+      readFileSync(path.resolve(__dirname, '../../public/data/ohm/ways-coarse.json'), 'utf8'),
+    );
+    const line = (day: string, war: boolean) =>
+      landBorders(
+        activeOn(index.polities, day).filter((p) => /^(North|South) Korea$/.test(p.name)),
+        data.ways,
+        undefined,
+        undefined,
+        war,
+      );
+    expect(line('1950-09-16', false).length).toBeGreaterThan(0);
+    expect(line('1950-09-16', true)).toHaveLength(0);
+    expect(line('1953-07-27', false).length).toBeGreaterThan(10);
+  });
+
+  it.each([
+    ['1910-04-01', 'Russian Empire'],
+    ['1942-07-01', 'Soviet Union'],
+    ['1980-04-23', 'Soviet Union'],
+    ['2005-04-01', 'Kazakhstan'],
+    ['2026-01-01', 'Kazakhstan'],
+  ])('does not trace the former Caspian shore as an inland border on %s', (day, country) => {
+    const data = JSON.parse(
+      readFileSync(path.resolve(__dirname, '../../public/data/ohm/ways-coarse.json'), 'utf8'),
+    );
+    const active = activeOn(index.polities, day);
+    expect(polityAt(active, data.ways, 53.74, 45.45)?.name).toBe(country);
+    const ways = landBorders(active, data.ways, data.classes, data.borderParts);
+    expect(
+      borderLines(ways, data.ways, new Map(), '52.8,44.8,54.8,46.6')
+        .flatMap((l) =>
+          l.geometry.type === 'LineString' ? l.geometry.coordinates : l.geometry.coordinates.flat(),
+        )
+        .filter(([x, y]) => x! > 52.8 && x! < 54.8 && y! > 44.8 && y! < 46.6),
+    ).toEqual([]);
+  });
+
+  it('does not draw two governments on an identical perimeter on the same day', () => {
+    const groups = new Map<string, OhmPolity[]>();
+    const day = (s: string) => (s + '-01-01').slice(0, 10);
+    const overlaps: string[] = [];
+    for (const p of index.polities) {
+      const key = p.ways.join(',');
+      const earlier = groups.get(key) ?? [];
+      for (const prev of earlier)
+        if (!prev.end || day(prev.end) > day(p.start))
+          overlaps.push(prev.name + ' / ' + p.name + ' ' + p.start);
+      earlier.push(p);
+      groups.set(key, earlier);
+    }
+    expect(overlaps).toEqual([]);
+  });
+
+  it.each([
+    ['1934-02-16', 'Dominion of Newfoundland', 'Commission Government of Newfoundland'],
+    ['1942-01-23', 'Commonwealth of the Philippines', 'Philippine Executive Commission'],
+    ['1946-05-25', 'Emirate of Transjordan', 'Transjordan'],
+    ['1957-03-06', 'Colony of Ashanti', 'Ghana'],
+    ['1960-06-26', 'Colony of Madagascar', 'Malagasy Republic'],
+    ['1971-08-15', 'Protectorate of Bahrain', 'Bahrain'],
+    ['1971-09-03', 'Protectorate of Qatar', 'Qatar'],
+    ['1973-07-17', 'Kingdom of Afghanistan', 'Republic of Afghanistan'],
+  ])('changes administrations on %s from %s to %s', (day, before, after) => {
+    const prev = names(new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10));
+    expect(prev.has(before)).toBe(true);
+    expect(prev.has(after)).toBe(false);
+    expect(names(day).has(before)).toBe(false);
+    expect(names(day).has(after)).toBe(true);
+  });
 
   it('changes on the exact day: the Anschluss, 13 March 1938', () => {
     expect(names('1938-03-12').has('Austria')).toBe(true);
@@ -268,6 +417,232 @@ describe('country names on the bundled snapshot', () => {
   const read = (f: string) => JSON.parse(readFileSync(path.join(dir, f), 'utf8'));
   const index = parseOhmIndex(read('polities.json'));
   const coarse = (read('ways-coarse.json') as { ways: number[][] }).ways;
+  it('uses the 1821 treaty date for both sides of the Florida transfer', () => {
+    const pensacola = (day: string) =>
+      activeOn(index.polities, day)
+        .filter((p) => polityAt([p], coarse, -87.22, 30.42))
+        .map((p) => p.name);
+    expect(pensacola('1819-02-22')).toEqual(['Viceroyalty of New Spain']);
+    expect(pensacola('1821-02-21')).toEqual(['Viceroyalty of New Spain']);
+    expect(pensacola('1821-02-22')).toEqual(['United States']);
+  });
+
+  it('uses the US and French occupations before the separate Saar outline', () => {
+    const saarbruecken = (day: string) =>
+      polityAt(activeOn([...index.carried, ...index.polities], day), coarse, 7, 49.23)?.name;
+    for (const day of ['1945-05-08', '1945-07-09'])
+      expect(saarbruecken(day)).toBe('American occupation zone in Germany');
+    for (const day of ['1945-07-10', '1946-07-31'])
+      expect(saarbruecken(day)).toBe('French occupation zone in Germany');
+    expect(saarbruecken('1946-08-01')).toBe('Saar Protectorate');
+  });
+
+  it('applies inland transfers to dated outlines and keeps disputed gaps unassigned', () => {
+    const who = (d: string, x: number, y: number) =>
+      polityAt(activeOn(index.polities, d), coarse, x, y)?.name;
+    expect(who('1810-07-01', 82.231, 28.853)).toBe('Nepal');
+    expect(who('1883-06-28', 96.96, 21.28)).toBe('Kingdom of Burma');
+    expect(who('1925-01-01', 6.991, 49.328)).toBe('Territory of the Saar Basin');
+    expect(who('1935-03-01', 6.991, 49.328)).toBe('German Reich');
+    expect(who('1947-09-14', 7.59, 44.09)).toBe('Italy');
+    expect(who('1947-09-15', 7.59, 44.09)).toBe('France');
+    expect(who('1949-09-11', 88.701, 26.223)).toBe('Cooch Behar');
+    expect(who('1949-09-12', 88.701, 26.223)).toBe('Dominion of India');
+    expect(who('1970-01-01', 118.868, 47.647)).toBe("Mongolian People's Republic");
+    expect(who('2026-01-01', 31.559, 52.477)).toBe('Russia');
+    expect(who('2026-01-01', 33.631, 21.985)).toBeUndefined();
+    expect(who('2026-01-01', 34.973, 4.634)).toBeUndefined();
+  });
+
+  it('assigns every reviewed inland addition throughout its active interval', () => {
+    const additions = read('polities.json').inland as Array<
+      [string, string, string | null, unknown, [number, number]]
+    >;
+    expect(additions.length).toBeGreaterThan(0);
+    for (const [name, start, end, , [x, y]] of additions) {
+      const dates = new Set([start]);
+      for (const p of index.polities) {
+        if (p.name !== name) continue;
+        for (const at of [p.start, p.end]) {
+          if (!at) continue;
+          const d = (at + '-01-01').slice(0, 10);
+          if (d > start && (!end || d < end)) dates.add(d);
+        }
+      }
+      for (const day of dates) {
+        const rows = activeOn(index.polities, day).filter((p) => p.name === name);
+        expect(polityAt(rows, coarse, x, y)?.name, day + ' ' + name).toBe(name);
+      }
+    }
+  });
+
+  it('uses the common Bengal rings on both sides, including the counter-enclaves', () => {
+    const ways = (day: string, name: string) =>
+      activeOn(index.polities, day).find((p) => p.name === name)?.ways ?? [];
+    const shared = ways('1950-01-26', 'India').filter(
+      (w) =>
+        ways('1950-01-26', 'Dominion of Pakistan').includes(w) &&
+        coarse[w]!.every((v, i) => (i % 2 ? v > 25 && v < 27 : v > 88 && v < 90)),
+    );
+    expect(shared.length).toBeGreaterThanOrEqual(193);
+    for (const d of ['1947-08-15', '1948-01-01', '1949-09-11', '1949-09-12', '1950-01-25']) {
+      const west = ways(d, 'Dominion of India').concat(ways(d, 'Cooch Behar'));
+      const east = ways(d, 'Dominion of Pakistan');
+      expect(
+        shared.filter((w) => !west.includes(w) || !east.includes(w)),
+        d,
+      ).toEqual([]);
+      expect(west.length, d).toBe(new Set(west).size);
+    }
+  });
+
+  it('keeps the Montzen and Beho sectors closed in both Belgian border resolutions', () => {
+    const detail = read('ways-6_4.json') as { ways: Record<string, number[]> };
+    const tile = new Map(Object.entries(detail.ways).map(([id, line]) => [Number(id), line]));
+    for (const fine of [undefined, tile]) {
+      const owners = (day: string, lon: number, lat: number) =>
+        activeOn(index.polities, day)
+          .filter((p) => polityAt([p], coarse, lon, lat, fine))
+          .map((p) => p.name);
+      // The Vennbahn separates German territory from the rest of Germany.
+      expect(owners('1939-10-26', 6.209, 50.563)).toEqual(['German Reich']);
+      expect(owners('1945-05-08', 6.2471, 50.59747)).toEqual([
+        'British occupation zone in Germany',
+      ]);
+      expect(owners('1940-05-17', 6.033, 50.628)).toEqual(['Belgium']);
+      expect(owners('1940-05-18', 6.033, 50.628)).toEqual(['German Reich']);
+      for (const [lon, lat] of [
+        [5.96, 50.7],
+        [5.998, 50.22],
+      ] as const) {
+        expect(owners('1940-05-31', lon, lat)).toEqual(['Belgium']);
+        for (const day of [
+          '1940-06-01',
+          '1940-06-25',
+          '1940-08-02',
+          '1940-08-07',
+          '1941-04-14',
+          '1941-07-31',
+          '1941-08-01',
+          '1944-09-10',
+        ])
+          expect(owners(day, lon, lat), day).toEqual(['German Reich']);
+        for (const day of ['1944-09-11', '1945-01-01', '1945-05-08', '2026-01-01'])
+          expect(owners(day, lon, lat), day).toEqual(['Belgium']);
+      }
+      expect(owners('1940-08-07', 5.995, 50.77)).toEqual(['Kingdom of the Netherlands']);
+      expect(owners('1940-08-01', 6.13, 49.611)).toEqual(['Luxembourg']);
+      expect(owners('1940-08-02', 6.13, 49.611)).toEqual(['German Reich']);
+      expect(owners('1944-09-10', 6.13, 49.611)).toEqual(['Luxembourg']);
+    }
+  });
+
+  it('keeps the left bank south of Daugavpils in Latvia across the partition of Poland', () => {
+    const owners = (day: string, lon: number, lat: number) =>
+      activeOn(index.polities, day)
+        .filter((p) => polityAt([p], coarse, lon, lat))
+        .map((p) => p.name);
+    // The old gap filler sampled this cell near Silene. Check each polygon
+    // individually so that a second claim underneath Latvia also fails.
+    const leftBank = (day: string) => owners(day, 26.75, 55.75);
+    expect(leftBank('1920-07-04')).not.toContain('Latvia');
+    for (const day of [
+      '1920-07-05',
+      '1920-10-18',
+      '1922-04-18',
+      '1939-09-27',
+      '1939-10-06',
+      '1939-10-13',
+      '1939-10-28',
+      '1940-03-12',
+      '1940-06-28',
+      '1940-07-20',
+    ]) {
+      expect(leftBank(day), day).toEqual(['Latvia']);
+      expect(activeOn(index.carried, day).some((p) => p.name.startsWith('Latvian Soviet'))).toBe(
+        false,
+      );
+    }
+    expect(leftBank('1940-07-21')).toEqual(['Latvian Soviet Socialist Republic']);
+    expect(leftBank('1940-08-05')).toEqual(['Soviet Union']);
+    // Dūkštas followed the Vilnius district, while Braslav remained Soviet.
+    expect(owners('1939-09-27', 26.32, 55.52)).toEqual(['Poland']);
+    expect(owners('1939-10-13', 26.32, 55.52)).toEqual(['Soviet Union']);
+    expect(owners('1939-10-28', 26.32, 55.52)).toEqual(['Lithuania']);
+    expect(owners('1939-10-28', 27.03, 55.64)).toEqual(['Soviet Union']);
+  });
+
+  it('has ordered intervals, complete shapes and usable bounding boxes for all periods', () => {
+    const full = (d: string) => (d + '-01-01').slice(0, 10);
+    const faults: string[] = [];
+    for (const p of [...index.polities, ...index.carried]) {
+      const [w, s, e, n] = p.bbox;
+      if (
+        (p.end && full(p.end) <= full(p.start)) ||
+        !p.ways.length ||
+        new Set(p.ways).size !== p.ways.length ||
+        p.ways.some((id) => {
+          const line = coarse[id];
+          return (
+            !line?.length ||
+            line.length % 2 ||
+            line.some((v, i) => !Number.isFinite(v) || (i % 2 ? v < s || v > n : v < w || v > e))
+          );
+        })
+      )
+        faults.push(p.name + ' ' + p.start);
+    }
+    expect(faults).toEqual([]);
+  });
+
+  it('resolves every modern capital and keeps tiny countries selectable', () => {
+    const active = activeOn(index.polities, '2026-12-20');
+    const capitals = PLACES.filter((p) => p.capital);
+    expect(capitals.length).toBeGreaterThan(190);
+    const missing = capitals.filter((p) => !polityAt(active, coarse, p.lon, p.lat));
+    expect(missing.map((p) => p.name)).toEqual([]);
+    for (const name of ['Monaco', 'Vatican City']) {
+      const place = capitals.find((p) => p.name === name)!;
+      expect(polityAt(active, coarse, place.lon, place.lat)?.name).toBe(name);
+    }
+  });
+
+  it('preserves the Argentine claim during the Falkland Islands administration changes', () => {
+    for (const day of ['1982-04-01', '1982-04-02', '1982-06-13', '1982-06-14']) {
+      const active = activeOn(index.polities, day);
+      const local = active.filter((p) => polityAt([p], coarse, -57.85, -51.69));
+      expect(local.map((p) => p.name)).toContain('Argentina');
+      const occupation = day >= '1982-04-02' && day < '1982-06-14';
+      expect(polityAt(active, coarse, -57.85, -51.69)?.name).toBe(
+        occupation
+          ? 'Argentina'
+          : 'British administration of the Falkland Islands (Islas Malvinas)',
+      );
+    }
+  });
+
+  it('keeps every landward stroke usable after a data rebuild', () => {
+    const data = read('ways-coarse.json') as OhmWays;
+    const parts = Object.values(data.borderParts ?? {}).flat();
+    expect(parts.length).toBeGreaterThan(0);
+    expect(parts.every((id) => coarse[id]!.length >= 4 && data.classes[id] === '2')).toBe(true);
+  });
+
+  it.each([10, 50, 110])('validates the 1 to %i million LIVE border lines', (scale) => {
+    const { features } = read('../borders-' + scale + 'm.json') as {
+      features: Array<{ geometry: { type: string; coordinates: number[][][] | number[][] } }>;
+    };
+    const lines = features.flatMap(({ geometry: g }) =>
+      g.type === 'LineString' ? [g.coordinates as number[][]] : (g.coordinates as number[][][]),
+    );
+    expect(lines.length).toBeGreaterThan(300);
+    expect(
+      lines.every(
+        (line) =>
+          line.length >= 2 && line.every(([x, y]) => Math.abs(x!) <= 180 && Math.abs(y!) <= 90),
+      ),
+    ).toBe(true);
+  });
   const label = (name: string, day: string) => {
     const p = activeOn(index.polities, day).find((q) => q.name === name);
     if (!p) throw new Error(`${name} not in force on ${day}`);
@@ -277,24 +652,18 @@ describe('country names on the bundled snapshot', () => {
     lon >= w! && lon <= e! && lat >= s! && lat <= n!;
 
   it('records the land of every name written from an area', () => {
-    // The few without one keep the mean of their vertices (ways that enclose nothing).
     const without = index.polities.filter((p) => labelLand(p) === undefined);
-    expect(without.length).toBeLessThanOrEqual(7);
+    expect(without.map((p) => p.name)).toEqual([]);
     expect(
       labelLand(activeOn(index.polities, '2020-01-01').find((p) => p.name === 'Maldives')!),
     ).toBe(0);
   });
 
   it("puts every country's name inside its own borders", () => {
-    // By the app's own test (clicks, a selected country following the timeline). Left: specks
-    // whose rounded bbox misses their own ways (Gibraltar, Couto Misto, concessions in Tianjin,
-    // Milan 1848 …) and ways that enclose no area (Vatican City, a lone boundary line).
     const outside = index.polities.filter(
       (p) => polityAt([p], coarse, p.label[0], p.label[1]) !== p,
     );
-    expect(outside.length).toBeLessThanOrEqual(13);
-    for (const p of outside)
-      expect(p.bbox[2] - p.bbox[0] < 0.2 || p.bbox[3] - p.bbox[1] < 0.2, p.name).toBe(true);
+    expect(outside.map((p) => p.name + ' ' + p.start)).toEqual([]);
   });
 
   it('writes the Kingdom of the Netherlands over the Netherlands, not the Bay of Biscay', () => {
@@ -442,9 +811,16 @@ describe('a selected country follows the timeline', () => {
     expect(back).toMatchObject({ kind: 'switch', how: 'predecessor' });
   });
 
+  it('follows the Prussian outline when it acquires the Hessian districts', () => {
+    const r = follow('Kingdom of Prussia', '1866-06-01', '1866-09-25');
+    expect(r).toMatchObject({ kind: 'switch', how: 'same' });
+    expect(lands(r)).toBe('Kingdom of Prussia 1866-09-03');
+  });
+
   it('keeps the selection over a short hole in the data', () => {
-    // Kingdom of Prussia: no version between 20 Sep and 1 Oct 1866.
-    expect(follow('Kingdom of Prussia', '1866-06-01', '1866-09-25').kind).toBe('keep');
+    const prior = at('Kingdom of Prussia', '1866-06-01');
+    const next = at('Kingdom of Prussia', '1866-10-01');
+    expect(followCountry(prior, [prior, next], succession, '1866-09-25', coarse).kind).toBe('keep');
   });
 
   it('closes when nothing continues the country', () => {

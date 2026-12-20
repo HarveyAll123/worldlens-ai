@@ -16,16 +16,36 @@ export const SINO_JAPANESE_WAR: TheatreSource = {
   start: '1937-07-07',
   end: '1945-09-02',
   maxEdgeKm: 950,
+  // The split runs through the Qiongzhou Strait. Even the offshore
+  // support points on either shore stay on their own side.
+  sectors: [
+    { bounds: [90, 20.19, 140, 55] },
+    { bounds: [108.3, 17.9, 111.4, 20.19], horizonDays: 5 },
+  ],
   colorA: 'japan',
   colorB: 'china',
-  politiesA: '^(empire of japan|japan|manchukuo|mengjiang|hong kong occupied)',
+  // Mainland Chinese advances must not recolour Japanese Korea or Taiwan.
+  politiesA: '^(manchukuo|mengjiang|hong kong occupied)',
   politiesB: '^(china|republic of china)$',
   sources: [
     'https://en.wikipedia.org/wiki/Second_Sino-Japanese_War',
+    'https://mwi.westpoint.edu/urban-warfare-project-case-study-17-battle-of-shanghai/',
+    'https://en.wikipedia.org/wiki/Battle_of_Shanghai',
+    'https://www.changde.gov.cn/cdzx/cdyw/content_78168145',
+    'https://www.saac.gov.cn/zt/2014-09/15/content_67051.htm',
     'https://en.wikipedia.org/wiki/Battle_of_Wuhan',
     'https://en.wikipedia.org/wiki/Operation_Ichi-Go',
+    'https://en.wikipedia.org/wiki/Marco_Polo_Bridge_incident',
+    'https://dangshi.people.com.cn/n/2014/0903/c85037-25597964.html',
+    'https://news.hndaily.cn/html/2015-07/13/content_14_1.htm',
+    'https://news.hndaily.cn/h5/html5/2025-08/15/content_58477_18803192.htm',
+    'https://news.hndaily.cn/html/2025-08/04/content_58467_18769059.htm',
+    'https://www.jfe-21st-cf.or.jp/furtherance/pdf_hokoku/2024/a03.pdf#page=20',
+    'https://dangshi.people.com.cn/n1/2021/0409/c436975-32074065.html',
+    'https://m.krzzjn.com/show-1182-13881_2.html',
+    'https://www.zhanjiang.gov.cn/attachment/0/38/38745/1299358.pdf#page=122',
   ],
-  note: 'Japan held the cities and railways; much of the countryside behind this line was not under its control.',
+  note: 'Japan held cities and railways while much of the countryside remained contested. Hainan uses the separate northern and southern landings, coastal garrisons and inland resistance areas. The Xuwen foothold is documented only in the second half of 1944 and is shown from year-end. The lines between positions are estimates.',
   places: `
 # --- Held by Japan before the war (Manchukuo, Jehol, East Hebei)
 Mukden | Shenyang | <..>
@@ -46,6 +66,8 @@ Shanhaiguan | Qinhuangdao | <..>
 Tangshan | | <..>
 Dalian | | <..>
 # --- North China
+# The garrison at Fengtai predated the fall of Beiping.
+Fengtai garrison | @39.846,116.29 | <..>
 Beiping | Beijing | 1937-07-29..>
 Tianjin | | 1937-07-30..>
 Zhangjiakou | | 1937-08-27..1945-08-23
@@ -84,6 +106,11 @@ Hanzhong | | -
 Ankang | | -
 Xiangyang | | -
 # --- The lower Yangtze and the coast
+# During the Shanghai fighting Japan held its Hongkou sector months before the city fell.
+Hongkou garrison | @31.271,121.48 | 1937-08-13..>
+Baoshan, Shanghai | @31.409,121.49 | 1937-09-06..>
+Dachang | @31.299,121.414 | 1937-10-26..>
+Jinshanwei | @30.74,121.31 | 1937-11-05..>
 Shanghai | | 1937-11-12..>
 Suzhou | | 1937-11-19..>
 Wuxi | | 1937-11-25..>
@@ -122,7 +149,7 @@ Hengyang | | 1944-08-08..>
 Lingling | Yongzhou | 1944-09-07..>
 Baoqing | Shaoyang | 1944-10-02..>
 Ganzhou | | 1945-02-06..1945-07-15
-Changde | | -
+Changde | | 1943-12-03..1943-12-09
 Zhijiang | Zhijiang Dong Autonomous County | -
 Ji'an | | -
 Enshi | Enshi City | -
@@ -131,7 +158,43 @@ Chongqing | | -
 Chengdu | | -
 # --- The south
 Guangzhou | | 1938-10-21..>
+# The sustained Leizhou campaign came years after the island landings.
+Haikang | @20.91,110.10 | 1943-02-16..>
+Kelu | @21.10,110.03 | 1943-02-17..>
+Suixi | @21.38,110.25 | 1943-02-19..>
+# Last day of the documented half-year is a conservative bound, not a capture date.
+~Xuwen foothold by late 1944 | @20.327,110.176 | 1944-12-31..>
+# --- Hainan. Landing sites and county seats, not county-wide transfers.
 Haikou | | 1939-02-10..>
+Tianwei | @20.03,110.17 | 1939-02-10..>
+Sanya | @18.25,109.51 | 1939-02-14..>
+Yulin Harbour | @18.22,109.56 | 1939-02-14..>
+Yazhou | @18.38,109.17 | 1939-02-14..>
+Wencheng | @19.615,110.754 | 1939-02-22..>
+Qinglan Harbour | @19.56,110.82 | 1939-02-23..>
+Jiusuo | @18.45,109.01 | 1939-03-17..>
+Leiming | @19.55,110.31 | 1939-03-30..>
+Longtang | @19.86,110.37 | 1939-03-31..>
+Jiazi | @19.68,110.49 | 1939-04-12..>
+Jiaji | @19.24,110.46 | 1939-04-15..>
+Xinying (Danzhou) | @19.73,109.24 | 1939-04-16..>
+Xinzhou (Danzhou) | @19.72,109.31 | 1939-04-18..>
+Lingshui | @18.51,110.04 | 1939-04-21..>
+Huangliu | @18.50,108.80 | 1939-07-03..>
+Basuo | @19.09,108.64 | 1939-07-08..>
+Gancheng | @18.85,108.65 | 1939-07-14..>
+Beili | @19.14,108.68 | 1939-07-15..>
+Wuchang landing | @18.75,110.47 | 1939-08-13..>
+Xinying (Lingao) | @19.91,109.54 | 1939-09-25..>
+Shilu | @19.25,109.05 | 1940-03-15..>
+Baoting | @18.64,109.70 | 1940-07-16..>
+# Chinese resistance in the highlands. Positions approximate, not garrison dates.
+~Wuzhi Mountains | @18.90,109.67 | -
+~Baisha interior | @19.18,109.43 | -
+~Liulian Ridge | @18.94,110.28 | -
+~Qiongwen resistance | @19.84,110.61 | -
+~Meihe hills | @19.49,109.98 | -
+# --- Mainland coast and southwest
 Qinzhou | | 1939-11-17..1940-11-13
 Nanning | | 1939-11-24..1940-10-30, 1944-11-24..1945-05-27
 Hong Kong | | 1941-12-25..>

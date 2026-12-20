@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dayNumber, dayToMs, insidePolygon, insideRings } from '@worldlens/shared';
+import { FRONT_THEATRES, OCCUPATIONS, controlAt } from '@worldlens/shared/fronts-data';
 import { activeOn, parseOhmIndex, type OhmPolity } from './ohm';
 import { LandSource, decodeLand, type LandJson } from './land';
 import {
@@ -8,9 +10,12 @@ import {
   clipRing,
   landOnTile,
   paintCountries,
+  paintZones,
   polityShape,
   stitchRings,
+  tileHasTerritory,
   territoryScene,
+  warZone,
 } from './territory';
 import { POWER_COLORS, polityColor, sideColor } from './territoryColors';
 
@@ -79,6 +84,20 @@ describe('rings from boundary ways', () => {
     expect(polityShape(polity('Nowhere', [99]), coarse)).toBeNull();
   });
 
+  it('joins ways cut at opposite date-line longitudes without closing long gaps', () => {
+    const ways = [
+      [179, 1, 180, 1],
+      [-180, 1, -179, 1, -179, 0, -180, 0],
+      [180, 0, 179, 0, 179, 1],
+    ];
+    const shape = polityShape(polity('Date line', [0, 1, 2]), ways)!;
+    expect(shape.rings).toHaveLength(1);
+    expect(shape.bbox).toEqual([179, 0, 181, 1]);
+    expect(shape.area).toBeCloseTo(2);
+    // This open L is only 3° long. Counting a 358° edge would invent a triangle.
+    expect(stitchRings([[179, 0, -179, 0, -179, 1]])).toEqual([]);
+  });
+
   it('paints occupation regimes first, then states from the largest down', () => {
     const coarse = [
       [0, 0, 4, 0, 4, 4, 0, 4, 0, 0],
@@ -131,8 +150,55 @@ describe('rings from boundary ways', () => {
     expect(shape.fine!.rings).toEqual([[0, 0, 2, -0.5, 4, 0, 4, 4, 0, 4, 0, 0]]);
     expect(shape.fine!.coast).toEqual([[0, 0, 2, -0.5, 4, 0]]);
     expect(shape.rings).toEqual(plain.rings);
+    expect(shape.bbox).toEqual([0, -0.5, 4, 4]);
+    expect(plain.bbox).toEqual([0, 0, 4, 4]);
     // The same detail again: the same object (what was drawn from it is kept).
     expect(polityShape(p, coarse, '12', new Map(fine))).toBe(shape);
+    expect(polityShape(p, coarse, '12', new Map())).toBe(plain);
+  });
+
+  it('restores a ring that rounded to one point and includes it in tile searches', () => {
+    const coarse = [
+      [0, 0, 1, 0, 1, 1, 0, 1, 0, 0],
+      [3, 3],
+    ];
+    const p = polity('Islands', [0, 1]);
+    const island = [3, 3, 3.004, 3, 3.004, 3.004, 3, 3.004, 3, 3];
+    const base = polityShape(p, coarse, '21')!;
+    expect(base.rings).toHaveLength(1);
+    const scene = territoryScene({
+      active: [p],
+      coarse,
+      classes: '21',
+      fine: new Map([[1, island]]),
+      zones: [],
+      land: null,
+      baseKey: 'islands',
+      zonesKey: '',
+    });
+    expect(scene.polities[0]!.fine!.rings).toEqual([coarse[0], island]);
+    expect(scene.polities[0]!.fine!.coast).toEqual([island]);
+    expect(tileHasTerritory(scene, { west: 3, south: 3, east: 3.01, north: 3.01 })).toBe(true);
+  });
+
+  it('distinguishes detail sets with equal counts and sums of indices', () => {
+    const coarse = [
+      [0, 0, 1, 0],
+      [1, 0, 1, 1],
+      [1, 1, 0, 1],
+      [0, 1, 0, 0],
+    ];
+    const p = polity('Detail change', [0, 1, 2, 3]);
+    const a = new Map([
+      [0, [0, 0, 0.5, -0.1, 1, 0]],
+      [3, coarse[3]!],
+    ]);
+    const b = new Map([
+      [1, [1, 0, 1.1, 0.5, 1, 1]],
+      [2, coarse[2]!],
+    ]);
+    expect(polityShape(p, coarse, '2222', a)!.bbox).toEqual([0, -0.1, 1, 1]);
+    expect(polityShape(p, coarse, '2222', b)!.bbox).toEqual([0, 0, 1.1, 1]);
   });
 });
 
@@ -160,6 +226,19 @@ describe('cutting shapes to a map cell', () => {
     const line = [0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0];
     expect(clipLine(line, 0, [1.5, -1, 2.5, 1])).toEqual([[1, 0, 2, 0, 3, 0]]);
     expect(clipLine(line, 0, [10, 10, 11, 11])).toEqual([]);
+  });
+
+  it('keeps a coast crossing the entire cell, including across the date line', () => {
+    expect(clipLine([0, 1, 4, 1], 0, [1, 0, 2, 2])).toEqual([[0, 1, 4, 1]]);
+    expect(clipLine([178, 2, 182, -2], -360, [-180, -1, -179, 1])).toEqual([[-182, 2, -178, -2]]);
+    // The bounding boxes intersect but the diagonal misses the cell.
+    expect(clipLine([0, 0, 5, 5], 0, [1, 3, 2, 4])).toEqual([]);
+  });
+
+  it('emits a boundary vertex once and ignores a ring touching only the cell edge', () => {
+    expect(clipRing(square, 0, [4, 1, 6, 2])).toBeNull();
+    const diamond = [0, 0, 1, 1, 0, 2, -1, 1, 0, 0];
+    expect(corners(clipRing(diamond, 0, [0, -1, 2, 3]))).toEqual(['0,0', '0,2', '1,1']);
   });
 });
 
@@ -251,6 +330,12 @@ describe('painting a tile', () => {
       clearRect() {
         log.push('clear');
       },
+      fillRect() {
+        log.push('base ' + this.fillStyle);
+      },
+      drawImage() {
+        log.push(`draw ${this.globalCompositeOperation}`);
+      },
       fill(p: FakePath) {
         log.push(`fill ${this.globalCompositeOperation} ${p.figures}`);
       },
@@ -278,6 +363,25 @@ describe('painting a tile', () => {
   });
   const island = decodeLand({ scale: 100, land: [[990, 990, 20, 0, 0, 20, -20, 0]] });
 
+  it('colours unmapped land under the countries without claiming it or painting the sea', () => {
+    const empty = {
+      ...scene,
+      polities: [],
+      land: new LandSource(island, null, async () => {
+        throw Error('unused');
+      }),
+    };
+    const rect = { west: 9.75, south: 9.75, east: 10.25, north: 10.25 };
+    const { ctx, log } = recorder();
+    expect(tileHasTerritory(empty, rect)).toBe(true);
+    paintCountries(ctx, empty, rect, 256, island, null);
+    expect(log).toEqual(['clear', 'base #b4b2a8', 'fill destination-in 1']);
+    log.length = 0;
+    paintCountries(ctx, empty, rect, 256, 'sea', null);
+    paintCountries(ctx, { ...empty, live: true }, rect, 256, 'land', null);
+    expect(log).toEqual(['clear', 'clear']);
+  });
+
   it('keeps the colours of a tile with land on it to that land', () => {
     const { ctx, log } = recorder();
     const rect = { west: 9.75, south: 9.75, east: 10.25, north: 10.25 };
@@ -294,9 +398,136 @@ describe('painting a tile', () => {
     paintCountries(ctx, scene, rect, 256, island, null);
     expect(log).toEqual(['clear']);
   });
+
+  it('uses the same coastal underpaint for occupied islands and culls distant control polygons', () => {
+    const occupied = territoryScene({
+      active: [polity('Island', [0])],
+      coarse: [[9.5, 9.5, 10.5, 9.5, 10.5, 10.5, 9.5, 10.5, 9.5, 9.5]],
+      classes: '1',
+      zones: [
+        {
+          id: 'islands',
+          colorA: sideColor('germany'),
+          colorB: sideColor('uk'),
+          politiesA: /^$/,
+          politiesB: /Island/,
+          a: [
+            [
+              [9, 9],
+              [11, 9],
+              [11, 11],
+              [9, 11],
+            ],
+            [
+              [90, 0],
+              [91, 0],
+              [90, 1],
+            ],
+          ],
+          b: [],
+          bbox: [9, 0, 91, 11],
+        },
+      ],
+      land: null,
+      baseKey: 'islands',
+      zonesKey: 'occupied',
+    });
+    const rect = { west: 10.51, south: 9.9, east: 10.6, north: 10.1 };
+    const cell = { key: 1, rect: [10.5, 9, 11, 11] as [number, number, number, number] };
+    const base = recorder();
+    const scratch = recorder();
+    paintCountries(base.ctx, occupied, rect, 256, 'land', cell);
+    paintZones(
+      recorder().ctx,
+      scratch.ctx,
+      occupied,
+      document.createElement('canvas'),
+      rect,
+      256,
+      cell,
+    );
+    expect(base.log).toContain('stroke source-over 1');
+    expect(scratch.log).toContain('stroke source-over 1');
+    expect(scratch.log).toContain('fill destination-in 1');
+    expect(scratch.ctx.strokeStyle).toBe(POWER_COLORS.germany);
+  });
+
+  it('preserves a neutral enclave inside overlapping, opposite-wound claims', () => {
+    // As at Grodno, two German claims cover the same town, one clockwise and one
+    // anticlockwise. Only within the first country's own rings should holes be cut.
+    const occupied = territoryScene({
+      active: [
+        polity('German Reich', [0, 1]),
+        polity('Bezirk Bialystok', [2], 3),
+        polity('Neutral', [3]),
+      ],
+      coarse: [
+        [0, 0, 4, 0, 4, 4, 0, 4, 0, 0],
+        [3, 3, 3.5, 3, 3.5, 3.5, 3, 3.5, 3, 3],
+        [1, 1, 1, 2, 2, 2, 2, 1, 1, 1],
+        [1.1, 1.1, 1.1, 1.3, 1.3, 1.3, 1.3, 1.1, 1.1, 1.1],
+      ],
+      zones: [
+        {
+          id: 'eastern',
+          colorA: sideColor('germany'),
+          colorB: sideColor('ussr'),
+          politiesA: /German Reich|Bezirk Bialystok/,
+          politiesB: /Soviet Union/,
+          a: [],
+          b: [
+            [
+              [0, 0],
+              [4, 0],
+              [4, 4],
+              [0, 4],
+            ],
+          ],
+          bbox: [0, 0, 4, 4],
+        },
+      ],
+      land: null,
+      baseKey: 'k',
+      zonesKey: 'z',
+    });
+    const rect = { west: 0, south: 0, east: 4, north: 4 };
+    const detail = { key: 0, rect: [0, 0, 4, 4] as [number, number, number, number] };
+    for (const cell of [null, detail]) {
+      const { ctx, log } = recorder();
+      const scratch = recorder();
+      const fills = vi.spyOn(scratch.ctx, 'fill');
+      paintZones(ctx, scratch.ctx, occupied, document.createElement('canvas'), rect, 256, cell);
+      expect(scratch.ctx.fillStyle).toBe(POWER_COLORS.ussr);
+      expect(fills).toHaveBeenNthCalledWith(1, expect.any(FakePath), 'evenodd');
+      expect(fills).toHaveBeenNthCalledWith(2, expect.any(FakePath), 'evenodd');
+      expect(scratch.log).toEqual([
+        'clear',
+        'fill source-over 1',
+        'fill source-over 2',
+        'fill destination-out 1',
+        'fill destination-in 1',
+        'draw destination-in',
+      ]);
+      expect(log).toEqual(['draw source-over']);
+    }
+  });
 });
 
 describe('colours', () => {
+  it('assigns each bundled side a palette colour and distinguishes the opposing armies', () => {
+    for (const { id, colorA, colorB } of FRONT_THEATRES) {
+      expect(POWER_COLORS[colorA], id).toBeDefined();
+      expect(POWER_COLORS[colorB], id).toBeDefined();
+      expect(sideColor(colorA), id).not.toBe(sideColor(colorB));
+    }
+    for (const { id, color } of OCCUPATIONS) expect(POWER_COLORS[color], id).toBeDefined();
+    expect(polityColor('Ethiopian Empire')).toBe(sideColor('ethiopia'));
+    expect(polityColor('South Vietnam')).toBe(sideColor('south-vietnam'));
+    expect(
+      polityColor('Provisional Revolutionary Government of the Republic of South Vietnam'),
+    ).toBe(sideColor('north-vietnam'));
+  });
+
   it('keeps one colour for a power across its versions, colonies and occupation regimes', () => {
     for (const name of ['German Reich', 'Generalgouvernement', 'Reichskommissariat Ostland'])
       expect(polityColor(name), name).toBe(POWER_COLORS.germany);
@@ -307,6 +538,23 @@ describe('colours', () => {
     expect(polityColor('Empire of Japan')).toBe(POWER_COLORS.japan);
     expect(polityColor('Manchukuo')).toBe(POWER_COLORS.japan);
     expect(polityColor('British Raj')).toBe(POWER_COLORS.uk);
+  });
+
+  it('distinguishes adjacent states, including states with similar names', () => {
+    for (const [a, b] of [
+      ['Lithuania', 'Latvia'],
+      ['Republic of the Congo', 'Democratic Republic of the Congo'],
+      ['Republic of Haiti', 'Kingdom of Haiti'],
+      ['Burkina Faso', 'Niger'],
+      ['North Macedonia', 'Serbia'],
+      ['Switzerland', 'Württemberg'],
+      ['United States of Indonesia', 'United States'],
+      ['North Korea', 'Soviet Union'],
+      ['Bangladesh', 'Myanmar'],
+    ] as const)
+      expect(polityColor(a), a).not.toBe(polityColor(b));
+    expect(polityColor('United States of Indonesia')).toBe(polityColor('Indonesia'));
+    expect(polityColor('Turkey')).toBe(polityColor('Türkiye'));
   });
 
   it('gives any other country a stable colour, the same for its kingdom and its republic', () => {
@@ -344,10 +592,216 @@ describe('the bundled snapshot, with the corrections WorldLens makes', () => {
       .map((p) => p.name),
   });
 
+  it('keeps a country underneath every non-neutral campaign point for its entire date range', () => {
+    // Check the union of dated outlines at each location. A change of control
+    // can only be painted if there is a country or a background there first.
+    const dated = [...index.polities, ...index.carried]
+      .map((p) => ({
+        p,
+        from: dayNumber(Date.parse(p.start)),
+        to: p.end ? dayNumber(Date.parse(p.end)) : Infinity,
+      }))
+      .sort((a, b) => a.from - b.from);
+    const gaps: string[] = [];
+    for (const t of FRONT_THEATRES) {
+      const candidates = dated.filter((r) => r.from <= t.end && r.to > t.start);
+      for (const { name, lon, lat, neutral } of t.places) {
+        if (neutral) continue;
+        let day = t.start;
+        for (const { p, from, to } of candidates) {
+          if (from > day || day > t.end) break;
+          if (to <= day) continue;
+          const [w, s, e, n] = p.clip ?? p.bbox;
+          if (lat < s || lat > n || (e - w < 180 && (lon < w || lon > e))) continue;
+          const shape = polityShape(p, coarse);
+          if (shape && insideRings(shape.rings, lon, lat)) day = to;
+        }
+        if (day <= t.end)
+          gaps.push(`${t.id}: ${name} ${new Date(dayToMs(day)).toISOString().slice(0, 10)}`);
+      }
+    }
+    expect(gaps).toEqual([]);
+  });
+
+  describe('German occupation of Norway', () => {
+    // Intersect the actual control polygons with the dated OHM country masks.
+    // The broad occupation box alone also covers much of Sweden and Finland.
+    function occupation(day: string) {
+      const scene = territoryScene({
+        active: activeOn(index.polities, day),
+        coarse,
+        zones: controlAt(Date.parse(day + 'T12:00Z'))
+          .filter(({ theatre }) => theatre.id.includes('norway'))
+          .map((z) => warZone(z.theatre, z)!),
+        land: null,
+        baseKey: day,
+        zonesKey: day,
+      });
+      return (lon: number, lat: number, country = 'Norway') => {
+        const shape = scene.polities.findLast((p) => insideRings(p.rings, lon, lat));
+        expect(shape?.name, [day, lon, lat].join(' ')).toBe(country);
+        return scene.zones.some(
+          (z) =>
+            z.colorA === sideColor('germany') &&
+            z.paintA.includes(shape!) &&
+            z.a.some((ring) => insidePolygon(lon, lat, [[...ring, ring[0]!]])),
+        );
+      };
+    }
+
+    it('fills the Norwegian side of the Nordland border without covering neighbours or Arctic islands', () => {
+      const held = occupation('1942-07-15');
+      // Two points in the former gap between the coastal campaign and Sweden.
+      expect(held(14.8, 66.4)).toBe(true);
+      expect(held(14.4, 66.1)).toBe(true);
+      expect(held(15.267, 65.71, 'Sweden')).toBe(false);
+      expect(held(25.73, 66.5, 'Finland')).toBe(false);
+      expect(held(15.65, 78.2)).toBe(false); // Spitsbergen
+      expect(held(19.04, 74.44)).toBe(false); // Bjørnøya
+      expect(held(-8.15, 70.96)).toBe(false); // Jan Mayen
+    });
+
+    it('keeps the inland border covered as the Finnmark withdrawal begins', () => {
+      const before = occupation('1944-10-17');
+      const during = occupation('1944-10-18');
+      const after = occupation('1944-12-02');
+      for (const [x, y] of [
+        [22.5, 68.76],
+        [22.8, 68.78],
+        [22.96, 68.75],
+      ] as const) {
+        expect(before(x, y)).toBe(true);
+        expect(during(x, y)).toBe(true);
+        expect(after(x, y)).toBe(false);
+      }
+    });
+
+    it('preserves the Allied retaking of Narvik before the general capitulation', () => {
+      expect(occupation('1940-05-27')(17.43, 68.44)).toBe(true);
+      expect(occupation('1940-05-28')(17.43, 68.44)).toBe(false);
+      expect(occupation('1940-06-07')(17.43, 68.44)).toBe(false);
+      expect(occupation('1940-06-08')(17.43, 68.44)).toBe(true);
+    });
+
+    it.each([
+      ['Kirkenes', 30.05, 69.73, '1944-10-24', '1944-10-25'],
+      ['Vadsø', 29.75, 70.07, '1944-10-27', '1944-10-28'],
+      ['Vardø', 31.11, 70.37, '1944-10-30', '1944-10-31'],
+      ['Hammerfest', 23.68, 70.66, '1945-02-09', '1945-02-10'],
+    ] as const)(
+      'ends German control at %s while the rest of Norway remains occupied',
+      (_, lon, lat, before, after) => {
+        expect(occupation(before)(lon, lat)).toBe(true);
+        const held = occupation(after);
+        expect(held(lon, lat)).toBe(false);
+        expect(held(14.8, 66.4)).toBe(true);
+      },
+    );
+
+    it('clears both the moving front and the broad occupation on 8 May 1945', () => {
+      const before = occupation('1945-05-07');
+      const after = occupation('1945-05-08');
+      expect(before(23.27, 69.97)).toBe(false); // Alta had already been liberated.
+      for (const [lon, lat] of [
+        [14.8, 66.4],
+        [10.75, 59.91],
+        [17.43, 68.44],
+      ] as const) {
+        expect(before(lon, lat)).toBe(true);
+        expect(after(lon, lat)).toBe(false);
+      }
+    });
+  });
+
+  it('distinguishes both sides when an administrative fill matches the opposing army', () => {
+    const masks = (day: string, id: string) => {
+      const control = controlAt(Date.parse(day)).find((z) => z.theatre.id === id)!;
+      const zone = territoryScene({
+        active: activeOn(index.polities, day),
+        coarse,
+        zones: [warZone(control.theatre, control)!],
+        land: null,
+        baseKey: day,
+        zonesKey: id,
+      }).zones[0]!;
+      return { a: zone.paintA.map((p) => p.name), b: zone.paintB.map((p) => p.name) };
+    };
+    const china = masks('1949-10-14', 'chinese-civil-war');
+    expect(china.a).not.toContain("People's Republic of China");
+    expect(china.a).toContain('Republic of China');
+    expect(china.b).toContain("People's Republic of China");
+    const west = masks('1944-09-02', 'ww2-western-front');
+    expect(west.a).toContain('Reichskommissariat Belgien-Nordfrankreich');
+    expect(west.b).toContain('Reichskommissariat Belgien-Nordfrankreich');
+    // France keeps its own blue on liberation. The front must never tint Switzerland.
+    expect(west.a).toContain('France');
+    expect(west.b).not.toContain('France');
+    expect([...west.a, ...west.b]).not.toContain('Switzerland');
+  });
+
   it('fills countries whose outline the source left open (Poland, 1920)', () => {
     const poland = activeOn(index.polities, '1920-06-01').find((p) => p.name === 'Poland')!;
     expect(polityShape(poland, coarse)!.rings.length).toBeGreaterThan(0);
     expect(inside(poland, 52.23, 21.01)).toBe(true);
+  });
+
+  it('retains Vatican City at both resolutions', () => {
+    const city = activeOn(index.polities, '2020-01-01').find((p) => p.name === 'Vatican City')!;
+    expect(polityShape(city, coarse)!.area).toBeGreaterThan(0);
+    const tile = read('ways-6_4.json') as { ways: Record<number, number[]> };
+    const fine = new Map(city.ways.map((i) => [i, tile.ways[i]!]));
+    const shape = polityShape(city, coarse, undefined, fine)!;
+    expect(shape.area).toBeGreaterThan(0);
+    expect(shape.bbox[0]).toBeLessThan(12.453);
+    expect(shape.bbox[2]).toBeGreaterThan(12.453);
+  });
+
+  it('removes predecessor outlines when successor administrations appear', () => {
+    for (const [day, holder] of [
+      ['1803-11-29', 'Viceroyalty of New Spain'],
+      ['1803-11-30', 'French Louisiana'],
+      ['1803-12-19', 'French Louisiana'],
+      ['1803-12-20', 'United States'],
+    ] as const)
+      expect(holders(day, 29.95, -90.08).countries, day).toEqual([holder]);
+    expect(holders('1820-01-01', 50.06, 19.94).countries).toEqual(['Free City of Cracow']);
+    for (const [lat, lon, name] of [
+      [52.23, 21.01, 'Poland'],
+      [54.9, 23.903, 'Lithuania'],
+      [54.55, 23.3, 'Lithuania'],
+      [56.95, 24.1, 'Latvia'],
+      [47.5, 19.04, 'Hungary'],
+      [53.9, 27.56, "Belarusian People's Republic"],
+      [46.77, 23.59, 'Kingdom of Romania'],
+    ] as const)
+      expect(holders('1918-12-01', lat, lon).countries).toEqual([name]);
+    expect(holders('1918-11-30', 44.8, 20.45).countries).toEqual(['Kingdom of Serbia']);
+    expect(holders('1918-12-01', 44.8, 20.45).countries).toEqual([
+      'Kingdom of Serbs, Croats and Slovenes',
+    ]);
+    expect(holders('1919-07-18', 49.84, 24.03).countries).toEqual(['Eastern Galicia']);
+    expect(holders('1919-07-19', 49.84, 24.03).countries).toEqual(['Poland']);
+  });
+
+  it('changes the Bessarabia, Transnistria and Galicia outlines independently', () => {
+    const romania = 'Kingdom of Romania',
+      soviet = 'Soviet Union';
+    for (const [day, holder] of [
+      ['1940-06-27', romania],
+      ['1940-06-28', soviet],
+      ['1941-07-25', soviet],
+      ['1941-07-26', romania],
+      ['1944-08-25', romania],
+      ['1944-08-26', soviet],
+    ] as const)
+      expect(holders(day, 45.35, 28.84).countries, day).toEqual([holder]);
+    expect(holders('1942-08-01', 47.01, 28.835).countries).toEqual([romania]);
+    expect(holders('1942-08-01', 46.45, 30.72).countries).toEqual([
+      'Romanian administration of Transnistria',
+    ]);
+    expect(holders('1944-04-01', 46.45, 30.72).countries).toEqual([soviet]);
+    expect(holders('1944-07-26', 49.84, 24.03).countries).toContain('Generalgouvernement');
+    expect(holders('1944-07-27', 49.84, 24.03).countries).toEqual([soviet]);
   });
 
   it('has the countries the source lacks for years on end', () => {

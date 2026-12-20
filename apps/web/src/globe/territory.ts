@@ -17,7 +17,6 @@ import {
   unwrapRing,
   type FrontTheatre,
   type LonLat,
-  type RingStep,
 } from '@worldlens/shared';
 import type { LandRing, LandSource, TileLand } from './land';
 import type { OhmPolity } from './ohm';
@@ -26,6 +25,12 @@ import { polityColor, sideColor } from './territoryColors';
 export { stitchOrder, stitchRings } from '@worldlens/shared';
 
 /* -------------------------------------------------------------------- shapes */
+
+/** LIVE and historical outlines share the tile renderer. A LIVE outline has
+ * no event dates. Short strokes extend the underpaint to small offshore islands. */
+export type CountryOutline = Pick<OhmPolity, 'name' | 'tier' | 'ways' | 'clip'> & {
+  islets?: number[][];
+};
 
 export interface PolityShape {
   name: string;
@@ -51,15 +56,15 @@ export interface PolityShape {
 const REACH_DEG = 0.2;
 
 interface Outline {
-  order: RingStep[][];
-  /** Places in the country's way list of its ways at the coast or at sea. */
-  coastal: number[];
-  shape: PolityShape;
-  /** Which detailed ways `shape.fine` was built from. */
-  fineKey: string;
+  coarse: number[][];
+  classes: string | undefined;
+  base: PolityShape | null;
+  /** The exact detailed ways used for the last rebuild, in the order of the polity's ways. */
+  detail?: Array<number[] | undefined>;
+  shape: PolityShape | null;
 }
 
-const outlines = new WeakMap<OhmPolity, Outline | null>();
+const outlines = new WeakMap<CountryOutline, Outline>();
 
 function unwrapLine(line: number[]): number[] {
   const out = line.slice();
@@ -90,114 +95,119 @@ function keptLines(lines: number[][], clip: OhmPolity['clip']): number[][] {
   return lines.flatMap((line) => [0, 360, -360].flatMap((turn) => clipLine(line, turn, clip)));
 }
 
+function assemble(
+  p: CountryOutline,
+  lines: Array<number[] | undefined>,
+  classes?: string,
+): PolityShape | null {
+  const rings = kept(
+    stitchOrder(lines)
+      .map((steps) => ringFrom(steps, (i) => lines[i]!))
+      .filter((ring) => ring.length >= 8)
+      .map(unwrapRing)
+      .filter((r): r is number[] => !!r),
+    p.clip,
+  );
+  if (!rings.length) return null;
+  let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
+  let area = 0;
+  for (const r of rings) {
+    area += ringArea(r);
+    for (let k = 0; k < r.length; k += 2) {
+      w = Math.min(w, r[k]!);
+      e = Math.max(e, r[k]!);
+      s = Math.min(s, r[k + 1]!);
+      n = Math.max(n, r[k + 1]!);
+    }
+  }
+  const coast: number[][] = [];
+  for (const line of p.islets ?? []) {
+    coast.push(line);
+    w = Math.min(w, line[0]!);
+    s = Math.min(s, line[1]!);
+    e = Math.max(e, line[2]!);
+    n = Math.max(n, line[3]!);
+  }
+  if (classes)
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line && line.length >= 4 && classes[p.ways[i]!] !== '2') coast.push(unwrapLine(line));
+    }
+  return {
+    name: p.name,
+    tier: p.tier,
+    color: polityColor(p.name),
+    rings,
+    bbox: [w, s, e, n],
+    area,
+    coast: keptLines(coast, p.clip),
+    // LIVE islet rows cover a tenth of a degree each. Allow a small overlap.
+    // Historical city states need less reach than large territories.
+    reach: p.islets ? 0.055 : Math.min(REACH_DEG, 0.25 * Math.sqrt(area)),
+    fine: null,
+  };
+}
+
 /**
- * A country's fillable shape from its boundary ways (kept per country). `classes` (one
- * character per way: '2' inland, otherwise coastal or at sea) says where its coast is;
- * `fine` holds the detailed lines of the ways loaded so far.
+ * A country's fillable shape from its boundary ways (kept per country). Simplification
+ * can collapse a short border or an entire city state to one point, so the detailed ways
+ * must be joined afresh when they arrive.
  */
 export function polityShape(
-  p: OhmPolity,
+  p: CountryOutline,
   coarse: number[][],
   classes?: string,
   fine?: Map<number, number[]>,
 ): PolityShape | null {
   let outline = outlines.get(p);
-  if (outline === undefined) {
-    const lines = p.ways.map((w) => coarse[w]);
-    const order = stitchOrder(lines);
-    const rings = kept(
-      order
-        .map((steps) => ringFrom(steps, (i) => lines[i]!))
-        .filter((ring) => ring.length >= 8)
-        .map(unwrapRing)
-        .filter((r): r is number[] => !!r),
-      p.clip,
+  // Picking only needs the rings. Reuse a painted outline with its coastline
+  // when the caller omits classes, keeping its detailed tile cache intact.
+  if (
+    !outline ||
+    outline.coarse !== coarse ||
+    (classes !== undefined && outline.classes !== classes)
+  ) {
+    const base = assemble(
+      p,
+      p.ways.map((w) => coarse[w]),
+      classes,
     );
-    outline = null;
-    if (rings.length) {
-      let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
-      let area = 0;
-      for (const r of rings) {
-        area += ringArea(r);
-        for (let k = 0; k < r.length; k += 2) {
-          w = Math.min(w, r[k]!);
-          e = Math.max(e, r[k]!);
-          s = Math.min(s, r[k + 1]!);
-          n = Math.max(n, r[k + 1]!);
-        }
-      }
-      const coastal = classes
-        ? p.ways.flatMap((way, i) =>
-            classes[way] !== '2' && (lines[i]?.length ?? 0) >= 4 ? [i] : [],
-          )
-        : [];
-      outline = {
-        order,
-        coastal,
-        fineKey: '',
-        shape: {
-          name: p.name,
-          tier: p.tier,
-          color: polityColor(p.name),
-          rings,
-          bbox: [w, s, e, n],
-          area,
-          coast: keptLines(
-            coastal.map((i) => unwrapLine(lines[i]!)),
-            p.clip,
-          ),
-          // A city state's colour does not reach as far as a great power's.
-          reach: Math.min(REACH_DEG, 0.25 * Math.sqrt(area)),
-          fine: null,
-        },
-      };
-    }
+    outline = { coarse, classes, base, shape: base };
     outlines.set(p, outline);
   }
-  if (!outline) return null;
-  if (fine?.size) {
-    let have = 0;
-    let sum = 0;
-    for (const way of p.ways)
-      if ((fine.get(way)?.length ?? 0) >= 4) {
-        have++;
-        sum += way;
-      }
-    const fineKey = have ? `${have}:${sum}` : '';
-    if (fineKey !== outline.fineKey) {
-      const line = (i: number) => {
-        const way = p.ways[i]!;
-        const f = fine.get(way);
-        return f && f.length >= 4 ? f : coarse[way]!;
-      };
-      // A new object: whatever was kept for the old shape (paths, pieces) is dropped with it.
-      outline.shape = {
-        ...outline.shape,
-        fine: have
-          ? {
-              rings: kept(
-                outline.order
-                  .map((steps) => ringFrom(steps, line))
-                  .filter((ring) => ring.length >= 8)
-                  .map(unwrapRing)
-                  .filter((r): r is number[] => !!r),
-                p.clip,
-              ),
-              coast: keptLines(
-                outline.coastal.map((i) => unwrapLine(line(i))),
-                p.clip,
-              ),
-            }
-          : null,
-      };
-      outline.fineKey = fineKey;
-    }
-  }
+  const { base, detail } = outline;
+  if (!fine?.size) return base;
+  const available = (way: number) => {
+    const line = fine.get(way);
+    return line && line.length >= 4 ? line : undefined;
+  };
+  if (p.ways.every((way, i) => available(way) === detail?.[i])) return outline.shape;
+  const next = p.ways.map(available);
+  outline.detail = next;
+  const precise = next.some(Boolean)
+    ? assemble(
+        p,
+        p.ways.map((way, i) => next[i] ?? coarse[way]),
+        classes,
+      )
+    : null;
+  if (precise) {
+    // Tiles are culled before choosing a detail level. Include any newly visible land in
+    // the coarse bounds, without changing the coarse rings or previously cached tiles.
+    const [w, s, e, n] = (base ?? precise).bbox;
+    const [x0, y0, x1, y1] = precise.bbox;
+    outline.shape = {
+      ...(base ?? precise),
+      bbox: [Math.min(w, x0), Math.min(s, y0), Math.max(e, x1), Math.max(n, y1)],
+      fine: { rings: precise.rings, coast: precise.coast },
+    };
+  } else outline.shape = base;
   return outline.shape;
 }
 
 export interface WarZone {
   id: string;
+  maritime?: boolean;
   colorA: string;
   colorB: string;
   /** Countries that are each side's own: ground the other side holds in them is recoloured. */
@@ -206,12 +216,15 @@ export interface WarZone {
   /** The ground each side holds (small polygons of [lon, lat]). */
   a: LonLat[][];
   b: LonLat[][];
+  /** Unpaired land edges of the model, in unwrapped degrees. */
+  limits?: number[][];
+  limitWidth?: number;
   bbox: [number, number, number, number];
 }
 
 export function warZone(
   theatre: FrontTheatre,
-  areas: { a: LonLat[][]; b: LonLat[][] },
+  areas: { a: LonLat[][]; b: LonLat[][]; limits?: number[][] },
 ): WarZone | null {
   let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const poly of [...areas.a, ...areas.b])
@@ -224,30 +237,36 @@ export function warZone(
   if (w === Infinity) return null;
   return {
     id: theatre.id,
+    maritime: !theatre.clipToLand,
     colorA: sideColor(theatre.colorA),
     colorB: sideColor(theatre.colorB),
     politiesA: new RegExp(theatre.politiesA, 'i'),
     politiesB: new RegExp(theatre.politiesB, 'i'),
     a: areas.a,
     b: areas.b,
+    limits: areas.limits,
+    limitWidth: Math.min(0.16, theatre.maxEdgeKm / 1800),
     bbox: [w, s, e, n],
   };
 }
 
 export interface TerritoryScene {
+  /** The lighter tint for present-day land belongs to the Borders toggle. */
+  live?: boolean;
   /** Changes whenever what is painted does. */
   key: string;
   /** Changes whenever the countries' own picture does (the war zones aside). */
   baseKey: string;
   /** In painting order: occupation regimes first, then states from the largest down. */
   polities: PolityShape[];
-  zones: Array<WarZone & { ownA: PolityShape[]; ownB: PolityShape[] }>;
+  /** Polity masks on which to show each side's colour where it holds ground. */
+  zones: Array<WarZone & { paintA: PolityShape[]; paintB: PolityShape[] }>;
   /** Absent until it has loaded: the colours then reach territorial waters. */
   land: LandSource | null;
 }
 
 export function territoryScene(input: {
-  active: OhmPolity[];
+  active: CountryOutline[];
   /** Ground carried where nobody is mapped (OhmIndex.carried): painted under the countries. */
   carried?: OhmPolity[];
   coarse: number[][];
@@ -261,7 +280,7 @@ export function territoryScene(input: {
   baseKey: string;
   zonesKey: string;
 }): TerritoryScene {
-  const shapes = (list: OhmPolity[]) =>
+  const shapes = (list: CountryOutline[]) =>
     list
       .map((p) => polityShape(p, input.coarse, input.classes, input.fine))
       .filter((s): s is PolityShape => !!s)
@@ -271,14 +290,20 @@ export function territoryScene(input: {
   // Carried ground under everything: whoever is mapped there is painted over it.
   const polities = [...shapes(input.carried ?? []), ...shapes(input.active)];
   const baseKey = `${input.baseKey}|${input.land ? 'land' : ''}`;
+  // Keep home colours unless they are the opponent's. For instance, OHM still maps
+  // a German military administration over parts of Belgium as the Allies liberate them.
+  const mask = (home: RegExp, opposing: RegExp, opposingColor: string) =>
+    polities.filter(
+      (p) => opposing.test(p.name) || (p.color === opposingColor && home.test(p.name)),
+    );
   return {
     key: `${baseKey}|${input.zonesKey}`,
     baseKey,
     polities,
     zones: input.zones.map((z) => ({
       ...z,
-      ownA: polities.filter((p) => z.politiesA.test(p.name)),
-      ownB: polities.filter((p) => z.politiesB.test(p.name)),
+      paintA: mask(z.politiesA, z.politiesB, z.colorB),
+      paintB: mask(z.politiesB, z.politiesA, z.colorA),
     })),
     land: input.land,
   };
@@ -317,6 +342,9 @@ function turns(
 
 /** Whether anything of the scene falls in the tile. */
 export function tileHasTerritory(scene: TerritoryScene, rect: TileRect): boolean {
+  // In historical mode the land mask also supplies a background where
+  // no surviving outline covers the tile. The land source culls the sea.
+  if (!scene.live && scene.land) return true;
   return scene.polities.some(
     (p) => turns(p.bbox, rect.west, rect.south, rect.east, rect.north, p.reach).length > 0,
   );
@@ -348,7 +376,8 @@ function clipHalf(ring: number[], axis: 0 | 1, at: number, keepGreater: boolean)
     const ain = keepGreater ? a >= at : a <= at;
     const bin = keepGreater ? b >= at : b <= at;
     if (ain) out.push(ring[k]!, ring[k + 1]!);
-    if (ain !== bin) {
+    // A corner on the boundary is already emitted as an inside vertex.
+    if (ain !== bin && a !== at && b !== at) {
       const t = (at - a) / (b - a);
       if (axis === 0) out.push(at, ring[k + 1]! + t * (ring[j + 1]! - ring[k + 1]!));
       else out.push(ring[k]! + t * (ring[j]! - ring[k]!), at);
@@ -372,7 +401,7 @@ export function clipRing(
     if (y < y0) y0 = y;
     if (y > y1) y1 = y;
   }
-  if (x1 < w || x0 > e || y1 < s || y0 > n) return null;
+  if (x1 <= w || x0 >= e || y1 <= s || y0 >= n) return null;
   let r = ring.slice(0, -2);
   if (turn) for (let k = 0; k < r.length; k += 2) r[k] = r[k]! + turn;
   if (x0 < w) r = clipHalf(r, 0, w, true);
@@ -390,23 +419,32 @@ export function clipLine(
 ): number[][] {
   const out: number[][] = [];
   let run: number[] | null = null;
-  const inside = (k: number) => {
-    const x = line[k]! + turn;
-    const y = line[k + 1]!;
-    return x >= w && x <= e && y >= s && y <= n;
-  };
-  for (let k = 0; k < line.length; k += 2) {
-    const here = inside(k);
-    const near = here || (k >= 2 && inside(k - 2)) || (k + 2 < line.length && inside(k + 2));
-    if (near) {
-      if (!run) out.push((run = []));
-      run.push(line[k]! + turn, line[k + 1]!);
+  for (let k = 2; k < line.length; k += 2) {
+    const x = line[k - 2]! + turn;
+    const y = line[k - 1]!;
+    const u = line[k]! + turn;
+    const v = line[k + 1]!;
+    // A long segment can cross an entire cell without a vertex inside. After rejecting
+    // disjoint boxes, test whether the longitude and latitude intervals overlap along it.
+    let hit = !((x < w && u < w) || (x > e && u > e) || (y < s && v < s) || (y > n && v > n));
+    if (hit && x !== u && y !== v) {
+      const a = (w - x) / (u - x);
+      const b = (e - x) / (u - x);
+      const c = (s - y) / (v - y);
+      const d = (n - y) / (v - y);
+      hit = Math.max(Math.min(a, b), Math.min(c, d)) <= Math.min(Math.max(a, b), Math.max(c, d));
+    }
+    if (hit) {
+      if (!run) out.push((run = [x, y]));
+      run.push(u, v);
     } else run = null;
   }
-  return out.filter((r) => r.length >= 4);
+  return out;
 }
 
 interface Paths {
+  /** Flattened control polygons, closed once and reused across nearby cells. */
+  rings?: number[][];
   fill?: Path2D;
   coast?: Path2D;
   /** Cut to a detailed cell, turns applied: by the cell's key. */
@@ -477,18 +515,30 @@ function inCell(shape: PolityShape, cell: TileCell): { fill: Path2D | null; coas
   return piece;
 }
 
-function areaPath(polys: LonLat[][]): Path2D {
+// Reuse one local path for all close-up tiles in a cell. Transforming the
+// entire campaign mesh on every tile was particularly costly on long fronts.
+function areaPath(polys: LonLat[][], cell: TileCell | null): Path2D | null {
   const kept = pathsOf(polys);
-  if (!kept.fill) {
-    const path = new Path2D();
-    for (const poly of polys) {
-      path.moveTo(poly[0]![0], poly[0]![1]);
-      for (let i = 1; i < poly.length; i++) path.lineTo(poly[i]![0], poly[i]![1]);
-      path.closePath();
-    }
-    kept.fill = path;
+  kept.rings ??= polys.map((poly) => [...poly.flat(), ...poly[0]!]);
+  if (!cell) {
+    kept.fill ??= ringsPath(kept.rings);
+    return kept.fill;
   }
-  return kept.fill;
+  kept.cells ??= new Map();
+  const cached = kept.cells.get(cell.key);
+  if (cached) return cached.fill;
+  const [w, s, e, n] = cell.rect;
+  const box: TileCell['rect'] = [w - CELL_PAD, s - CELL_PAD, e + CELL_PAD, n + CELL_PAD];
+  const rings: number[][] = [];
+  for (const ring of kept.rings) {
+    for (const turn of [-360, 0, 360]) {
+      const cut = clipRing(ring, turn, box);
+      if (cut) rings.push(cut);
+    }
+  }
+  const fill = rings.length ? ringsPath(rings) : null;
+  kept.cells.set(cell.key, { fill, coast: null });
+  return fill;
 }
 
 function landPath(ring: LandRing): Path2D {
@@ -515,6 +565,85 @@ function frame(rect: TileRect, size: number) {
   };
 }
 
+/** Fill one polity at a time. Its own rings can enclose holes, in either winding order. */
+function fillPolity(
+  ctx: Ctx,
+  f: ReturnType<typeof frame>,
+  shape: PolityShape,
+  cell: TileCell | null,
+  at: number[],
+): boolean {
+  if (!at.length) return false;
+  if (cell) {
+    const piece = inCell(shape, cell).fill;
+    if (!piece) return false;
+    f.place(ctx);
+    ctx.fill(piece, 'evenodd');
+  } else {
+    const kept = pathsOf(shape);
+    kept.fill ??= ringsPath(shape.rings);
+    for (const t of at) {
+      f.place(ctx, t);
+      ctx.fill(kept.fill, 'evenodd');
+    }
+  }
+  return true;
+}
+
+function nearbyPolities(scene: TerritoryScene, rect: TileRect) {
+  const near: Array<{ shape: PolityShape; at: number[] }> = [];
+  for (const shape of scene.polities) {
+    const at = turns(shape.bbox, rect.west, rect.south, rect.east, rect.north, shape.reach);
+    if (at.length) near.push({ shape, at });
+  }
+  return near;
+}
+
+// Country colour and occupation masks need the very same ordering, including
+// the coastal underpaint for headlands and islands outside the mapped rings.
+function paintPolities(
+  ctx: Ctx,
+  f: ReturnType<typeof frame>,
+  near: ReturnType<typeof nearbyPolities>,
+  cell: TileCell | null,
+  eligible?: PolityShape[],
+  color?: string,
+): boolean {
+  let any = false;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'butt';
+  for (const { shape, at } of near) {
+    if (shape.reach <= 0 || !(shape.fine?.coast ?? shape.coast).length) continue;
+    const include = !eligible || eligible.includes(shape);
+    if (!include && !any) continue;
+    ctx.globalCompositeOperation = include ? 'source-over' : 'destination-out';
+    ctx.strokeStyle = color ?? shape.color;
+    ctx.lineWidth = shape.reach * 2;
+    if (cell) {
+      const piece = inCell(shape, cell).coast;
+      if (!piece) continue;
+      f.place(ctx);
+      ctx.stroke(piece);
+    } else {
+      const kept = pathsOf(shape);
+      kept.coast ??= linesPath(shape.coast);
+      for (const t of at) {
+        f.place(ctx, t);
+        ctx.stroke(kept.coast);
+      }
+    }
+    if (include) any = true;
+  }
+  for (const { shape, at } of near) {
+    const include = !eligible || eligible.includes(shape);
+    if (!include && !any) continue;
+    ctx.globalCompositeOperation = include ? 'source-over' : 'destination-out';
+    ctx.fillStyle = color ?? shape.color;
+    if (fillPolity(ctx, f, shape, cell, at) && include) any = true;
+  }
+  return any;
+}
+
 /**
  * Paints the countries of one map tile (a plain latitude/longitude rectangle) onto a square
  * canvas: each country's reach past its coast first, the countries over that, and all of it
@@ -534,49 +663,13 @@ export function paintCountries(
   ctx.clearRect(0, 0, size, size);
   const ground = landOnTile(land, rect);
   if (ground === 'sea') return;
-  const near = scene.polities
-    .map((shape) => ({
-      shape,
-      at: turns(shape.bbox, rect.west, rect.south, rect.east, rect.north, shape.reach),
-    }))
-    .filter((d) => d.at.length);
-  if (!near.length) return;
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'butt';
-  for (const { shape, at } of near) {
-    if (shape.reach <= 0) continue;
-    ctx.strokeStyle = shape.color;
-    ctx.lineWidth = shape.reach * 2;
-    if (cell) {
-      const piece = inCell(shape, cell).coast;
-      if (!piece) continue;
-      f.place(ctx);
-      ctx.stroke(piece);
-    } else if (shape.coast.length) {
-      const kept = pathsOf(shape);
-      kept.coast ??= linesPath(shape.coast);
-      for (const t of at) {
-        f.place(ctx, t);
-        ctx.stroke(kept.coast);
-      }
-    }
+  // Underpaint only once the coastline is available. This neutral tint
+  // neither assigns a country nor participates in occupation masks.
+  if (scene.land && !scene.live) {
+    ctx.fillStyle = '#b4b2a8';
+    ctx.fillRect(0, 0, size, size);
   }
-  for (const { shape, at } of near) {
-    ctx.fillStyle = shape.color;
-    if (cell) {
-      const piece = inCell(shape, cell).fill;
-      if (!piece) continue;
-      f.place(ctx);
-      ctx.fill(piece, 'evenodd');
-    } else {
-      const kept = pathsOf(shape);
-      kept.fill ??= ringsPath(shape.rings);
-      for (const t of at) {
-        f.place(ctx, t);
-        ctx.fill(kept.fill, 'evenodd');
-      }
-    }
-  }
+  paintPolities(ctx, f, nearbyPolities(scene, rect), cell);
   f.reset(ctx);
   if (ground === 'land') return;
   // Keep only what is on land (at least one ring reaches the tile), and off the great lakes.
@@ -590,6 +683,44 @@ export function paintCountries(
     for (const ring of ground.lakes) water.addPath(landPath(ring), onTile);
     ctx.globalCompositeOperation = 'destination-out';
     ctx.fill(water, 'evenodd');
+  }
+  f.reset(ctx);
+}
+
+// Fade only the interpolated overlay at its unsupported inland rim.
+// World coordinates keep the transition stable across tile boundaries
+// and zoom levels. Neither country paint nor the contact line is erased.
+function softenLimit(
+  ctx: Ctx,
+  f: ReturnType<typeof frame>,
+  rect: TileRect,
+  zone: WarZone,
+  at: number[],
+) {
+  if (!zone.limits?.length) return;
+  const width = zone.limitWidth!;
+  for (const turn of at) {
+    const near = zone.limits.filter(
+      ([x, y, u, v]) =>
+        Math.min(x!, u!) + turn <= rect.east + width &&
+        Math.max(x!, u!) + turn >= rect.west - width &&
+        Math.min(y!, v!) <= rect.north + width &&
+        Math.max(y!, v!) >= rect.south - width,
+    );
+    if (!near.length) continue;
+    const path = linesPath(near);
+    f.place(ctx, turn);
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.lineCap = 'round';
+    const steps = Math.min(32, Math.max(1, Math.ceil(width * Math.max(f.sx, f.sy))));
+    // Successive strokes leave (k-1)/steps of the original overlay
+    // at the kth band. One path per band prevents darker corners.
+    for (let k = steps; k > 0; k--) {
+      ctx.lineWidth = (2 * width * (k - 0.5)) / steps;
+      ctx.globalAlpha = 1 / k;
+      ctx.stroke(path);
+    }
+    ctx.lineCap = 'butt';
   }
   f.reset(ctx);
 }
@@ -616,46 +747,30 @@ export function paintZones(
   cell: TileCell | null,
 ): void {
   const f = frame(rect, size);
+  const near = nearbyPolities(scene, rect);
   for (const zone of scene.zones) {
     const at = turns(zone.bbox, rect.west, rect.south, rect.east, rect.north);
     if (!at.length) continue;
-    for (const [own, held, color] of [
-      [zone.ownB, zone.a, zone.colorA],
-      [zone.ownA, zone.b, zone.colorB],
+    for (const [polities, held, color] of [
+      [zone.paintA, zone.a, zone.colorA],
+      [zone.paintB, zone.b, zone.colorB],
     ] as Array<[PolityShape[], LonLat[][], string]>) {
-      if (!held.length) continue;
-      // Those countries' shapes on this tile, as one path (so one operation keeps to them).
-      const inside = new Path2D();
-      let any = false;
-      for (const shape of own) {
-        if (cell) {
-          const piece = inCell(shape, cell).fill;
-          if (!piece) continue;
-          inside.addPath(piece, f.matrix());
-          any = true;
-        } else {
-          const kept = pathsOf(shape);
-          kept.fill ??= ringsPath(shape.rings);
-          for (const t of turns(shape.bbox, rect.west, rect.south, rect.east, rect.north)) {
-            inside.addPath(kept.fill, f.matrix(t));
-            any = true;
-          }
-        }
-      }
-      if (!any) continue;
+      if (!held.length || !near.some(({ shape }) => polities.includes(shape))) continue;
+      const path = areaPath(held, cell);
+      if (!path) continue;
       f.reset(scratch);
       scratch.clearRect(0, 0, size, size);
-      scratch.fillStyle = color;
-      for (const t of at) {
-        f.place(scratch, t);
-        scratch.fill(areaPath(held));
-      }
+      if (!paintPolities(scratch, f, near, cell, polities, color)) continue;
+      // Cell paths have already been shifted across the date line.
       scratch.setTransform(1, 0, 0, 1, 0, 0);
       scratch.globalCompositeOperation = 'destination-in';
-      // (Not even–odd: two of those countries may overlap, and must not cancel out.)
-      scratch.fill(inside, 'nonzero');
+      const mask = new Path2D();
+      if (cell) mask.addPath(path, f.matrix());
+      else for (const t of at) mask.addPath(path, f.matrix(t));
+      scratch.fill(mask);
       // … and to what is painted at all: the land.
       scratch.drawImage(countries, 0, 0);
+      softenLimit(scratch, f, rect, zone, at);
       f.reset(ctx);
       ctx.drawImage(scratch.canvas, 0, 0);
     }

@@ -149,7 +149,11 @@ class LineSet {
     for (const key of [...this.fades.keys()]) if (!keys.has(key)) this.fades.delete(key);
     if (draped) {
       const groups = new Map<string, Stroke[]>();
-      for (const s of strokes) groups.set(s.key, [...(groups.get(s.key) ?? []), s]);
+      for (const s of strokes) {
+        const group = groups.get(s.key);
+        if (group) group.push(s);
+        else groups.set(s.key, [s]);
+      }
       for (const [key, group] of groups) {
         const material = group[0]!.material();
         const primitive = new Cesium.GroundPolylinePrimitive({
@@ -617,20 +621,23 @@ const glow = (glowPower: number) => () =>
  * when 3D terrain is on and the camera is close, so it stays on the real border as the view
  * tilts and zooms.
  */
+export type HighlightGeometry = PolyGeom | { type: 'MultiLineString'; coordinates: Ring[] };
 export class HighlightLayer {
   private lines: LineSet;
-  private geometry: PolyGeom | null = null;
+  private geometry: HighlightGeometry | null = null;
   private clamp = false;
   constructor(scene: Cesium.Scene) {
     this.lines = new LineSet(scene);
   }
-  set(geometry: PolyGeom | null, clampToGround = this.clamp): void {
+  set(geometry: HighlightGeometry | null, clampToGround = this.clamp): void {
     this.geometry = geometry;
     this.clamp = clampToGround;
     const strokes: Stroke[] = [];
     if (geometry)
-      for (const poly of polygons(geometry)) {
-        const positions = poly[0] ? strokePositions(poly[0]) : null;
+      for (const part of geometry.type === 'MultiLineString'
+        ? geometry.coordinates
+        : polygons(geometry).map((poly) => poly[0])) {
+        const positions = part ? strokePositions(part) : null;
         if (positions)
           strokes.push({ positions, width: 6, key: 'highlight', material: glow(0.25) });
       }
@@ -1081,7 +1088,7 @@ export class FrontlineLayer {
     for (const f of lines) {
       const parts =
         f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates;
-      const solid = f.certainty === 'CERTAIN';
+      const solid = f.certainty === 'CERTAIN' || f.certainty === 'RECONSTRUCTED';
       const material = () =>
         solid
           ? Cesium.Material.fromType('Color', { color: COLORS.frontline })

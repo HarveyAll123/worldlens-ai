@@ -90,12 +90,17 @@ export const WW2_EAST_AFRICA: TheatreSource = {
   colorA: 'italy',
   colorB: 'uk',
   politiesA: '^italian east africa',
-  politiesB: '^(british somaliland|anglo-egyptian sudan|british kenya)',
+  // OHM changes the whole territory on the fall of Mogadishu, before the
+  // landings at Berbera and the advance into northern Italian Somaliland.
+  politiesB:
+    '^(british somaliland|anglo-egyptian sudan|british kenya|british military administration of somaliland$)',
   sources: [
+    'https://www.raf.mod.uk/what-we-do/our-history/air-historical-branch/second-world-war-campaign-narratives/middle-east-campaigns-vol-v-campaigns-in-east-africa-1940-1941/#page=175',
     'https://en.wikipedia.org/wiki/East_African_campaign_(World_War_II)',
     'https://en.wikipedia.org/wiki/Italian_invasion_of_British_Somaliland',
     'https://en.wikipedia.org/wiki/Battle_of_Keren',
     'https://en.wikipedia.org/wiki/Battle_of_Gondar',
+    'https://www.britishmilitaryhistory.co.uk/wp-content/uploads/sites/124/2020/01/12-African-Division-1940-41.pdf#page=6',
   ],
   places: `
 # --- Eritrea
@@ -122,7 +127,7 @@ Maji | @6.2,35.58 | <..1941-06-30
 Lekemti | @9.08,36.55 | <..1941-06-20
 Jimma | @7.67,36.83 | <..1941-06-21
 Debre Tabor | @11.85,38.02 | <..1941-07-06
-Gondar | @12.6,37.47 | <..>
+Gondar | @12.6,37.47 | <..1941-11-27
 Mega | @4.07,38.32 | <..1941-02-18
 Om Hajer | @14.33,36.65 | <..1941-01-22
 Metemma | @12.96,36.2 | <..1941-01-31

@@ -27,6 +27,9 @@ export const WW1_WESTERN_FRONT: TheatreSource = {
     'https://en.wikipedia.org/wiki/Operation_Alberich',
     'https://en.wikipedia.org/wiki/German_spring_offensive',
     'https://en.wikipedia.org/wiki/Hundred_Days_Offensive',
+    'https://www.cheminsdememoire.gouv.fr/fr/revue/larmee-francaise-en-1914',
+    'https://journals.openedition.org/alsace/pdf/1921#page=17',
+    'https://vlaanderenvroeger.be/en/flanders-fields/battle/final-offensive.html',
   ],
   places: `
 # --- Germany and Alsace-Lorraine (German since 1871)
@@ -40,7 +43,7 @@ Thionville | | <..>
 Metz | | <..>
 Strasbourg | | <..>
 Colmar | | <..>
-Mulhouse | | <..>
+Mulhouse | | <..1914-08-08, 1914-08-10..1914-08-19, 1914-08-25..>
 Freiburg | Freiburg im Breisgau | <..>
 Thann | Thann, Haut-Rhin | <..1914-08-07
 # --- Neutral Switzerland
@@ -61,7 +64,7 @@ Charleroi | | 1914-08-23..>
 Mons | Mons, Belgium | 1914-08-23..1918-11-11
 Tournai | | 1914-08-24..1918-11-08
 Antwerp | | 1914-10-09..>
-Ghent | | 1914-10-12..>
+Ghent | | 1914-10-12..1918-11-11
 Kortrijk | | 1914-10-12..1918-10-16
 Bruges | | 1914-10-14..1918-10-19
 Ostend | | 1914-10-15..1918-10-17

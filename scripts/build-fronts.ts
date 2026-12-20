@@ -322,6 +322,56 @@ const theatres = parsed.map(({ t, places }) => {
   ids.add(t.id);
   const maxEdgeKm = t.maxEdgeKm ?? 500;
   const located = places.map((p) => ({ ...p, at: cache[p.ref]! }));
+  for (const [name, km] of Object.entries(t.localControlKm ?? {})) {
+    if (!(km > 0 && Number.isFinite(km)) || !located.some((p) => p.name === name && !p.neutral))
+      throw new Error(`${t.id}: invalid isolated post ${name}`);
+  }
+  const used = new Set<string>();
+  for (const group of t.temporaryPositions ?? []) {
+    if (!group.length || !located.find((p) => p.name === group[0])?.held.length)
+      throw new Error(`${t.id}: missing tactical dates`);
+    for (const name of group) {
+      if (
+        used.has(name) ||
+        t.localControlKm?.[name] ||
+        !located.some((p) => p.name === name && !p.neutral)
+      )
+        throw new Error(`${t.id}: invalid temporary position ${name}`);
+      used.add(name);
+    }
+  }
+  if (
+    t.maxSeaEdgeKm !== undefined &&
+    !(t.maxSeaEdgeKm >= maxEdgeKm && Number.isFinite(t.maxSeaEdgeKm))
+  )
+    throw new Error(`${t.id}: invalid sea span`);
+  if (t.inlandReachKm !== undefined && !(t.inlandReachKm >= 0 && Number.isFinite(t.inlandReachKm)))
+    throw new Error(`${t.id}: invalid inland span`);
+  if (t.sectors) {
+    for (const {
+      bounds: [w, s, e, n],
+      horizonDays,
+    } of t.sectors) {
+      if (!(
+        w >= -180 &&
+        e <= 180 &&
+        s >= -90 &&
+        n <= 90 &&
+        w < e &&
+        s < n &&
+        (horizonDays ?? 1) > 0
+      ))
+        throw new Error(`${t.id}: invalid sector`);
+    }
+    for (const p of located) {
+      if (t.localControlKm?.[p.name]) continue;
+      const matched = t.sectors.filter(
+        ({ bounds: [w, s, e, n] }) =>
+          w <= p.at.lon && p.at.lon <= e && s <= p.at.lat && p.at.lat <= n,
+      );
+      if (matched.length !== 1) throw new Error(`${t.id}: ${p.name} must be in one sector`);
+    }
+  }
   let flips = 0;
   for (const p of located) {
     flips += p.held.length * 2;
@@ -375,6 +425,11 @@ const theatres = parsed.map(({ t, places }) => {
     end: dayOf(t.end, t.id),
     horizonDays: t.horizonDays ?? 30,
     maxEdgeKm,
+    ...(t.inlandReachKm !== undefined ? { inlandReachKm: t.inlandReachKm } : {}),
+    ...(t.temporaryPositions ? { temporaryPositions: t.temporaryPositions } : {}),
+    ...(t.maxSeaEdgeKm ? { maxSeaEdgeKm: t.maxSeaEdgeKm } : {}),
+    ...(t.sectors ? { sectors: t.sectors } : {}),
+    ...(t.localControlKm ? { localControlKm: t.localControlKm } : {}),
     clipToLand: t.clipToLand ?? true,
     colorA: t.colorA,
     colorB: t.colorB,

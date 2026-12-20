@@ -17,11 +17,9 @@ import {
 } from './territory';
 
 const TILE = 256;
-/**
- * A tile at this level is about 0.18° wide, a pixel of it some 75 m: as fine as the boundary
- * and coast data painted on it (about 100 m). Closer than that the colours' edges go soft.
- */
-const MAX_LEVEL = 10;
+// Use the same close-up resolution for reconstructed and present-day borders.
+// About 1.2 m per pixel at the equator at maximum zoom.
+const MAX_LEVEL = 16;
 /** If the new tiles are still loading after this, they are shown anyway. */
 const SWAP_AFTER_MS = 1200;
 /**
@@ -53,6 +51,9 @@ class TerritoryTiles {
   readonly tileHeight = TILE;
   readonly minimumLevel = 0;
   readonly maximumLevel = MAX_LEVEL;
+  // Satellite and terrain requests can outlive every territory tile.
+  requests = 0;
+  loading = 0;
   readonly tileDiscardPolicy = undefined;
   readonly errorEvent = new Cesium.Event();
   // The colours are kept to OpenStreetMap's coastline (ODbL): credited with the map's other sources.
@@ -71,6 +72,7 @@ class TerritoryTiles {
   }
 
   requestImage(x: number, y: number, level: number): Promise<HTMLCanvasElement> {
+    this.requests++;
     const r = this.tilingScheme.tileXYToRectangle(x, y, level);
     const rect: TileRect = {
       west: Cesium.Math.toDegrees(r.west),
@@ -87,7 +89,11 @@ class TerritoryTiles {
       this.paint(`${level}/${x}/${y}`, rect, landOnTile(land, rect), cell);
     // Without the land's outline (not loaded yet) the colours reach territorial waters.
     const land = source ? source.forTile(rect.west, rect.south, level) : 'land';
-    return land instanceof Promise ? land.then(paint) : Promise.resolve(paint(land));
+    if (!(land instanceof Promise)) return Promise.resolve(paint(land));
+    this.loading++;
+    return land.then(paint).finally(() => {
+      this.loading--;
+    });
   }
 
   private paint(id: string, rect: TileRect, land: TileLand, cell: TileCell | null) {
@@ -135,6 +141,7 @@ export class TerritoryLayer {
   private current: Cesium.ImageryLayer | null = null;
   private pending: Cesium.ImageryLayer | null = null;
   private pendingSince = 0;
+  private pendingAlpha = 0;
   private key: string | null = null;
   /** A scene asked for while another was still loading: shown next (the latest wins). */
   private queued: TerritoryScene | null = null;
@@ -162,18 +169,20 @@ export class TerritoryLayer {
     }
     if (scene.key === this.key) return;
     this.key = scene.key;
-    this.stats = { countries: scene.polities.length, zones: scene.zones.length };
+    this.stats = { countries: scene.live ? 0 : scene.polities.length, zones: scene.zones.length };
     if (this.pending) {
       // Let the one that is loading finish (scrubbing the timeline would otherwise restart
       // the load for ever and show nothing new); this one follows it.
       this.queued = scene;
       return;
     }
+    const alpha = scene.live ? 0.26 : this.alpha;
+    const provider = new TerritoryTiles(scene);
     const layer = new Cesium.ImageryLayer(
-      new TerritoryTiles(scene) as unknown as Cesium.ImageryProvider,
+      provider as unknown as Cesium.ImageryProvider,
       // Loaded unseen under the layer it replaces (a little, not zero: an invisible layer
       // may not be loaded at all).
-      { alpha: this.current ? 0.004 : this.alpha },
+      { alpha: this.current ? 0.004 : alpha },
     );
     layers.add(layer);
     if (!this.current) {
@@ -182,15 +191,18 @@ export class TerritoryLayer {
       return;
     }
     this.pending = layer;
+    this.pendingAlpha = alpha;
     this.pendingSince = performance.now();
-    this.watch();
+    this.watch(provider);
     this.viewer.scene.requestRender();
   }
 
   /** Swaps to the pending layer once its tiles are in. */
-  private watch(): void {
+  private watch(provider: TerritoryTiles): void {
     if (this.stopWatching) return;
     const scene = this.viewer.scene;
+    let requests = 0;
+    let stableFrames = 0;
     this.stopWatching = scene.postRender.addEventListener(() => {
       if (!this.pending) {
         this.stopWatching?.();
@@ -198,13 +210,20 @@ export class TerritoryLayer {
         return;
       }
       const waited = performance.now() - this.pendingSince;
-      // A frame or two must pass before the globe knows it has tiles to load.
-      const ready = (waited > 60 && scene.globe.tilesLoaded) || waited > SWAP_AFTER_MS;
+      // Allow Cesium to upload the painted tiles and to request their children.
+      // Don't wait on unrelated imagery when this provider has already settled.
+      stableFrames =
+        provider.requests && !provider.loading && provider.requests === requests
+          ? stableFrames + 1
+          : 0;
+      requests = provider.requests;
+      const ready =
+        (waited > 60 && (scene.globe.tilesLoaded || stableFrames >= 3)) || waited > SWAP_AFTER_MS;
       if (!ready) {
         scene.requestRender();
         return;
       }
-      this.pending.alpha = this.alpha;
+      this.pending.alpha = this.pendingAlpha;
       if (this.current) this.viewer.imageryLayers.remove(this.current, true);
       this.current = this.pending;
       this.pending = null;

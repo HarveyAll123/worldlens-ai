@@ -8,5 +8,6 @@ export * from './account';
 export * from './publishers';
 export * from './place-names';
 export * from './fronts';
+export * from './battle-timing';
 export * from './rings';
 export * from './city';

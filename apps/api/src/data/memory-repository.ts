@@ -4,6 +4,9 @@
  * always-available fallback when it is (curated history is shipped with the code).
  */
 import {
+  battlesOnDay,
+  battleAliases,
+  isBattleMarker,
   floorTo,
   inPeriod,
   intersects,
@@ -47,6 +50,7 @@ import {
 import { SearchIndex, type TimeWindow } from './search';
 
 const HOUR = 3_600_000;
+const listedBattles = BATTLE_EVENTS.filter((e) => !battleAliases.has(e.id));
 
 export function toSummary(e: WorldEvent): EventSummary {
   return {
@@ -89,7 +93,7 @@ export class MemoryRepository implements EventRepository {
   private allEvents(nowMs: number): WorldEvent[] {
     return [
       ...HISTORICAL_EVENTS,
-      ...BATTLE_EVENTS,
+      ...listedBattles,
       ...this.demoData(nowMs).events,
       ...[...this.live.values()].map((b) => b.event),
     ];
@@ -117,13 +121,17 @@ export class MemoryRepository implements EventRepository {
       q.mode === 'live'
         ? (e: WorldEvent) => intersects(temporalSpan(e.time), window)
         : (e: WorldEvent) => inPeriod(e.time, window, q.resolution);
+    const battleDay = q.frontDay && q.mode === 'historical' ? battlesOnDay(q.timeMs) : null;
     const matches: WorldEvent[] = [];
     for (const e of this.allEvents(q.nowMs)) {
       if (!q.kinds.includes(e.kind)) continue;
       if (e.isDemo && !q.includeDemo) continue;
       if (q.includeBattles === false && isBattleLayerEvent(e)) continue;
-      if (e.importance < minImportance) continue;
-      if (!inWindow(e)) continue;
+      // Apply this before sorting and limiting, so later battles in the same year
+      // cannot crowd out a battle actually in progress on the map.
+      if (battleDay && isBattleMarker(e.id)) {
+        if (!battleDay(e)) continue;
+      } else if (e.importance < minImportance || !inWindow(e)) continue;
       if (q.bbox && !bboxContains(q.bbox, e.location.lat, e.location.lon)) continue;
       matches.push(e);
     }
@@ -142,7 +150,8 @@ export class MemoryRepository implements EventRepository {
   async getEvent(id: string, nowMs: number): Promise<WorldEvent | null> {
     const live = this.live.get(this.resolveLiveId(id))?.event;
     if (live) return this.withActions(live);
-    const e = this.allEvents(nowMs).find((x) => x.id === id) ?? null;
+    const target = battleAliases.get(id) ?? id;
+    const e = this.allEvents(nowMs).find((x) => x.id === target) ?? null;
     return e ? this.withActions(e) : null;
   }
 
@@ -211,7 +220,7 @@ export class MemoryRepository implements EventRepository {
     for (const e of HISTORICAL_EVENTS) add(e, e.importance >= 4 ? 2 : 1);
     // Only the better-known Wikidata battles, so thousands of minor ones do not swamp the
     // curated timeline.
-    for (const e of BATTLE_EVENTS) if (e.importance >= 3) add(e, 1);
+    for (const e of listedBattles) if (e.importance >= 3) add(e, 1);
     return counts;
   }
 
@@ -235,7 +244,8 @@ export class MemoryRepository implements EventRepository {
       if (conflictId && f.conflictId !== conflictId) return false;
       const from = floorTo(parseIso(f.validFrom), f.datePrecision);
       const to = f.validTo ? parseIso(f.validTo) : Number.POSITIVE_INFINITY;
-      return dateMs >= from && dateMs <= to;
+      // The 38th parallel gives way to the war front at the start of the invasion day.
+      return dateMs >= from && dateMs < to;
     });
   }
 

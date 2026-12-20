@@ -15,12 +15,19 @@ export const WW2_ITALY: TheatreSource = {
   start: '1943-07-10',
   end: '1945-05-02',
   maxEdgeKm: 330,
+  // Bridge the Tyrrhenian Sea without increasing the inland range.
+  maxSeaEdgeKm: 415,
   colorA: 'germany',
   colorB: 'allies',
   politiesA:
-    '^(italy|kingdom of italy|german occupation of italy|italian social republic|allied military government)',
+    '^(italy|kingdom of italy|german occupation of italy|italian social republic|allied military government|italian occupation of corsica$)',
   politiesB: '^$',
   sources: [
+    'https://www.govinfo.gov/content/pkg/GOVPUB-D114-PURL-gpo107596/pdf/GOVPUB-D114-PURL-gpo107596.pdf#page=273',
+    'https://www.raf.mod.uk/what-we-do/our-history/air-historical-branch/second-world-war-campaign-narratives/italian-campaign-1943-1945-vol-ii-operations-june-1944-may-1945/#page=19',
+    'https://www.islepark.it/loperazione-brassard/',
+    'https://www.cheminsdememoire.gouv.fr/sites/default/files/editeur/MC35.pdf#page=6',
+    'https://www.cheminsdememoire.gouv.fr/fr/la-necropole-nationale-de-saint-florent',
     'https://en.wikipedia.org/wiki/Italian_campaign_(World_War_II)',
     'https://en.wikipedia.org/wiki/Allied_invasion_of_Sicily',
     'https://en.wikipedia.org/wiki/Battle_of_Monte_Cassino',
@@ -77,6 +84,18 @@ Chieti | | <..1944-06-09
 Pescara | | <..1944-06-10
 Rome | | <..1944-06-04
 Civitavecchia | | <..1944-06-07
+# Island-wide change at completion of the withdrawal. The coastal
+# supports use that same date, not individual presumed town captures.
+~Alghero coast | @40.56,8.32 | <..1943-09-18
+~Oristano coast | @39.91,8.56 | <..1943-09-18
+~Sant'Antioco | @39.07,8.44 | <..1943-09-18
+~Villasimius coast | @39.14,9.52 | <..1943-09-18
+~Arbatax coast | @39.93,9.69 | <..1943-09-18
+~Orosei coast | @40.38,9.69 | <..1943-09-18
+~Northern Sardinia | @41.22,9.2 | <..1943-09-18
+~Bonifacio road | @41.41,9.18 | <..1943-09-24
+# Operation Brassard, 17–19 June. Completion for the island.
+~Elba | @42.775,10.238 | <..1944-06-19
 Cagliari | @39.22,9.12 | <..1943-09-18
 Sassari | @40.73,8.56 | <..1943-09-18
 Olbia | @40.92,9.5 | <..1943-09-18

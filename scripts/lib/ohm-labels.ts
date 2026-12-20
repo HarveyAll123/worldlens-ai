@@ -35,9 +35,8 @@
  * the period (OpenHistoricalMap maps claims over each other: New Spain over Comancheria), the
  * name moves off that land if the part has room for it (RIVAL_SHARE, CLEAR_KM).
  *
- * Last, the point must pass the app's own inside test (polityAt: bbox, then crossings of the
- * ways); where the ways read differently from the rings made of them, the nearest point that
- * does is used. With it goes the land of the part it is on (`LabelPlace`).
+ * Finally verify each point against the unwrapped rings used for picking.
+ * Record the land area of the part carrying that point (`LabelPlace`).
  */
 import {
   haversineKm,
@@ -52,7 +51,9 @@ import {
   type Poly,
 } from '../../packages/shared/src/geo';
 
-const key = (p: LonLat) => `${p[0]},${p[1]}`;
+import { insideRings, stitchRings, unwrapRing } from '../../packages/shared/src/rings';
+
+const key = (p: LonLat) => `${p[0] === 180 ? -180 : p[0]},${p[1]}`;
 
 /**
  * Lines joined end to end, in either direction, into closed rings (a closed line is a ring on
@@ -389,29 +390,21 @@ export interface LabelledPolity {
   seats?: LonLat[];
 }
 
-/**
- * Inside the polity by the app's own test (polityAt in apps/web/src/globe/ohm.ts, used for
- * clicks and for following a country through time): its bbox, then even–odd crossings of its
- * ways, a way's step across ±180 skipped.
- */
+const outlines = new WeakMap<LabelledPolity, { coarse: number[][]; rings: number[][] }>();
+
+/** Use the same unwrapped rings as picking and painting. Label placement tries
+ * many points against the same polity so prepare its geometry only once. */
 export function insideOwn(p: LabelledPolity, coarse: number[][], [lon, lat]: LonLat): boolean {
   const [w, s, e, n] = p.bbox;
-  if (lon < w || lon > e || lat < s || lat > n) return false;
-  let inside = false;
-  for (const way of p.ways) {
-    const c = coarse[way];
-    if (!c) continue;
-    for (let k = 0; k + 3 < c.length; k += 2) {
-      const x1 = c[k]!;
-      const y1 = c[k + 1]!;
-      const x2 = c[k + 2]!;
-      const y2 = c[k + 3]!;
-      if (Math.abs(x2 - x1) > 180) continue;
-      if (y1 > lat !== y2 > lat && lon < x1 + ((lat - y1) * (x2 - x1)) / (y2 - y1))
-        inside = !inside;
-    }
+  if (lat < s || lat > n || (e - w < 180 && (lon < w || lon > e))) return false;
+  let entry = outlines.get(p);
+  if (!entry || entry.coarse !== coarse) {
+    const rings = stitchRings(p.ways.map((id) => coarse[id]!))
+      .map(unwrapRing)
+      .filter((r): r is number[] => !!r);
+    outlines.set(p, (entry = { coarse, rings }));
   }
-  return inside;
+  return insideRings(entry.rings, lon, lat);
 }
 
 /** How many decimals label points keep (about a kilometre); more for a speck that needs it. */

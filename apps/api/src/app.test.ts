@@ -239,6 +239,39 @@ describe('events', () => {
     const off = await json<{ events: Array<{ id: string }> }>(`${url}&battles=0`);
     expect(off.body.events.some((e) => e.id.startsWith('wd-'))).toBe(false);
   });
+  it('filters by local fighting before limiting, retaining the full campaign dates', async () => {
+    const { json } = setup();
+    const get = async (t: string, frontDay = 1) =>
+      (
+        await json<{ events: Array<{ id: string; time: { end?: string } }> }>(
+          `/api/events?mode=historical&res=year&t=${t}&frontDay=${frontDay}&bbox=30,50,31,51&limit=1`,
+        )
+      ).body.events;
+    const id = 'wd-Q700960';
+    expect(await get('1943-11-02')).toEqual([]);
+    expect(await get('1943-11-03')).toMatchObject([{ id, time: { end: '1943-12-22' } }]);
+    expect(await get('1943-11-06T23:00:00Z')).toMatchObject([{ id }]);
+    expect(await get('1943-11-07')).toEqual([]);
+    expect(await get('1943-11-07', 0)).toMatchObject([{ id }]);
+  });
+  it('serves one marker per action and resolves old links to the same event', async () => {
+    const { json } = setup();
+    for (const [id, canonical, t] of [
+      ['wd-Q4871838', 'wd-Q475544', '1800-05-05'],
+      ['wd-Q2307727', 'wd-Q104726548', '1862-06-17'],
+      ['wd-Q3636551', 'wd-Q188925', '1939-05-11'],
+    ] as const) {
+      const { body } = await json<{ events: { id: string }[] }>(
+        '/api/events?mode=historical&res=day&frontDay=1&t=' + t,
+      );
+      const ids = body.events.map((e) => e.id);
+      expect(ids).toContain(canonical);
+      expect(ids).not.toContain(id);
+      expect((await json<{ event: { id: string } }>('/api/events/' + id)).body.event.id).toBe(
+        canonical,
+      );
+    }
+  });
   it('returns the ceasefire lines valid on a date', async () => {
     const { json } = setup();
     const ids = async (t: string) =>
@@ -246,6 +279,9 @@ describe('events', () => {
         await json<{ frontlines: Array<{ id: string }> }>(`/api/geo/frontlines?t=${t}`)
       ).body.frontlines.map((f) => f.id);
     expect(await ids('1949-01-01')).toEqual(['line-korea-38th-parallel-1945']);
+    expect(await ids('1950-06-24T23:00:00Z')).toEqual(['line-korea-38th-parallel-1945']);
+    expect(await ids('1950-06-25')).toEqual([]);
+    expect(await ids('1953-07-27')).toEqual(['line-korea-mdl-1953']);
     expect(await ids('1960-01-01')).toEqual(['line-korea-mdl-1953']);
     expect((await ids('2026-10-15')).sort()).toEqual([
       'line-cyprus-1974',
@@ -336,6 +372,8 @@ describe('search', () => {
   const cases: Array<[string, string, string]> = [
     ['Berlin 1945', 'PLACE', 'Berlin'],
     ['Waterloo', 'HISTORY', 'Battle of Waterloo'],
+    ['Nomonhan', 'HISTORY', 'Battles of Khalkhin Gol'],
+    ['Möerskirch', 'HISTORY', 'Battle of Messkirch'],
     ['South China Sea', 'PLACE', 'South China Sea'],
     ['Napoleonic Wars', 'CONFLICT', 'Napoleonic Wars'],
     ['Ukraine', 'PLACE', 'Ukraine'],

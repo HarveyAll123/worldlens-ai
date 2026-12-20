@@ -12,7 +12,13 @@ const JOIN_DEG = 0.06;
 /** A boundary left open (an unsettled frontier) is closed straight across a gap up to this share of its length. */
 const CLOSE_SHARE = 0.35;
 
-const endKey = (x: number, y: number) => `${x.toFixed(5)},${y.toFixed(5)}`;
+// A border may be cut at the date line with +180 on one way and -180 on the next.
+const endKey = (x: number, y: number) => `${(x === 180 ? -180 : x).toFixed(5)},${y.toFixed(5)}`;
+
+function distance(x: number, y: number, u: number, v: number): number {
+  const dx = Math.abs(x - u);
+  return Math.hypot(Math.min(dx, 360 - dx), y - v);
+}
 
 interface Chain {
   steps: RingStep[];
@@ -23,7 +29,7 @@ interface Chain {
 
 function lineLength(w: number[]): number {
   let d = 0;
-  for (let k = 2; k < w.length; k += 2) d += Math.hypot(w[k]! - w[k - 2]!, w[k + 1]! - w[k - 1]!);
+  for (let k = 2; k < w.length; k += 2) d += distance(w[k]!, w[k + 1]!, w[k - 2]!, w[k - 1]!);
   return d;
 }
 
@@ -83,7 +89,7 @@ export function stitchOrder(ways: Array<number[] | undefined>): RingStep[][] {
     b: c.a,
     length: c.length,
   });
-  const gap = (p: [number, number], q: [number, number]) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const gap = (p: [number, number], q: [number, number]) => distance(p[0], p[1], q[0], q[1]);
   // Join the two closest loose ends, again and again.
   for (;;) {
     let best = JOIN_DEG;
@@ -167,4 +173,24 @@ export function ringArea(ring: number[]): number {
   for (let k = 0; k + 3 < ring.length; k += 2)
     a += ring[k]! * ring[k + 3]! - ring[k + 2]! * ring[k + 1]!;
   return Math.abs(a) / 2;
+}
+
+/** Even-odd containment for closed, unwrapped rings. For each crossing
+ * consider the point and its two copies in adjacent longitude bands.
+ * A ray starting entirely west of a closed ring crosses an even number
+ * of edges. This also handles separate islands either side of ±180°.
+ */
+export function insideRings(rings: number[][], lon: number, lat: number): boolean {
+  let inside = false;
+  for (const c of rings)
+    for (let k = 0; k + 3 < c.length; k += 2) {
+      const y1 = c[k + 1]!,
+        y2 = c[k + 3]!;
+      if (y1 > lat === y2 > lat) continue;
+      const x = c[k]! + ((lat - y1) * (c[k + 2]! - c[k]!)) / (y2 - y1);
+      if (lon < x) inside = !inside;
+      if (lon - 360 < x) inside = !inside;
+      if (lon + 360 < x) inside = !inside;
+    }
+  return inside;
 }

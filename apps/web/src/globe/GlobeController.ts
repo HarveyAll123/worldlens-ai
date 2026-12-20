@@ -3,6 +3,7 @@
  * by store subscriptions and explicit method calls (no per-frame React work).
  */
 import * as Cesium from 'cesium';
+import { OHM_DETAIL_BELOW_KM } from './ohm';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import {
   OSM_ATTRIBUTION,
@@ -20,6 +21,7 @@ import {
   OutlineLayer,
   PlaceMarkLayer,
   type BorderFeatureLike,
+  type HighlightGeometry,
   type BorderLabel,
   type BorderLineLike,
   type PlaceMarkDraw,
@@ -78,6 +80,8 @@ export interface GlobeCallbacks {
   onGlobeClick?: (lon: number, lat: number) => void;
   /** The user put a hand on the globe (pressed, touched or scrolled it): the view is theirs. */
   onUserInput?: () => void;
+  /** Border detail can start loading during a zoom, before the settled event query. */
+  onDetailView?: (view: { bbox: string; altitudeKm: number }) => void;
   onCamera: (c: { lat: number; lon: number; altitudeKm: number; bbox: string | null }) => void;
   onBaseMapNotice: (notice: string | null) => void;
   onQuality: (q: QualityState) => void;
@@ -654,8 +658,8 @@ export class GlobeController {
     this.placeMark.reducedMotion = v;
   }
 
-  setEvents(events: EventSummary[]): void {
-    this.events.setEvents(events);
+  setEvents(events: EventSummary[], offFront?: ReadonlySet<string>): void {
+    this.events.setEvents(events, offFront);
   }
 
   setEventsVisible(v: boolean): void {
@@ -713,7 +717,9 @@ export class GlobeController {
     const s = TIER_SETTINGS[this.perf.quality.tier];
     const { features, lines, labels } = this.bordersState;
     this.borders.setFeatures(features, {
-      fills: s.borderFills,
+      // When explicit lines are supplied, the feature polygons only place labels.
+      // TerritoryLayer handles the land colour using those same lines.
+      fills: s.borderFills && !lines,
       labelBudget: s.borderLabels,
       outlines: !lines,
       ...(lines ? { lines } : {}),
@@ -723,7 +729,7 @@ export class GlobeController {
     this.relabelPlaces();
   }
 
-  setHighlight(geometry: BorderFeatureLike['geometry'] | null): void {
+  setHighlight(geometry: HighlightGeometry | null): void {
     this.highlight.set(geometry, this.clampToGround);
   }
 
@@ -761,6 +767,20 @@ export class GlobeController {
     }
     // Titles and names are placed again, clear of the mark.
     this.events.relabel();
+  }
+
+  private readonly liveCredit = new Cesium.Credit(
+    `Borders <a href="${OSM_COPYRIGHT_URL}" target="_blank" rel="noopener noreferrer">${OSM_ATTRIBUTION}</a>, <a href="https://github.com/terraecore/world-administrative-boundaries" target="_blank" rel="noopener noreferrer">Terrae</a>`,
+    true,
+  );
+  private liveCredited = false;
+
+  setLiveBorderCredit(visible: boolean): void {
+    if (visible === this.liveCredited) return;
+    const credits = this.viewer.creditDisplay;
+    if (visible) credits.addStaticCredit(this.liveCredit);
+    else credits.removeStaticCredit(this.liveCredit);
+    this.liveCredited = visible;
   }
 
   private readonly osmCredit = new Cesium.Credit(
@@ -826,11 +846,8 @@ export class GlobeController {
    * (territory.ts); null clears them. Not drawn at the lowest graphics quality.
    */
   setTerritories(scene: TerritoryScene | null): void {
-    this.territoryState = scene;
     this.territory.set(TIER_SETTINGS[this.perf.quality.tier].borderFills ? scene : null);
   }
-
-  private territoryState: TerritoryScene | null = null;
 
   /** Fingers on the globe, to tell a tap from a drag, a pinch or a press held. */
   private touch = new TouchGesture();
@@ -839,6 +856,7 @@ export class GlobeController {
   /** A tap waiting a moment to see whether it is the first of a double tap. */
   private pendingTap: { timer: ReturnType<typeof setTimeout>; run: () => void } | null = null;
   /** When the camera last moved (performance clock), and where it was then. */
+  private lastDetailAt = Number.NEGATIVE_INFINITY;
   private cameraMovedAt = Number.NEGATIVE_INFINITY;
   private cameraWas = { position: new Cesium.Cartesian3(), direction: new Cesium.Cartesian3() };
 
@@ -854,6 +872,16 @@ export class GlobeController {
     this.cameraMovedAt = performance.now();
     Cesium.Cartesian3.clone(camera.positionWC, was.position);
     Cesium.Cartesian3.clone(camera.directionWC, was.direction);
+    const altitudeKm = camera.positionCartographic.height / 1000;
+    if (
+      this.cb.onDetailView &&
+      altitudeKm < OHM_DETAIL_BELOW_KM &&
+      this.cameraMovedAt - this.lastDetailAt > 200
+    ) {
+      this.lastDetailAt = this.cameraMovedAt;
+      const bbox = this.cameraBounds();
+      if (bbox) this.cb.onDetailView({ bbox, altitudeKm });
+    }
   }
 
   /**
@@ -1665,10 +1693,18 @@ export class GlobeController {
     this.flyTo(22, 60, 19_000);
   }
 
+  private cameraBounds(): string | null {
+    const rect = this.viewer.camera.computeViewRectangle(this.viewer.scene.globe.ellipsoid);
+    if (!rect) return null;
+    const d = Cesium.Math.toDegrees;
+    return [d(rect.west), d(rect.south), d(rect.east), d(rect.north)]
+      .map((v) => v.toFixed(2))
+      .join(',');
+  }
+
   private reportCamera(): void {
     const camera = this.viewer.camera;
     const carto = camera.positionCartographic;
-    const rect = camera.computeViewRectangle(this.viewer.scene.globe.ellipsoid);
     const altitudeKm = carto.height / 1000;
     const wasDraped = this.clampToGround;
     this.altitudeKm = altitudeKm;
@@ -1677,13 +1713,7 @@ export class GlobeController {
       this.drawFrontlines();
       this.syncDraping();
     }
-    let bbox: string | null = null;
-    if (rect && altitudeKm < 4000) {
-      const d = Cesium.Math.toDegrees;
-      bbox = [d(rect.west), d(rect.south), d(rect.east), d(rect.north)]
-        .map((v) => v.toFixed(2))
-        .join(',');
-    }
+    const bbox = altitudeKm < 4000 ? this.cameraBounds() : null;
     this.cb.onCamera({
       lat: Cesium.Math.toDegrees(carto.latitude),
       lon: Cesium.Math.toDegrees(carto.longitude),

@@ -3,6 +3,7 @@
  * since 1800 that Wikidata gives a coordinate and a date.
  *
  *   pnpm data:battles
+ *   pnpm data:battles --offline  apply date corrections to the existing snapshot
  *
  * Output (committed; CC0): packages/shared/src/data/battles.json — one compact row per battle.
  * Wikidata changes daily, so re-running the script refreshes the snapshot; the output records
@@ -10,11 +11,16 @@
  * Wikipedia article) are skipped so the curated record wins, and the few whose statements
  * mislead the date rules keep the dates set by hand in DATE_OVERRIDES.
  */
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFLICTS } from '../packages/shared/src/data/conflicts';
 import { HISTORICAL_EVENTS } from '../packages/shared/src/data/historical-events';
+import type { Citation } from '../packages/shared/src/schemas';
+import { frontDates } from './battle-dates-fronts';
+import { earlyDates, earlyUnresolved } from './battle-dates-early';
+import { middleDates, middleUnresolved } from './battle-dates-middle';
+import { lateDates, lateUnresolved } from './battle-dates-late';
 import {
   addUnits,
   formatAt,
@@ -224,8 +230,9 @@ export function bestDate(dates: BattleDate[]): BattleDate {
 }
 
 /**
- * Battles that the rules above date wrongly from Wikidata's statements, with the dates their
- * Wikipedia article gives instead and why. Some have a range that takes in the battle's point
+ * Battles that the rules above date wrongly from Wikidata's statements. Corrections come
+ * from the linked article or the additional citation in 'source' (saved in dateSources).
+ * Some have a range that takes in the battle's point
  * in time but is not the battle's own — the siege around a sortie, the campaign around a
  * battle, a range that runs on past the end — which the rules keep, so the battle was listed on
  * days it was not fought. Others have a date that is not the battle's at all: a typo in the
@@ -253,8 +260,281 @@ export function bestDate(dates: BattleDate[]): BattleDate {
  */
 export const DATE_OVERRIDES: Record<
   string,
-  { start: string; end?: string; why: string; description?: string }
+  { start: string; end?: string; why: string; description?: string; source?: Citation }
 > = {
+  ...frontDates,
+  ...earlyDates,
+  ...middleDates,
+  ...lateDates,
+  // The city marker records the occupation, after the approach to Santa Fe.
+  Q5037059: {
+    start: '1846-08-18',
+    why: 'Kearny entered Santa Fe on 18 August. The earlier dates describe the advance toward the city.',
+    source: {
+      title: 'New Mexico – Fort Marcy Ruins',
+      url: 'https://www.nps.gov/articles/000/new-mexico-fort-marcy-ruins.htm',
+      publisher: 'US National Park Service',
+      kind: 'government',
+    },
+  },
+  Q541958: {
+    start: '1914-08-07',
+    end: '1914-08-26',
+    why: 'Two phases of fighting, 7–10 and 14–26 August, were reduced to the final day. The city marker separates the two phases.',
+  },
+  Q662961: {
+    start: '1918-10-24',
+    end: '1918-11-04',
+    why: 'The Vittorio Veneto offensive began on 24 October. Wikidata gives only the last day.',
+  },
+  Q2032683: {
+    start: '1937-02-03',
+    end: '1937-02-08',
+    why: 'The battle for Málaga continued through the fall of the city on 8 February.',
+  },
+  Q269207: {
+    start: '1940-05-12',
+    end: '1940-05-15',
+    why: 'The Meuse crossing on 13 May was one part of the breakthrough at Sedan. The article dates the main action to 12–15 May in its opening paragraph.',
+  },
+  Q2237269: {
+    start: '1940-05-27',
+    end: '1940-06-04',
+    why: 'The Allied counterattacks against the Abbeville bridgehead began on 27 May. Only the last day was listed.',
+  },
+  Q4871210: {
+    start: '1941-05-20',
+    end: '1941-05-30',
+    why: 'The landings on 20 May opened the battle at Heraklion. The article includes the evacuation and its aftermath through 30 May.',
+  },
+  Q4872174: {
+    start: '1941-05-20',
+    end: '1941-05-29',
+    why: 'The defenders at Rethymno fought from 20 through 29 May. Wikidata gives only the first day.',
+  },
+  Q2890419: {
+    start: '1942-04-16',
+    end: '1942-04-19',
+    why: 'The fighting around the Yenangyaung oilfields began on 16 April. Only its final day was listed.',
+  },
+  Q3951255: {
+    start: '1943-11-01',
+    end: '1943-11-03',
+    why: 'The Cape Torokina landings began on 1 November, two days before the listed end of the action.',
+  },
+  Q23751276: {
+    start: '1944-03-06',
+    end: '1944-03-09',
+    why: 'The landing opened the Talasea operation on 6 March. Only the last day was listed.',
+  },
+  Q4271928: {
+    start: '1945-07-01',
+    end: '1945-07-21',
+    why: 'The landing on 1 July opened the battle. The wider Balikpapan operation continued through 21 July.',
+  },
+  Q23965844: {
+    start: '1942-01-09',
+    end: '1942-02-06',
+    why: 'The Toropets–Kholm offensive began on 9 January. Only its final day was listed.',
+  },
+  Q3937377: {
+    start: '1942-01-18',
+    end: '1942-01-31',
+    why: 'The Barvenkovo–Lozovaya offensive began on 18 January. Only its final day was listed.',
+  },
+  Q4315653: {
+    start: '1943-10-06',
+    end: '1943-12-16',
+    why: 'The Nevel operation began on 6 October and continued in the region until about 16 December. Only the latter date was listed.',
+  },
+  Q2670873: {
+    start: '1943-11-20',
+    end: '1943-11-23',
+    why: 'The landings on Makin began on 20 November. The garrison reported the atoll taken on 23 November.',
+  },
+  Q1789376: {
+    start: '1944-01-31',
+    end: '1944-02-04',
+    why: 'Fighting on Kwajalein Island continued into 4 February, a day beyond the earlier end date.',
+    source: {
+      title: 'Operation FLINTLOCK, the Invasion of the Marshall Islands',
+      url: 'https://www.army.mil/article/273394/operation_flintlock_the_invasion_of_the_marshall_islands_january_february_1944',
+      publisher: 'US Army',
+      kind: 'government',
+    },
+  },
+  Q2653174: {
+    start: '1944-06-23',
+    end: '1944-06-29',
+    why: 'The Bobruysk offensive opened on 23 June. The article describes street fighting and liberation on 29 June, a day after its infobox ends.',
+  },
+  Q2661048: {
+    start: '1944-07-05',
+    end: '1944-07-13',
+    why: 'The Vilnius offensive ran from 5 to 13 July. The snapshot gives only the month.',
+  },
+  Q3077958: {
+    start: '1944-07-05',
+    end: '1944-08-29',
+    why: 'The Šiauliai offensive continued until 29 August. Wikidata gives only its opening day.',
+  },
+  Q2237217: {
+    start: '1944-07-07',
+    end: '1944-07-19',
+    why: 'Fighting for Saint-Lô ran from 7 to 19 July. The single date of 24 July is after the battle.',
+  },
+  Q696900: {
+    start: '1944-07-21',
+    end: '1944-08-10',
+    why: 'The recapture of Guam began with the landings on 21 July. Only the last day was listed.',
+  },
+  Q15769736: {
+    start: '1944-08-20',
+    end: '1944-08-26',
+    why: 'The urban battle in Toulon ran from 20 to 26 August. The single date of 28 August is after the fighting in the city.',
+  },
+  Q609030: {
+    start: '1944-09-15',
+    end: '1944-11-27',
+    why: 'The battle on Peleliu began on 15 September. Only the last day was listed.',
+  },
+  Q23747405: {
+    start: '1944-10-21',
+    end: '1944-10-25',
+    why: 'The battle continued through the capture of Carei on 25 October. Only the first day was listed.',
+  },
+  Q2338734: {
+    start: '1944-11-11',
+    end: '1944-11-29',
+    why: 'The battle of Batina began on 11 November. Only the last day was listed.',
+  },
+  Q4870763: {
+    start: '1944-12-16',
+    end: '1944-12-18',
+    why: 'Fighting at Clervaux began on 16 December. Only the last day was listed.',
+  },
+  Q714298: {
+    start: '1944-12-16',
+    end: '1944-12-21',
+    why: 'The battle for St. Vith began on 16 December and the town fell on 21 December.',
+  },
+  Q155103: {
+    start: '1944-12-26',
+    end: '1945-02-13',
+    why: 'The siege proper lasted from the encirclement of Budapest on 26 December to the fall of Buda on 13 February. The October offensive was a wider operation.',
+  },
+  Q708253: {
+    start: '1945-01-20',
+    end: '1945-02-09',
+    why: 'The offensive against the Colmar Pocket began on 20 January. Only the last day was listed.',
+  },
+  Q664581: {
+    start: '1945-02-13',
+    end: '1945-05-06',
+    why: 'Breslau was besieged from 13 February until its surrender on 6 May. The January start precedes the siege.',
+  },
+  Q13423520: {
+    start: '1945-04-16',
+    end: '1945-04-19',
+    why: 'The battle on the Oder and Neisse ran from 16 to 19 April. The snapshot gives only the month.',
+  },
+  Q484494: {
+    start: '1950-07-05',
+    why: 'Task Force Smith fought at Osan on 5 July, one day later than the snapshot records.',
+    source: {
+      title: 'The Korean War',
+      url: 'https://www.army.mil/koreanwar/',
+      publisher: 'US Army',
+      kind: 'government',
+    },
+  },
+  Q6808488: {
+    start: '1950-10-17',
+    end: '1950-10-19',
+    why: 'The article describes fighting from 17 to 19 October. UN forces entered Pyongyang on the 19th, before the single date in the snapshot.',
+  },
+  Q1538855: {
+    start: '1944-09-17',
+    end: '1944-10-22',
+    why: 'The assault force landed on Angaur on 17 September, two days after the landings on Peleliu.',
+    source: {
+      title: 'The Approach to the Philippines',
+      publisher: 'US Army Center of Military History',
+      url: 'https://history.army.mil/portals/143/Images/Publications/catalog/5-8.pdf#page=547',
+      kind: 'government',
+    },
+  },
+  Q1330136: {
+    start: '2004-11-07',
+    end: '2004-12-23',
+    why: 'The second battle of Fallujah began on 7 November. Only the last day was listed.',
+  },
+  Q1616794: {
+    start: '2007-03-06',
+    end: '2007-05-30',
+    why: 'Operation Achilles began on 6 March. Only its final day was listed.',
+  },
+  Q199416: {
+    start: '2012-09-11',
+    end: '2012-09-12',
+    why: 'The Benghazi attacks continued past midnight into 12 September.',
+  },
+  Q20984686: {
+    start: '2012-09-23',
+    end: '2015-09-09',
+    why: 'The siege continued until the capture of Abu al-Duhur airbase in September 2015. Only the first day was listed.',
+  },
+  Q24205448: {
+    start: '2016-05-22',
+    end: '2016-06-26',
+    why: 'The operation to retake Fallujah began on 22 May. The city was retaken on 26 June. The later attack on a departing convoy was outside the city.',
+    source: {
+      title: 'Report on Human Rights in Iraq, January to June 2016, p. 15',
+      publisher: 'UNAMI and OHCHR',
+      url: 'https://www.ecoi.net/en/file/local/1432489/1930_1526371767_unami-ohchr-report-on-human-rights-in-iraq-jan-to-june-2016-final-20nov2016.pdf#page=31',
+      kind: 'primary',
+    },
+  },
+  Q23701421: {
+    start: '2016-05-31',
+    end: '2016-08-27',
+    why: 'The Manbij offensive began on 31 May. Operations in the surrounding region continued after the capture of the city.',
+  },
+  Q27915277: {
+    start: '2016-11-06',
+    end: '2017-02-23',
+    why: 'The battle for al-Bab continued into February 2017. Only its opening day was listed.',
+  },
+  Q30041564: {
+    start: '2017-05-23',
+    end: '2017-10-23',
+    why: 'The siege of Marawi began in May. Only its last day in October was listed.',
+  },
+  Q30140821: {
+    start: '2017-06-06',
+    end: '2017-10-17',
+    why: 'Fighting inside Raqqa began in June. Only the last day of the battle was listed.',
+  },
+  Q101305942: {
+    start: '2020-11-06',
+    end: '2020-11-08',
+    why: 'The battle for Shusha ran from 6 to 8 November. The snapshot gives only the month.',
+  },
+  Q123058059: {
+    start: '2023-10-07',
+    end: '2023-10-10',
+    why: 'The battle at Sufa took place from 7 to 10 October. The snapshot gives only the month.',
+  },
+  Q123697491: {
+    start: '2023-12-01',
+    end: '2024-04-07',
+    why: 'The siege of Khan Yunis continued until the April withdrawal. Only the first day was listed.',
+  },
+  Q131920479: {
+    start: '2025-01-23',
+    end: '2025-01-30',
+    why: 'The Goma offensive began with the encirclement and continued through fighting on the outskirts. The single date of 25 January misses the capture.',
+  },
   // Battle of Athos
   Q2659098: {
     start: '1807-07-01',
@@ -347,11 +627,6 @@ export const DATE_OVERRIDES: Record<
   Q4438368: {
     start: '1840-07-23',
     why: '23 July 1840, 11 July in the Julian calendar Russia then used, as the Russian article gives it (the English one gives the Julian date, and both, as 11–23 July, in its infobox); Wikidata gives the Julian date as a Gregorian one.',
-  },
-  // Siege of Messina
-  Q16529026: {
-    start: '1848-09',
-    why: "September 1848, when the Bourbon army took the city back; Wikidata's range, September 1847 – 24 August 1848, ends before it.",
   },
   // Battle of Gur Amba
   Q2888652: {
@@ -807,7 +1082,136 @@ function importance(sitelinks: number): 1 | 2 | 3 | 4 {
   return 1;
 }
 
+/** These entries retain their recorded precision. Some sources date one action
+ * within the event but do not establish the duration of the entire event. */
+interface IncompleteDate {
+  description?: string;
+  start?: string;
+  end?: string;
+  reason: string;
+  url: string;
+  confirmed?: string | readonly string[];
+}
+export const INCOMPLETE_DATES: Record<string, IncompleteDate> = {
+  ...earlyUnresolved,
+  ...middleUnresolved,
+  ...lateUnresolved,
+};
+
+// A better-supported month can replace a placeholder year even when the day
+// remains unknown. Keep the same precision and attribution in both build modes.
+for (const [id, review] of Object.entries(INCOMPLETE_DATES)) {
+  if (!review.start) continue;
+  DATE_OVERRIDES[id] = {
+    start: review.start,
+    ...(review.description ? { description: review.description } : {}),
+    ...(review.end ? { end: review.end } : {}),
+    why: review.reason,
+    source: {
+      title: 'Evidence for the date of ' + id,
+      publisher: new URL(review.url).hostname,
+      url: review.url,
+      kind: 'other',
+    },
+  };
+}
+
+function dateNotes(rows: unknown[][]) {
+  const dateOverrides: Record<string, string> = {};
+  const dateSources: Record<string, Citation> = {};
+  const dateReviews: Record<string, IncompleteDate> = {};
+  for (const [id] of rows) {
+    const review = INCOMPLETE_DATES[String(id)];
+    if (review) dateReviews[String(id)] = review;
+    const set = DATE_OVERRIDES[String(id)];
+    if (!set) continue;
+    dateOverrides[String(id)] = set.why;
+    if (set.source) dateSources[String(id)] = set.source;
+  }
+  return { dateOverrides, dateSources, dateReviews };
+}
+
+const byStart = (a: unknown[], b: unknown[]) =>
+  String(a[4]).localeCompare(String(b[4])) || String(a[0]).localeCompare(String(b[0]));
+
+// Some parent items identify a particular campaign, or lack an enwiki link.
+// Match full labels only, and apply the same date guard as for article titles.
+const campaignParents: Record<string, string> = {
+  'First Carlist War': 'first-carlist-war',
+  'Mali War': 'mali-war',
+  'War of the Sixth Coalition': 'napoleonic-wars',
+  'War of 1812': 'war-of-1812',
+  'War of the Second Coalition': 'war-second-coalition',
+  'War of the Pacific': 'war-of-the-pacific',
+  'Cambodian Civil War': 'cambodian-civil-war',
+  'Syrian civil war': 'syrian-civil-war',
+  'Iraqi Civil War of 2014–2017': 'war-in-iraq-2013',
+  'War of the Third Coalition': 'napoleonic-wars',
+  'War of the Fourth Coalition': 'napoleonic-wars',
+  'Peninsular War': 'napoleonic-wars',
+  'Crimean War': 'crimean-war',
+  'Caucasian campaign of the Crimean War': 'crimean-war',
+  'Anglo-Zulu War': 'anglo-zulu-war',
+  'Russian Civil War': 'russian-civil-war',
+  'Polish–Ukrainian War': 'polish-ukrainian-war',
+  '1948 Palestine war': 'arab-israeli',
+  '1948 Arab–Israeli War': 'arab-israeli',
+  'Six-Day War': 'arab-israeli',
+  'Suez Crisis': 'arab-israeli',
+  'Yom Kippur War': 'arab-israeli',
+  'Gulf War': 'gulf-war',
+  '2003 invasion of Iraq': 'iraq-war',
+  'Iraq War': 'iraq-war',
+  'Libyan Civil War': 'libya-2011',
+  'War in Iraq (2013–2017)': 'war-in-iraq-2013',
+  'full-scale Russo-Ukrainian war': 'russo-ukrainian-war',
+  'southern front of the Russo-Ukrainian war': 'russo-ukrainian-war',
+};
+const conflictByLabel = new Map(
+  Object.entries(campaignParents).map(([k, v]) => [
+    k,
+    CONFLICTS.find((c) => c.id === 'conflict-' + v),
+  ]),
+);
+// A battle links to a curated conflict only inside that conflict's years (±1): Wikidata's
+// "part of" chains can climb into a later, broader dispute (e.g. 1920s battles of the Chinese
+// Civil War → Cross-Strait relations, which starts in 1949).
+const year = (iso: string) => Number(/^-?\d+/.exec(iso)?.[0]);
+const withinConflict = (start: string, c: (typeof CONFLICTS)[number]) =>
+  year(start) >= year(c.time.start) - 1 && (!c.time.end || year(start) <= year(c.time.end) + 1);
+
+async function updateSnapshot() {
+  const file = JSON.parse(await readFile(OUT, 'utf8')) as {
+    rows: unknown[][];
+    dateOverrides: Record<string, string>;
+  };
+  for (const id of Object.keys(file.dateOverrides))
+    if (!DATE_OVERRIDES[id])
+      throw new Error(`Restoring Wikidata's dates for ${id} requires a fresh download`);
+  for (const row of file.rows) {
+    // The bundled snapshot retains the immediate parent and nearest war.
+    // Apply the same conflict labels when refreshing without a network fetch.
+    for (const label of [row[11], row[12]]) {
+      const match = conflictByLabel.get(String(label));
+      if (match && withinConflict(String(row[4]), match)) {
+        row[13] = match.id;
+        break;
+      }
+    }
+    const set = DATE_OVERRIDES[String(row[0])];
+    if (!set) continue;
+    const date = statedDate(set.start, set.end);
+    if (set.description) row[2] = set.description;
+    row.splice(4, 3, date.start, date.end, date.precision);
+    row.length = 16;
+    if (date.dateLabel) row.push(date.dateLabel);
+  }
+  file.rows.sort(byStart);
+  await writeFile(OUT, JSON.stringify({ ...file, ...dateNotes(file.rows) }) + '\n');
+}
+
 async function main() {
+  if (process.argv.includes('--offline')) return updateSnapshot();
   const battles = await fetchBattles();
   console.log(`battles with date + coordinates: ${battles.size}`);
   // A date set by hand can go once Wikidata gives it (and the description set with it, if
@@ -837,12 +1241,6 @@ async function main() {
   // Case-insensitive: Wikipedia renames articles ("Russo-Ukrainian War" → "Russo-Ukrainian war").
   const titleKey = (t: string) => t.replace(/_/g, ' ').toLowerCase();
   const conflictByArticle = new Map(CONFLICTS.map((c) => [titleKey(c.wikipediaTitle), c]));
-  // A battle links to a curated conflict only inside that conflict's years (±1): Wikidata's
-  // "part of" chains can climb into a later, broader dispute (e.g. 1920s battles of the Chinese
-  // Civil War → Cross-Strait relations, which starts in 1949).
-  const year = (iso: string) => Number(/^-?\d+/.exec(iso)?.[0]);
-  const withinConflict = (start: string, c: (typeof CONFLICTS)[number]) =>
-    year(start) >= year(c.time.start) - 1 && (!c.time.end || year(start) <= year(c.time.end) + 1);
   const ancestry = (start: string[]): string[] => {
     const chain: string[] = [];
     let level = start;
@@ -873,7 +1271,9 @@ async function main() {
       let conflictId: string | null = null;
       for (const id of chain) {
         const article = items.get(id)?.article;
-        const match = article ? conflictByArticle.get(titleKey(article)) : undefined;
+        const match =
+          conflictByLabel.get(items.get(id)?.label ?? '') ??
+          (article ? conflictByArticle.get(titleKey(article)) : undefined);
         if (match && withinConflict(b.date.start, match)) {
           conflictId = match.id;
           break;
@@ -902,10 +1302,7 @@ async function main() {
         ...(b.date.dateLabel ? [b.date.dateLabel] : []),
       ];
     })
-    .sort(
-      (a, b) =>
-        String(a[4]).localeCompare(String(b[4])) || String(a[0]).localeCompare(String(b[0])),
-    );
+    .sort(byStart);
 
   const file = {
     source: 'Wikidata (https://www.wikidata.org), CC0 1.0',
@@ -929,13 +1326,7 @@ async function main() {
       'participants',
       'dateLabel',
     ],
-    // Where a battle's dates come from its Wikipedia article instead, and why (DATE_OVERRIDES).
-    dateOverrides: Object.fromEntries(
-      rows.flatMap((r) => {
-        const set = DATE_OVERRIDES[String(r[0])];
-        return set ? [[r[0], set.why]] : [];
-      }),
-    ),
+    ...dateNotes(rows),
     rows,
   };
   await writeFile(OUT, JSON.stringify(file) + '\n');

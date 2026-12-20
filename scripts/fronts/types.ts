@@ -1,3 +1,5 @@
+import type { FrontSector } from '../../packages/shared/src/fronts';
+
 /**
  * How a front's theatre is written down (scripts/fronts/*.ts) before `pnpm data:fronts` turns
  * it into packages/shared/src/data/fronts/theatres.json.
@@ -18,13 +20,18 @@
  * Lines starting with "#" are comments.
  */
 export interface TheatreSource {
+  sectors?: FrontSector[];
+  temporaryPositions?: string[][];
+  maxSeaEdgeKm?: number;
+  inlandReachKm?: number;
+  localControlKm?: Record<string, number>;
   id: string;
   name: string;
   war: string;
   conflictId: string;
   sideA: string;
   sideB: string;
-  /** ISO days between which the theatre has a front. */
+  /** First and last ISO days to draw, both inclusive. */
   start: string;
   end: string;
   /** Default 30. */

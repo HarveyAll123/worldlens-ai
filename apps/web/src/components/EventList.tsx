@@ -1,5 +1,5 @@
 /** Text route to the events on the globe (accessibility; works without WebGL). */
-import { parseIso, type EventSummary } from '@worldlens/shared';
+import { formatAt, parseIso, type EventSummary } from '@worldlens/shared';
 import { useVisibleEvents } from '../hooks/useData';
 import { temporalWithPrecision } from '../lib/format';
 import { TIER_SETTINGS } from '../perf/tiers';
@@ -59,6 +59,17 @@ export function EventRowLines({ e, place = true }: { e: EventSummary; place?: bo
 export function EventList() {
   const tier = useAppStore((s) => s.qualityTier);
   const mode = useAppStore((s) => s.mode);
+  const battleDay = useAppStore((s) =>
+    s.mode === 'historical' &&
+    (s.layers.frontlines || s.layers.territories) &&
+    s.layers.history &&
+    s.layers.battles &&
+    s.kindFilter !== 'news' &&
+    s.resolution !== 'day' &&
+    s.resolution !== 'hour'
+      ? formatAt(s.timeMs, 'day', { upper: false })
+      : null,
+  );
   const kindFilter = useAppStore((s) => s.kindFilter);
   const setKindFilter = useAppStore((s) => s.setKindFilter);
   const selectedId = useAppStore((s) => s.selectedEventId);
@@ -104,6 +115,9 @@ export function EventList() {
         </div>
       </div>
       <div className="space-y-2 px-3.5 pb-2">
+        {battleDay && (
+          <p className="text-[11px] text-white/55">Battle markers follow the map on {battleDay}.</p>
+        )}
         {mode === 'live' && live && live.provider && live.count === 0 && (
           <Notice tone="info">
             Live news is{' '}

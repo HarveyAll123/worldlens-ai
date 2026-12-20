@@ -23,10 +23,12 @@ export const WW1_ITALIAN_FRONT: TheatreSource = {
     'https://en.wikipedia.org/wiki/Italian_front_(World_War_I)',
     'https://en.wikipedia.org/wiki/Battle_of_Caporetto',
     'https://en.wikipedia.org/wiki/Battle_of_Vittorio_Veneto',
+    'https://en.wikipedia.org/wiki/Battle_of_San_Matteo',
   ],
   places: `
 # --- Austria-Hungary
 Innsbruck | | <..>
+Punta San Matteo | @46.38,10.57 | <..1918-08-13, 1918-09-03..1918-11-03
 Bolzano | | <..>
 Trento | | <..1918-11-03
 Rovereto | | <..1918-11-02
@@ -41,6 +43,7 @@ Caporetto | Kobarid | <..1915-05-24, 1917-10-24..>
 Monfalcone | | <..1915-06-09, 1917-10-27..>
 Cortina d'Ampezzo | | <..1915-05-29, 1917-11-05..>
 # --- Italy
+Ponte di Legno | @46.26,10.51 | -
 Asiago | @45.876,11.510 | 1916-05-28..1916-06-25, 1917-11-10..>
 Cividale | Cividale del Friuli | 1917-10-27..>
 Udine | | 1917-10-28..1918-11-03

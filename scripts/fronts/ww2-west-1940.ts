@@ -13,7 +13,7 @@ export const WW2_WEST_1940: TheatreSource = {
   sideA: 'Germany',
   sideB: 'France, Britain, Belgium and the Netherlands',
   start: '1940-05-10',
-  end: '1940-06-25',
+  end: '1940-06-24', // The occupation theatre takes over on the 25th.
   horizonDays: 8,
   maxEdgeKm: 420,
   colorA: 'germany',

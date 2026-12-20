@@ -1,6 +1,8 @@
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import {
+  battleSiteWindows,
+  battleContexts,
   parseIso,
   relationLabel,
   resolutionFor,
@@ -68,6 +70,9 @@ function ImageBlock({ image, alt }: { image: NonNullable<WorldEvent['image']>; a
 
 function Header({ e }: { e: WorldEvent }) {
   const t = temporalWithPrecision(e.time);
+  const frontDay = useAppStore((s) => s.layers.frontlines || s.layers.territories);
+  const sites = frontDay ? battleSiteWindows(e.id) : undefined;
+  const context = frontDay ? battleContexts.get(e.id) : undefined;
   return (
     <div className="px-4 pb-3 pt-3">
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
@@ -100,6 +105,18 @@ function Header({ e }: { e: WorldEvent }) {
           <span className="text-white/35"> · {relativeTime(e.updatedAt ?? e.time.start)}</span>
         )}
       </p>
+      {sites?.length === 0 && (
+        <p className="mt-1 text-[11.5px] text-white/60">
+          No confirmed day at this location. This event is available in the full calendar.
+        </p>
+      )}
+      {sites?.map((site) => (
+        <p key={site.start} className="mt-1 text-[11.5px] text-white/60">
+          {site.approximate ? 'Map marker near ' + site.place : 'Confirmed action'} ·{' '}
+          {temporalWithPrecision(site).label}
+        </p>
+      ))}
+      {context && <p className="mt-1 text-[11.5px] text-white/60">{context.note}</p>}
     </div>
   );
 }
@@ -587,7 +604,16 @@ function HistoricalContext({ id }: { id: string }) {
                 onClick={() => {
                   const s = useAppStore.getState();
                   if (r.event.kind === 'news') s.returnToLive();
-                  else s.setTime(parseIso(r.event.time.start), resolutionFor(r.event.time));
+                  else {
+                    const site =
+                      s.layers.frontlines || s.layers.territories
+                        ? battleSiteWindows(r.event.id)?.[0]
+                        : undefined;
+                    s.setTime(
+                      parseIso(site?.start ?? r.event.time.start),
+                      site ? 'day' : resolutionFor(r.event.time),
+                    );
+                  }
                   s.selectEvent(r.event.id);
                   s.flyTo({
                     lat: r.event.location.lat,

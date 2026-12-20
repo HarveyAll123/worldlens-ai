@@ -326,6 +326,7 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
     kinds: z.string().optional(),
     demo: z.enum(['0', '1']).default('1'),
     battles: z.enum(['0', '1']).default('1'),
+    frontDay: z.enum(['0', '1']).default('0'),
     limit: z.coerce.number().int().min(1).max(MAX_EVENTS_PER_REQUEST).default(200),
   });
 
@@ -352,6 +353,7 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
       kinds,
       includeDemo: q.demo === '1',
       includeBattles: q.battles === '1',
+      frontDay: q.frontDay === '1',
       limit: q.limit,
     });
     c.header('Cache-Control', q.mode === 'live' ? 'no-store' : 'public, max-age=300');

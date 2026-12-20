@@ -4,6 +4,7 @@
  * "Ukraine", "Napoleonic Wars".
  */
 import {
+  battleAliases,
   extractYears,
   intersects,
   normalizeText,
@@ -14,7 +15,7 @@ import {
   type Temporal,
   type WorldEvent,
 } from '@worldlens/shared';
-import { CONFLICTS, isBattleLayerEvent } from '@worldlens/shared/data';
+import { BATTLE_EVENTS, CONFLICTS, isBattleLayerEvent } from '@worldlens/shared/data';
 import {
   COUNTRIES,
   PLACES,
@@ -36,13 +37,20 @@ interface IndexedEvent {
   people: Set<string>;
 }
 
+// Keep alternate names searchable even when the map shows one shared record.
+const alternateTitles = new Map<string, string[]>();
+for (const event of BATTLE_EVENTS) {
+  const id = battleAliases.get(event.id);
+  if (id) alternateTitles.set(id, [...(alternateTitles.get(id) ?? []), ...tokenize(event.title)]);
+}
+
 export class SearchIndex {
   private events: IndexedEvent[] = [];
 
   setEvents(events: WorldEvent[]): void {
     this.events = events.map((event) => ({
       event,
-      title: new Set(tokenize(event.title)),
+      title: new Set([...tokenize(event.title), ...(alternateTitles.get(event.id) ?? [])]),
       body: new Set(
         tokenize(`${event.summary ?? ''} ${event.tags.join(' ')} ${event.whyItMatters ?? ''}`),
       ),

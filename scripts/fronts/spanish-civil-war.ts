@@ -21,6 +21,7 @@ export const SPANISH_CIVIL_WAR: TheatreSource = {
   politiesA: '^$',
   politiesB: '^(spain|revolutionary catalonia)$',
   sources: [
+    'https://en.wikipedia.org/wiki/Battle_of_Bielsa_pocket',
     'https://en.wikipedia.org/wiki/Spanish_Civil_War',
     'https://en.wikipedia.org/wiki/War_in_the_North',
     'https://en.wikipedia.org/wiki/Aragon_Offensive',
@@ -49,6 +50,9 @@ Vitoria | @42.85,-2.67 | 1936-07-19..>
 Pamplona | @42.82,-1.64 | 1936-07-19..>
 Jaca | @42.57,-0.55 | 1936-07-20..>
 Huesca | @42.14,-0.41 | 1936-07-19..>
+Bielsa | @42.633,0.217 | 1938-06-06..>
+# The Republican rearguard evacuated over the pass on the night of 15–16 June.
+~Bielsa pass | @42.705,0.181 | 1938-06-16..>
 Zaragoza | @41.65,-0.89 | 1936-07-19..>
 Teruel | @40.34,-1.11 | 1936-07-20..1938-01-08, 1938-02-22..>
 Belchite | @41.3,-0.75 | 1936-07-20..1937-09-06, 1938-03-10..>

@@ -199,6 +199,7 @@ export const api = {
       kinds?: string;
       demo: boolean;
       battles: boolean;
+      frontDay?: boolean;
       limit: number;
     },
     signal?: AbortSignal,
@@ -211,6 +212,7 @@ export const api = {
       limit: String(p.limit),
     });
     if (p.t) q.set('t', p.t);
+    if (p.frontDay) q.set('frontDay', '1');
     if (p.bbox) q.set('bbox', p.bbox);
     if (p.kinds) q.set('kinds', p.kinds);
     return call<EventsResponse>(`/api/events?${q}`, { signal });

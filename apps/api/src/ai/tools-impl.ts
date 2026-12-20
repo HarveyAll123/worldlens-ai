@@ -744,7 +744,7 @@ export async function runServerTool(
           a: names(la, msA),
           b: names(lb, msB),
           ...(fronts.length ? { fronts_between_the_dates: fronts } : {}),
-          note: 'Reconstructed fronts are approximate: exact where a listed place changed hands, interpolated in between. Ceasefire lines compare only where dated geometry exists for both dates.',
+          note: 'Reconstructed fronts are approximate. Dates can be uncertain and the line between places is interpolated. Ceasefire lines compare only where dated geometry exists for both dates.',
         },
         citations,
       };

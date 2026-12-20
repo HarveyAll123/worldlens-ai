@@ -4,11 +4,15 @@
  *
  * Each polity (country, colony, occupation regime …) has a start/end date and the ways that
  * bound it. Neighbouring OHM boundaries share way objects, so on a given day a way bounded by
- * two active polities is a land border between them. A way bounded by only one is a coastline
- * (or faces territory OHM has not mapped) and is not drawn — imagery shows coasts far better
- * than boundary data, and drawing them is what made historical borders look "off the land".
+ * two active polities is usually a land border. A land mask separates inland ways from
+ * coastlines and maritime limits, including ways that cross the shoreline.
  */
 import type { BorderLineLike } from './GeometryLayers';
+import { insideRings } from '@worldlens/shared';
+import { polityShape } from './territory';
+
+// Used by both the moving-camera preview and the settled view.
+export const OHM_DETAIL_BELOW_KM = 1800;
 
 export interface OhmPolity {
   name: string;
@@ -56,6 +60,7 @@ export function parseOhmIndex(json: {
   tiles: string[];
   polities: Row[];
   carried?: Row[];
+  inland?: Row[];
 }): OhmIndex {
   const row = ([name, start, end, wikidata, label, bbox, deltas, tier, clip]: Row): OhmPolity => {
     let acc = 0;
@@ -76,9 +81,48 @@ export function parseOhmIndex(json: {
     retrieved: json.retrieved,
     tileDeg: json.tileDeg,
     tiles: new Set(json.tiles),
-    polities: json.polities.map(row),
+    polities: joinInland(json.polities.map(row), (json.inland ?? []).map(row)),
     carried: (json.carried ?? []).map(row),
   };
+}
+
+// Preserve the source records for repeatable builds. At index load time
+// fold each reviewed addition into the corresponding dated outline once,
+// so painting, borders and picking all use the same polygon. Shared ways
+// cancel, including the old edge along the inside of an attached strip.
+function joinInland(polities: OhmPolity[], additions: OhmPolity[]): OhmPolity[] {
+  if (!additions.length) return polities;
+  const date = (d: string | null) => (d ? (d + '-01-01').slice(0, 10) : '9999-12-31');
+  for (const patch of additions) {
+    const start = date(patch.start);
+    const end = date(patch.end);
+    let cursor = start;
+    const candidates = polities
+      .filter((p) => p.name === patch.name && date(p.start) < end && date(p.end) > start)
+      .sort((a, b) => a.start.localeCompare(b.start));
+    for (const p of candidates) {
+      const from = date(p.start) > start ? date(p.start) : start;
+      const to = date(p.end) < end ? date(p.end) : end;
+      if (from < cursor) throw new Error('Ambiguous inland addition for ' + patch.name);
+      if (cursor < from) polities.push({ ...patch, start: cursor, end: from });
+      if (date(p.start) < from) polities.push({ ...p, end: from });
+      if (date(p.end) > to) polities.push({ ...p, start: to });
+      const ways = new Set(p.ways);
+      for (const way of patch.ways) if (!ways.delete(way)) ways.add(way);
+      p.ways = [...ways].sort((a, b) => a - b);
+      p.start = from;
+      p.end = to === '9999-12-31' ? null : to;
+      p.bbox = [
+        Math.min(p.bbox[0], patch.bbox[0]),
+        Math.min(p.bbox[1], patch.bbox[1]),
+        Math.max(p.bbox[2], patch.bbox[2]),
+        Math.max(p.bbox[3], patch.bbox[3]),
+      ];
+      cursor = to;
+    }
+    if (cursor < end) polities.push({ ...patch, start: cursor });
+  }
+  return polities.sort((a, b) => a.start.localeCompare(b.start));
 }
 
 /** Polities in force on `day` ("YYYY-MM-DD"): start ≤ day < end. */
@@ -86,9 +130,19 @@ export function activeOn(polities: OhmPolity[], day: string): OhmPolity[] {
   return polities.filter((p) => p.start <= day && (!p.end || p.end > day));
 }
 
-/** Distance (degrees, ~5 km) at which two separately drawn boundary ways are one border. */
-const ADJACENT_DEG = 0.05;
+/** Two separate traces can differ slightly even when their entire course agrees. */
+const ADJACENT_DEG = 0.012;
 const GRID_DEG = 0.25;
+
+export interface OhmWays {
+  ways: number[][];
+  classes: string;
+  /** Exact bounds of detailed ways extending beyond their storage tile. */
+  spill?: Record<string, number[][]>;
+  /** Short landward strokes for ways that continue as a maritime boundary.
+   * The full ways stay intact for country rings and picking. */
+  borderParts?: Record<number, number[]>;
+}
 
 /**
  * Borders to draw on a day, from the ways bounding the polities in force:
@@ -99,23 +153,48 @@ const GRID_DEG = 0.25;
  * `classes` (from the build: '2' inland, '1' near the coast, '0' at sea) keeps coastlines and
  * maritime limits off the map. Without it, only shared ways are drawn.
  */
-export function landBorders(active: OhmPolity[], coarse?: number[][], classes?: string): number[] {
+export function landBorders(
+  active: OhmPolity[],
+  coarse?: number[][],
+  classes?: string,
+  borderParts?: OhmWays['borderParts'],
+  koreanWarFront = false,
+): number[] {
   const owners = new Map<number, number[]>();
   active.forEach((p, i) => {
-    for (const w of p.ways) {
-      const list = owners.get(w);
-      if (list) list.push(i);
-      else owners.set(w, [i]);
+    for (const id of p.ways) {
+      const list = owners.get(id);
+      if (!list) owners.set(id, [i]);
+      else if (list.at(-1) !== i) list.push(i);
     }
   });
   const shared: number[] = [];
   const inland: number[] = [];
+  const pieces: [number, number[]][] = [];
   for (const [w, o] of owners) {
+    // In the war view the 38th parallel was a prewar division, often well
+    // behind the front. Keep it in the political-only view. The armistice
+    // boundary is a different set of ways and must never be suppressed.
+    if (
+      koreanWarFront &&
+      o.length === 2 &&
+      o.every((i) => /^(North|South) Korea$/.test(active[i]!.name)) &&
+      coarse?.[w]?.every((v, i) => i % 2 === 0 || v === 38)
+    )
+      continue;
     const where = classes?.[w];
-    if (o.length >= 2) {
-      if (where !== '0') shared.push(w);
-    } else if (where === '2') inland.push(w);
+    // A shared coastal river can dip in and out of the land mask. Keep it
+    // whole. Only trim a shared line if it becomes a maritime limit.
+    if (o.length >= 2 && where !== '0') shared.push(w);
+    else if (where === '2') inland.push(w);
+    else if (borderParts?.[w]) {
+      for (const part of borderParts[w]!) {
+        pieces.push([part, o]);
+        (o.length >= 2 ? shared : inland).push(part);
+      }
+    }
   }
+  for (const [part, o] of pieces) owners.set(part, o);
   const kept = coarse ? withoutDuplicates(inland, shared, owners, coarse) : inland;
   return [...shared, ...kept].sort((a, b) => a - b);
 }
@@ -135,14 +214,16 @@ function withoutDuplicates(
   const cellKey = (gx: number, gy: number) => (gx + 2048) * 4096 + gy + 2048;
   const cell = (x: number, y: number) =>
     cellKey(Math.floor(x / GRID_DEG), Math.floor(y / GRID_DEG));
-  // Sample the middle of each line only: its ends touch the borders it connects to, which is
-  // not duplication. The grid needs only the cells these points fall in.
+  // Check both ends as well. A way can follow a neighbour closely down a river
+  // and then diverge for the last few km. Dropping it leaves a visible gap.
   const samples = new Map<number, Array<[number, number]>>();
   const wanted = new Set<number>();
   for (const w of inland) {
     const c = coarse[w];
     if (!c || c.length < 4) continue;
     const points = interiorSamples(c, 5);
+    points.unshift([c[0]!, c[1]!]);
+    points.push([c[c.length - 2]!, c[c.length - 1]!]);
     samples.set(w, points);
     for (const [x, y] of points) wanted.add(cell(x, y));
   }
@@ -174,25 +255,28 @@ function withoutDuplicates(
     const points = samples.get(w);
     if (!points) continue;
     const mine = owners.get(w)!;
+    // At a junction even a short perpendicular border can be close to the
+    // other line. Limit the tolerance in proportion to the smaller feature.
+    let length = 0;
+    const way = coarse[w]!;
+    for (let k = 2; k < way.length; k += 2)
+      length += Math.hypot(way[k]! - way[k - 2]!, way[k + 1]! - way[k - 1]!);
+    const tolerance = Math.min(ADJACENT_DEG, length * 0.1);
     const votes = new Map<number, number>();
     for (const [x, y] of points) {
-      let best = ADJACENT_DEG;
-      let partner = -1;
+      const matches = new Set<number>();
       const near = grid.get(cell(x, y)) ?? [];
       for (let i = 0; i < near.length; i += 2) {
         const e = near[i]!;
-        if (e === w || owners.get(e)!.some((o) => mine.includes(o))) continue;
+        if (e === w || (!sharedSet.has(e) && e > w) || owners.get(e)!.some((o) => mine.includes(o)))
+          continue;
         const d = segmentDistance(x, y, coarse[e]!, near[i + 1]!);
-        if (d <= best) {
-          best = d;
-          partner = e;
-        }
+        if (d <= tolerance) matches.add(e);
       }
-      if (partner >= 0) votes.set(partner, (votes.get(partner) ?? 0) + 1);
+      if (!matches.size) break;
+      for (const partner of matches) votes.set(partner, (votes.get(partner) ?? 0) + 1);
     }
-    // A duplicate runs alongside one particular line for most of its length.
-    const [partner, count] = [...votes].sort((a, b) => b[1] - a[1])[0] ?? [-1, 0];
-    const duplicate = count / points.length >= 0.6 && (sharedSet.has(partner) || partner < w);
+    const duplicate = [...votes.values()].some((count) => count === points.length);
     if (!duplicate) out.push(w);
   }
   return out;
@@ -230,7 +314,11 @@ function segmentDistance(px: number, py: number, s: number[], k: number): number
 }
 
 /** Detail tiles (as named by the build) that intersect a "w,s,e,n" view box. */
-export function tilesInView(bbox: string | null, index: OhmIndex): string[] {
+export function tilesInView(
+  bbox: string | null,
+  index: OhmIndex,
+  spill?: OhmWays['spill'],
+): string[] {
   if (!bbox) return [];
   const [w, s, e, n] = bbox.split(',').map(Number) as [number, number, number, number];
   if (![w, s, e, n].every(Number.isFinite)) return [];
@@ -249,6 +337,15 @@ export function tilesInView(bbox: string | null, index: OhmIndex): string[] {
     ys.push(y);
   const out: string[] = [];
   for (const x of xs) for (const y of ys) if (index.tiles.has(`${x}_${y}`)) out.push(`${x}_${y}`);
+  for (const [tile, boxes] of Object.entries(spill ?? {})) {
+    if (out.includes(tile) || !index.tiles.has(tile)) continue;
+    if (
+      boxes.some(
+        ([x, y, u, v]) => v! >= s && y! <= n && (w <= e ? u! >= w && x! <= e : u! >= w || x! <= e),
+      )
+    )
+      out.push(tile);
+  }
   return out;
 }
 
@@ -267,8 +364,8 @@ export function borderLines(
   const box = view ? expand(view) : null;
   const parts: number[][] = [];
   for (const w of borders) {
-    if (box && !meets(coarse[w], box)) continue;
     const flat = fine.get(w) ?? coarse[w];
+    if (box && !meets(flat, box)) continue;
     if (flat && flat.length >= 4) parts.push(flat);
   }
   return joinEnds(parts).map((flat) => {
@@ -349,33 +446,57 @@ export function joinEnds(lines: number[][]): number[][] {
   return out;
 }
 
+// Round outwards on a grid sized to the view. Small scrolls can reuse the
+// same detailed lines without leaving a sliver of the viewport uncovered.
+export function detailBounds(view: string | null): string | null {
+  if (!view) return null;
+  const [w, s, e, n] = view.split(',').map(Number) as [number, number, number, number];
+  if (![w, s, e, n].every(Number.isFinite)) return null;
+  const step = 2 ** Math.floor(Math.log2(Math.max(0.25, e - w + (w > e ? 360 : 0), n - s) / 4));
+  const low = (v: number) => Math.floor(v / step) * step;
+  const high = (v: number) => Math.ceil(v / step) * step;
+  const west = Math.max(-180, low(w)),
+    east = Math.min(180, high(e));
+  const whole = w > e && west <= east;
+  return [
+    whole ? -180 : west,
+    Math.max(-90, low(s)),
+    whole ? 180 : east,
+    Math.min(90, high(n)),
+  ].join(',');
+}
+
 /** View box grown by half its size on each side (so panning a little stays covered). */
 function expand(view: string): [number, number, number, number] | null {
   const b = view.split(',').map(Number);
   if (b.length !== 4 || !b.every(Number.isFinite)) return null;
   const [w, s, e, n] = b as [number, number, number, number];
-  if (w > e) return null; // across the antimeridian: draw everything
-  const dx = (e - w) / 2;
+  const dx = (e - w + (w > e ? 360 : 0)) / 2;
   const dy = (n - s) / 2;
-  return [w - dx, s - dy, e + dx, n + dy];
+  return [w - dx, s - dy, e + dx + (w > e ? 360 : 0), n + dy];
 }
+
+const extents = new WeakMap<number[], [number, number, number, number]>();
 
 function meets(
   flat: number[] | undefined,
   [w, s, e, n]: [number, number, number, number],
 ): boolean {
   if (!flat) return false;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (let i = 0; i < flat.length; i += 2) {
-    minX = Math.min(minX, flat[i]!);
-    maxX = Math.max(maxX, flat[i]!);
-    minY = Math.min(minY, flat[i + 1]!);
-    maxY = Math.max(maxY, flat[i + 1]!);
+  let bounds = extents.get(flat);
+  if (!bounds) {
+    bounds = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < flat.length; i += 2) {
+      bounds[0] = Math.min(bounds[0], flat[i]!);
+      bounds[1] = Math.min(bounds[1], flat[i + 1]!);
+      bounds[2] = Math.max(bounds[2], flat[i]!);
+      bounds[3] = Math.max(bounds[3], flat[i + 1]!);
+    }
+    extents.set(flat, bounds);
   }
-  return maxX >= w && minX <= e && maxY >= s && minY <= n;
+  const [x, y, u, v] = bounds;
+  if (v < s || y > n) return false;
+  return (u >= w && x <= e) || (u + 360 >= w && x + 360 <= e) || (u - 360 >= w && x - 360 <= e);
 }
 
 /**
@@ -412,32 +533,24 @@ export function polityLabels(
     .sort((a, b) => b.area - a.area);
 }
 
-/** Which active polity covers a point: ray casting over each candidate's boundary ways. */
+/** Ray cast against the same closed, unwrapped rings that the map paints. */
 export function polityAt(
   active: OhmPolity[],
   coarse: number[][],
   lon: number,
   lat: number,
+  fine?: Map<number, number[]>,
 ): OhmPolity | null {
   let best: OhmPolity | null = null;
   let bestArea = Infinity;
   for (const p of active) {
     const [w, s, e, n] = p.bbox;
-    if (lon < w || lon > e || lat < s || lat > n) continue;
-    let inside = false;
-    for (const way of p.ways) {
-      const c = coarse[way];
-      if (!c) continue;
-      for (let k = 0; k + 3 < c.length; k += 2) {
-        const x1 = c[k]!;
-        const y1 = c[k + 1]!;
-        const x2 = c[k + 2]!;
-        const y2 = c[k + 3]!;
-        if (Math.abs(x2 - x1) > 180) continue; // antimeridian jump
-        if (y1 > lat !== y2 > lat && lon < x1 + ((lat - y1) * (x2 - x1)) / (y2 - y1))
-          inside = !inside;
-      }
-    }
+    const pad = fine?.size ? 0.021 : 0;
+    if (lat < s - pad || lat > n + pad || (e - w < 180 && (lon < w - pad || lon > e + pad)))
+      continue;
+    const shape = polityShape(p, coarse, undefined, fine);
+    if (!shape) continue;
+    const inside = insideRings(shape.fine?.rings ?? shape.rings, lon, lat);
     // Several can match (claims, occupation regimes inside a state): the smallest wins.
     const area = (e - w) * (n - s);
     if (inside && area < bestArea) {

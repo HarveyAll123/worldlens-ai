@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { LayerId } from '@worldlens/shared';
 import { useIsMobile, useMediaQuery } from '../hooks/useMedia';
+import { useFrontsData } from '../hooks/useData';
 import type { ScrollMode } from '../globe/viewGestures';
 import type { QualityPreference } from '../perf/tiers';
 import { sheetTabOpen, useAppStore } from '../state/store';
@@ -13,23 +14,23 @@ const LAYERS: Array<{ id: LayerId; label: string; hint: string }> = [
   {
     id: 'battles',
     label: 'Battles since 1800',
-    hint: 'About 5,100 battles and sieges from Wikidata (CC0); shown with historical events',
+    hint: 'Wikidata (CC0). With Frontlines or Territories on, battles follow the map day. Some cities show only local fighting. Turn both layers off for the full period.',
   },
   { id: 'demo', label: 'Demo scenarios', hint: 'Synthetic, always labelled DEMO' },
   {
     id: 'borders',
     label: 'Borders',
-    hint: 'Shown on past dates unless switched off, changing on the exact day (OpenHistoricalMap); today’s from Natural Earth',
+    hint: 'Past dates use OpenHistoricalMap. Today uses Natural Earth and, at close zoom, Terrae (© OpenStreetMap contributors).',
   },
   {
     id: 'territories',
     label: 'Territories',
-    hint: 'On a past date: countries filled with their colours, and in a war the ground each side holds (reconstructed; approximate). Coastline © OpenStreetMap contributors',
+    hint: 'Historical country colours and estimated wartime control. Grey-beige marks land without a mapped holder on that date. Coastline © OpenStreetMap contributors',
   },
   {
     id: 'frontlines',
     label: 'Frontlines / ceasefire lines',
-    hint: 'Fronts of past wars, moving day by day (reconstructed from when places changed hands; approximate), and ceasefire lines (Natural Earth). No live war frontlines',
+    hint: 'Estimated daily fronts and ceasefire lines. Battle pins require nearby fighting or a documented handover. Enable Other battle sites to see the rest. No live war fronts.',
   },
   { id: 'labels', label: 'Event names', hint: 'Titles beside event markers' },
   {
@@ -135,6 +136,9 @@ function Group({
 function LayerSettings({ sheet = false }: { sheet?: boolean }) {
   const layers = useAppStore((s) => s.layers);
   const setLayer = useAppStore((s) => s.setLayer);
+  const showOther = useAppStore((s) => s.showOffFrontBattles);
+  const setOther = useAppStore((s) => s.setShowOffFrontBattles);
+  const fronts = useFrontsData(layers.frontlines);
   const quality = useAppStore((s) => s.quality);
   const tier = useAppStore((s) => s.qualityTier);
   const setQuality = useAppStore((s) => s.setQuality);
@@ -163,6 +167,43 @@ function LayerSettings({ sheet = false }: { sheet?: boolean }) {
             divided={sheet}
           />
         ))}
+        {layers.frontlines && fronts && (
+          <label className="block px-2.5 py-2 text-[12px] text-white/75">
+            Explore {fronts.frontCoverage.length} mapped campaigns
+            <select
+              aria-label="Explore mapped campaigns"
+              data-testid="front-coverage"
+              className="mt-1.5 block w-full min-w-0 rounded-md border border-white/15 bg-[#162334] px-2 py-1.5 text-white"
+              value=""
+              onChange={(event) => {
+                const view = fronts.frontView(event.target.value);
+                if (!view) return;
+                const app = useAppStore.getState();
+                app.setTime(view.ms, 'day');
+                app.flyTo(view.camera);
+              }}
+            >
+              <option value="" disabled>
+                Jump to a front…
+              </option>
+              {fronts.frontCoverage.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.from} – {t.through} · {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {layers.frontlines && (layers.history || layers.battles) && (
+          <ToggleRow
+            checked={showOther}
+            onChange={setOther}
+            label="Other battle sites"
+            hint="Amber dots show battles outside mapped campaigns, separate actions and sites over 30 km from the line. The list keeps all dated actions."
+            testId="setting-other-battles"
+            divided={sheet}
+          />
+        )}
       </Group>
       <Group title="Day and night">
         <ToggleRow

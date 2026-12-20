@@ -1,14 +1,19 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { floorTo, toIso } from '@worldlens/shared';
+import { dayNumber, floorTo, theatreActive, toIso } from '@worldlens/shared';
 import { TIER_SETTINGS } from '../perf/tiers';
 import type { QualityState } from '../perf/PerformanceManager';
 import type { GlobeController } from '../globe/GlobeController';
 import type { BorderFeatureLike } from '../globe/GeometryLayers';
+import { campaignLabels } from '../globe/campaignLabels';
+import { visibleFronts } from '../globe/visibleFronts';
+import { liveFillScene } from '../globe/liveFills';
 import { territoryScene, warZone, type WarZone } from '../globe/territory';
 import {
   activeOn,
   borderLines as ohmLines,
+  detailBounds,
+  OHM_DETAIL_BELOW_KM,
   landBorders,
   polityLabels,
   tilesInView,
@@ -16,6 +21,8 @@ import {
 import {
   useBorderLines,
   useBorders,
+  useLiveBorders,
+  useLiveFills,
   useCountryOutlines,
   useFrontlines,
   useFrontsData,
@@ -62,8 +69,6 @@ function sunTime(): number {
  * wasted (and slow) from orbit. Historical snapshots: API detail levels; modern borders:
  * Natural Earth 1:110m / 1:50m / 1:10m land boundaries.
  */
-/** Below this altitude, dated borders use ~100 m geometry for the area in view. */
-const OHM_DETAIL_BELOW_KM = 900;
 
 function historicalDetail(altitudeKm: number): 'low' | 'medium' | 'high' {
   if (altitudeKm < 1_500) return 'high';
@@ -71,7 +76,7 @@ function historicalDetail(altitudeKm: number): 'low' | 'medium' | 'high' {
   return 'low';
 }
 function modernScale(altitudeKm: number): BorderLineScale {
-  if (altitudeKm < 2_000) return '10m';
+  if (altitudeKm < 3_000) return '10m';
   if (altitudeKm < 8_000) return '50m';
   return '110m';
 }
@@ -100,6 +105,9 @@ export function GlobeView({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
+  const liveRef = useRef<ReturnType<typeof useLiveBorders>>(undefined);
+  const [movingView, setMovingView] = useState<{ bbox: string; altitudeKm: number } | null>(null);
+  const detailRef = useRef<Map<number, number[]> | undefined>(undefined);
   const creditsRef = useRef<HTMLDivElement>(null);
   const namesRef = useRef<HTMLCanvasElement>(null);
   const [globe, setGlobe] = useState<GlobeController | null>(null);
@@ -159,9 +167,14 @@ export function GlobeView({
               const s = useAppStore.getState();
               if (s.placePicker) s.setPlacePicker(null);
             },
-            onGlobeClick: (lon, lat) => void identifyCountry(queryClient, lon, lat),
+            onGlobeClick: (lon, lat) =>
+              void identifyCountry(queryClient, lon, lat, detailRef.current, liveRef.current),
             onUserInput: noteGlobeInput,
-            onCamera: (c) => useAppStore.getState().setCamera(c),
+            onDetailView: setMovingView,
+            onCamera: (c) => {
+              setMovingView(null);
+              useAppStore.getState().setCamera(c);
+            },
             onBaseMapNotice: onNotice,
             onQuality: (q) => {
               setTier(q.tier);
@@ -263,10 +276,7 @@ export function GlobeView({
   const mode = useAppStore((s) => s.mode);
   const timeMs = useAppStore((s) => s.timeMs);
 
-  // No data (a failed request) clears the markers too: the last period's are not this one's.
-  useEffect(() => {
-    if (globe) safely('events', () => globe.setEvents(events.data?.events ?? []));
-  }, [globe, events.data]);
+  const showOther = useAppStore((s) => s.showOffFrontBattles);
 
   // Place names (cities, rivers, seas, mountains, deserts) and a marked place. The names load
   // with the layer or a mark; shapes (river courses, outlines) with the first mark — until
@@ -282,9 +292,6 @@ export function GlobeView({
     combine: limitsOf,
   });
   useEffect(() => {
-    if (globe && placeNames.data) safely('place names', () => globe.setPlaceNames(placeNames.data));
-  }, [globe, placeNames.data]);
-  useEffect(() => {
     if (globe) safely('place names', () => globe.setPlaceNamesVisible(layers.places));
   }, [globe, layers.places]);
   useEffect(() => {
@@ -299,7 +306,7 @@ export function GlobeView({
     safely('place marks', () => globe.setPlaceMarks(draws));
   }, [globe, marked, placeMarks, placeNames.data, placeShapes.data, cityLimits]);
 
-  // Borders. LIVE: today's boundaries from Natural Earth. Historical: OpenHistoricalMap's dated
+  // Borders. LIVE uses Natural Earth and detailed Terrae land lines. Historical: OpenHistoricalMap's dated
   // borders (they change on the exact day a state, colony or occupation regime begins or ends),
   // falling back to the API's world-scale snapshots if those files cannot be loaded.
   const altitudeKm = useAppStore((s) => s.camera.altitudeKm);
@@ -307,20 +314,45 @@ export function GlobeView({
   const historicalBorders = layers.borders && mode === 'historical';
   // Countries filled with their colours on a past date (the Territories layer).
   const territories = layers.territories && mode === 'historical';
+  const frontsData = useFrontsData(layers.frontlines || territories);
+  const hour = useTimelineHour();
+  const campaigns =
+    layers.frontlines && frontsData
+      ? frontsData.FRONT_THEATRES.filter((t) => theatreActive(t, dayNumber(hour)))
+      : [];
+  // Rebuild the label index only when entering/leaving a campaign.
+  const campaignKey = campaigns.map((t) => t.id).join(',');
+  useEffect(() => {
+    if (!globe || !placeNames.data) return;
+    const names = placeNames.data;
+    safely('place names', () => globe.setPlaceNames(campaignLabels(names, campaigns)));
+    // The active list is recreated on camera moves. Its ids identify
+    // the same immutable sets of town positions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [globe, placeNames.data, campaignKey]);
+  // Even with fills switched off the red strokes respect the dated country masks.
+  const needScene = territories || campaigns.length > 0;
+  const koreanWarFront = campaigns.some((t) => t.id === 'korean-war');
   const selectedCountry = useAppStore((s) => s.selectedCountry);
-  const ohmIndex = useOhmIndex(historicalBorders || territories);
-  const ohmCoarse = useOhmCoarseWays(historicalBorders || territories || !!selectedCountry);
+  const ohmIndex = useOhmIndex(historicalBorders || needScene || !!selectedCountry);
+  const ohmCoarse = useOhmCoarseWays(historicalBorders || needScene || !!selectedCountry);
   const ohm = historicalBorders && !ohmIndex.isError && !ohmCoarse.isError;
   const day = toIso(floorTo(timeMs, 'day')).slice(0, 10);
   // Detailed lines for the area in view, once close: for the borders and for the colours.
+  const detailKm = movingView?.altitudeKm ?? altitudeKm;
+  const detailView = detailBounds(movingView?.bbox ?? viewBox);
+  const ohmCullBox = detailKm < OHM_DETAIL_BELOW_KM ? detailView : null;
   const detailTiles = useMemo(
     () =>
-      (ohm || territories) && ohmIndex.data && altitudeKm < OHM_DETAIL_BELOW_KM
-        ? tilesInView(viewBox, ohmIndex.data)
+      (ohm || needScene || !!selectedCountry) && ohmIndex.data && ohmCullBox
+        ? tilesInView(ohmCullBox, ohmIndex.data, ohmCoarse.data?.spill)
         : [],
-    [ohm, territories, ohmIndex.data, altitudeKm, viewBox],
+    [ohm, needScene, selectedCountry, ohmIndex.data, ohmCoarse.data, ohmCullBox],
   );
   const ohmDetail = useOhmDetail(detailTiles);
+  useEffect(() => {
+    detailRef.current = ohmDetail;
+  }, [ohmDetail]);
   const ohmActive = useMemo(
     () => (ohmIndex.data ? activeOn(ohmIndex.data.polities, day) : null),
     [ohmIndex.data, day],
@@ -329,24 +361,31 @@ export function GlobeView({
   const activeKey = ohmActive?.map((p) => `${p.start} ${p.name}`).join('\n') ?? '';
   // Ground the data's corrections carry where nobody is mapped: for the colours only.
   const ohmCarried = useMemo(
-    () => (ohmIndex.data && territories ? activeOn(ohmIndex.data.carried, day) : []),
-    [ohmIndex.data, territories, day],
+    () => (ohmIndex.data && needScene ? activeOn(ohmIndex.data.carried, day) : []),
+    [ohmIndex.data, needScene, day],
   );
   const carriedKey = ohmCarried.map((p) => `${p.start} ${p.name}`).join('\n');
-  // Zoomed in, only borders around the view are drawn (draping thousands on terrain is slow).
-  const ohmCullBox = altitudeKm < OHM_DETAIL_BELOW_KM ? viewBox : null;
-  const ohmLinesToDraw = useMemo(
+  // Border ownership is date-dependent. Zooming only changes visible ways and detail.
+  const ohmWays = useMemo(
     () =>
-      ohmActive && ohmCoarse.data
-        ? ohmLines(
-            landBorders(ohmActive, ohmCoarse.data.ways, ohmCoarse.data.classes),
+      ohm && ohmActive && ohmCoarse.data
+        ? landBorders(
+            ohmActive,
             ohmCoarse.data.ways,
-            ohmDetail,
-            ohmCullBox,
+            ohmCoarse.data.classes,
+            ohmCoarse.data.borderParts,
+            koreanWarFront,
           )
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeKey, ohmCoarse.data, ohmDetail, ohmCullBox],
+    [ohm, activeKey, ohmCoarse.data, koreanWarFront],
+  );
+  const ohmLinesToDraw = useMemo(
+    () =>
+      ohmWays && ohmCoarse.data
+        ? ohmLines(ohmWays, ohmCoarse.data.ways, ohmDetail, ohmCullBox)
+        : null,
+    [ohmWays, ohmCoarse.data, ohmDetail, ohmCullBox],
   );
   const ohmLabels = useMemo(
     () => (ohmActive ? polityLabels(ohmActive, viewBox) : null),
@@ -360,6 +399,26 @@ export function GlobeView({
     borders.data?.selection.available === true &&
     borders.data.selection.source === 'natural-earth';
   const borderLines = useBorderLines(modernScale(altitudeKm), modern);
+  const live = useLiveBorders(
+    mode === 'live' && detailKm < 900 && (modern || !!selectedCountry || !!highlightIso3)
+      ? detailView
+      : null,
+  );
+  const showLiveFills = mode === 'live' && modern && settings.borderFills;
+  const fills = useLiveFills(showLiveFills);
+  const land = useLandOutline(needScene || showLiveFills);
+  const liveTiles = live?.tiles;
+  const currentFills = useMemo(
+    () =>
+      showLiveFills && fills.data && land.data
+        ? liveFillScene(fills.data, liveTiles ?? [], land.data)
+        : null,
+    [showLiveFills, fills.data, land.data, liveTiles],
+  );
+  useEffect(() => {
+    liveRef.current = live;
+    globe?.setLiveBorderCredit(!!currentFills || (!!live && live.lines.length > 0));
+  }, [globe, live, currentFills]);
   const outlines = useCountryOutlines(!!highlightIso3 || modern);
 
   useEffect(() => {
@@ -373,12 +432,13 @@ export function GlobeView({
       const sel = borders.data.selection;
       if (sel.source === 'natural-earth') {
         // Land boundary lines are drawn; the 1:110m polygons only place the country labels.
-        if (!outlines.data || !borderLines.data) return;
+        const lines = live?.lines ?? borderLines.data?.features;
+        if (!outlines.data || !lines) return;
         const feats: BorderFeatureLike[] = outlines.data.features.map((f) => ({
           properties: { name: f.properties.name, certainty: 'CERTAIN' },
           geometry: f.geometry,
         }));
-        globe.setBorders(feats, borderLines.data.features);
+        globe.setBorders(feats, lines);
       } else if (borders.data.features) {
         globe.setBorders(borders.data.features as BorderFeatureLike[]);
       }
@@ -393,6 +453,7 @@ export function GlobeView({
     borders.data,
     outlines.data,
     borderLines.data,
+    live,
     tier,
   ]);
 
@@ -405,8 +466,18 @@ export function GlobeView({
     const f = highlightIso3
       ? outlines.data?.features.find((x) => x.properties.iso3 === highlightIso3)
       : null;
-    safely('highlight', () => globe.setHighlight(f ? f.geometry : null));
-  }, [globe, highlightIso3, outlines.data]);
+    const name = highlightIso3 && live?.byIso[highlightIso3];
+    safely('highlight', () => {
+      if (name && live)
+        return globe.setHighlight({
+          type: 'MultiLineString',
+          coordinates: live.parts
+            .filter((p) => p.left === name || p.right === name)
+            .map((p) => p.points),
+        });
+      globe.setHighlight(f ? f.geometry : null);
+    });
+  }, [globe, highlightIso3, outlines.data, live]);
 
   // Outline of the selected country: its borders on land (its coast is left to the imagery).
   useEffect(() => {
@@ -414,20 +485,97 @@ export function GlobeView({
     safely('country outline', () => {
       const data = ohmCoarse.data;
       if (!selectedCountry || !data) return globe.setCountryOutline(null);
+      if (live?.names.has(selectedCountry.name)) {
+        return globe.setCountryOutline(
+          live.parts
+            .filter((p) => p.left === selectedCountry.name || p.right === selectedCountry.name)
+            .map((p) => p.points.flat()),
+        );
+      }
       globe.setCountryOutline(
         selectedCountry.ways
+          .flatMap((w) => (data.classes[w] === '0' ? (data.borderParts?.[w] ?? []) : [w]))
           .filter((w) => data.classes[w] !== '0')
           .map((w) => ohmDetail.get(w) ?? data.ways[w])
           .filter((flat): flat is number[] => !!flat),
       );
     });
-  }, [globe, selectedCountry, ohmCoarse.data, ohmDetail]);
+  }, [globe, selectedCountry, ohmCoarse.data, ohmDetail, live]);
+
+  const zones = useMemo(
+    () =>
+      needScene && frontsData
+        ? frontsData
+            .controlAt(hour)
+            .map((control) => warZone(control.theatre, control))
+            .filter((z): z is WarZone => !!z)
+        : [],
+    [needScene, frontsData, hour],
+  );
+  // The same ground as an hour ago paints the same picture: no repaint.
+  const zonesKey = useMemo(() => {
+    // An exchange of territory can leave the sum of all vertices unchanged.
+    // Hash each side and its polygon boundaries in order.
+    let key = 2166136261;
+    const mix = (v: number) => {
+      key = Math.imul(key ^ v, 16777619);
+    };
+    for (const z of zones)
+      for (const side of [z.a, z.b]) {
+        mix(side.length);
+        for (const poly of side) {
+          mix(poly.length);
+          for (const [x, y] of poly) {
+            mix(Math.round(x * 1e6));
+            mix(Math.round(y * 1e6));
+          }
+        }
+      }
+    return `${zones.map((z) => z.id).join(',')}:${key}`;
+  }, [zones]);
+  // Which detailed lines are loaded: the colours are repainted from them when that changes.
+  const detailKey = useMemo(() => {
+    let sum = 0;
+    for (const way of ohmDetail.keys()) sum = (sum + way * 2654435761) >>> 0;
+    return `${ohmDetail.size}:${sum}`;
+  }, [ohmDetail]);
+  const historicalScene = useMemo(() => {
+    if (!needScene || !ohmActive || !ohmCoarse.data) return null;
+    return territoryScene({
+      active: ohmActive,
+      carried: ohmCarried,
+      coarse: ohmCoarse.data.ways,
+      classes: ohmCoarse.data.classes,
+      fine: ohmDetail,
+      zones,
+      land: land.data ?? null,
+      baseKey: `${activeKey}|${carriedKey}|${detailKey}`,
+      zonesKey,
+    });
+    // The keys describe the actual shapes. Advancing by an hour often changes none of them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needScene, activeKey, carriedKey, zonesKey, detailKey, ohmCoarse.data, land.data]);
+  const rawFronts = useReconstructedFronts(
+    frontsData,
+    campaigns.length > 0,
+    historicalScene,
+    ohmCullBox,
+    detailKm < 340,
+  );
+  const fronts = useMemo(
+    () => (historicalScene ? visibleFronts(rawFronts, historicalScene) : rawFronts),
+    [historicalScene, rawFronts],
+  );
+  useEffect(() => {
+    if (globe)
+      safely('territories', () =>
+        globe.setTerritories(territories ? historicalScene : currentFills),
+      );
+  }, [globe, territories, historicalScene, currentFills, tier]);
 
   // Ceasefire and control lines from the API, and the fronts of wars reconstructed here for
   // the timeline's moment (they move as it does).
   const frontlines = useFrontlines(layers.frontlines);
-  const frontsData = useFrontsData(layers.frontlines || territories);
-  const fronts = useReconstructedFronts(frontsData, layers.frontlines);
   useEffect(() => {
     if (globe)
       safely('frontlines', () =>
@@ -437,64 +585,22 @@ export function GlobeView({
       );
   }, [globe, layers.frontlines, frontlines.data, fronts]);
 
-  // Territories: the countries of the day in their colours and, where a front is
-  // reconstructed, the ground each side holds — repainted when either changes.
-  const hour = useTimelineHour();
-  const land = useLandOutline(territories);
-  const zones = useMemo(
-    () =>
-      territories && frontsData
-        ? frontsData
-            .controlAt(hour)
-            .map(({ theatre, a, b }) => warZone(theatre, { a, b }))
-            .filter((z): z is WarZone => !!z)
-        : [],
-    [territories, frontsData, hour],
-  );
-  // The same ground as an hour ago paints the same picture: no repaint.
-  const zonesKey = useMemo(() => {
-    let sum = 0;
-    for (const z of zones)
-      for (const poly of [...z.a, ...z.b]) for (const [x, y] of poly) sum += x * 31 + y * 17;
-    return `${zones.map((z) => z.id).join(',')}:${Math.round(sum * 100)}`;
-  }, [zones]);
-  // Which detailed lines are loaded: the colours are repainted from them when that changes.
-  const detailKey = useMemo(() => {
-    let sum = 0;
-    for (const way of ohmDetail.keys()) sum = (sum + way * 2654435761) >>> 0;
-    return `${ohmDetail.size}:${sum}`;
-  }, [ohmDetail]);
-  useEffect(() => {
-    if (!globe) return;
-    safely('territories', () => {
-      if (!territories || !ohmActive || !ohmCoarse.data) return globe.setTerritories(null);
-      globe.setTerritories(
-        territoryScene({
-          active: ohmActive,
-          carried: ohmCarried,
-          coarse: ohmCoarse.data.ways,
-          classes: ohmCoarse.data.classes,
-          fine: ohmDetail,
-          zones,
-          land: land.data ?? null,
-          baseKey: `${activeKey}|${carriedKey}|${detailKey}`,
-          zonesKey,
-        }),
-      );
+  const { mapEvents, offFront } = useMemo(() => {
+    const all = events.data?.events ?? [];
+    if (mode !== 'historical' || !layers.frontlines) return { mapEvents: all };
+    if (!frontsData) return { mapEvents: [] };
+    const contact = frontsData.battleOnFront(hour, fronts);
+    const offFront = new Set<string>();
+    const mapEvents = all.filter((e) => {
+      if (contact(e)) return true;
+      if (showOther) offFront.add(e.id);
+      return showOther;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    globe,
-    territories,
-    activeKey,
-    carriedKey,
-    zonesKey,
-    detailKey,
-    ohmCoarse.data,
-    land.data,
-    tier,
-  ]);
-
+    return { mapEvents, offFront };
+  }, [events.data, mode, layers.frontlines, showOther, frontsData, hour, fronts]);
+  useEffect(() => {
+    if (globe) safely('events', () => globe.setEvents(mapEvents, offFront));
+  }, [globe, mapEvents, offFront]);
   useEffect(() => {
     globe?.setEventsVisible(layers.news || layers.history);
   }, [globe, layers.news, layers.history]);
@@ -522,7 +628,7 @@ export function GlobeView({
           <p className="glass max-w-md rounded-xl p-4">{error}</p>
         </div>
       )}
-      <PlacePicker events={events.data?.events ?? []} />
+      <PlacePicker events={mapEvents} />
       {globe && <Compass globe={globe} />}
       <div
         ref={creditsRef}

@@ -5,12 +5,23 @@ import {
   OCCUPATIONS,
   controlAt,
   frontBriefs,
+  frontView,
+  frontCoverage,
   frontTheatreList,
   isLand,
   occupationBriefs,
   reconstructedFrontlines,
 } from '../data/fronts';
-import { dayNumber, heldByA, holderAt } from '../fronts';
+import {
+  controlAreas,
+  dayNumber,
+  frontAt,
+  heldByA,
+  holderAt,
+  theatreActive,
+  unnamed,
+} from '../fronts';
+import type { LonLat } from '../geo';
 import { FrontlineSchema } from '../schemas';
 
 const at = (iso: string) => Date.parse(`${iso}T12:00:00Z`);
@@ -33,6 +44,292 @@ const km = (a: number[], lon: number, lat: number) =>
   Math.hypot((a[0]! - lon) * Math.cos((lat * Math.PI) / 180), a[1]! - lat) * 111.2;
 
 describe('the front theatres', () => {
+  it('keeps every control mesh free of enclosed gaps, including gaps touching a single corner', () => {
+    // A mixed triangle is split into two faces. Their common edge cancels
+    // in V - E + F. Each connected component must contribute exactly 1.
+    for (const t of FRONT_THEATRES) {
+      const dates = new Set([t.start]);
+      for (const [lead] of t.temporaryPositions ?? [])
+        for (const [from, to] of t.places.find((p) => p.name === lead)!.held)
+          for (const day of [from, to]) if (day >= t.start && day <= t.end) dates.add(day);
+      for (const day of dates) {
+        const { a, b } = controlAreas(t, day, isLand);
+        const parent = new Map<string, string>();
+        const root = (id: string): string => {
+          let key = id;
+          while (parent.get(key) !== key) key = parent.get(key)!;
+          parent.set(id, key);
+          return key;
+        };
+        const edges = new Set<string>();
+        for (const poly of [...a, ...b]) {
+          let u = String(poly.at(-1)!);
+          for (const pt of poly) {
+            const v = String(pt);
+            if (!parent.has(u)) parent.set(u, u);
+            if (!parent.has(v)) parent.set(v, v);
+            parent.set(root(u), root(v));
+            edges.add(u < v ? u + '/' + v : v + '/' + u);
+            u = v;
+          }
+        }
+        const components = new Set([...parent.keys()].map(root)).size;
+        expect(parent.size - edges.size + a.length + b.length, t.id + ' ' + day).toBe(components);
+      }
+    }
+  });
+
+  it('uses ambush positions on the day of action without leaving permanent pockets', () => {
+    const t = theatre('peninsular-war');
+    const atRoad = (day: string) => holderAt(t, dayNumber(at(day)), -2.581, 42.974, isLand);
+    expect(atRoad('1810-07-10')).toBe('a');
+    expect(atRoad('1811-05-25')).toBe('b');
+    expect(atRoad('1811-05-26')).toBe('a');
+  });
+  it('keeps Hainan landings independent of the Leizhou peninsula', () => {
+    const t = theatre('second-sino-japanese-war');
+    const on = (date: string, x: number, y: number) =>
+      holderAt(t, dayNumber(at(date)), x, y, isLand);
+    expect(on('1939-02-09', 110.34, 20.04)).toBe('b');
+    expect(on('1939-11-30', 110.34, 20.04)).toBe('a');
+    expect(on('1939-11-30', 109.51, 18.25)).toBe('a');
+    expect(on('1939-11-30', 109.67, 18.9)).toBe('b');
+    expect(on('1939-11-30', 110.176, 20.327)).toBe('b');
+    const date = dayNumber(at('1939-11-30'));
+    const { a, b } = controlAreas(t, date, isLand);
+    for (const poly of [...a, ...b]) {
+      const ys = poly.map((p) => p[1]);
+      expect(Math.min(...ys) >= 20.19 || Math.max(...ys) <= 20.19).toBe(true);
+    }
+    const contact = frontAt(t, date, isLand, {});
+    expect(contact.lines.some((line) => line.every(([, y]) => y < 20.19))).toBe(true);
+    expect(
+      contact.lines.flat().some(([x, y]) => y > 20.19 && y < 21.25 && x > 109 && x < 111),
+    ).toBe(false);
+    for (const i of contact.alongA) expect(heldByA(t.places[i]!, date)).toBe(true);
+    for (const i of contact.alongB) expect(heldByA(t.places[i]!, date)).toBe(false);
+    const civil = theatre('chinese-civil-war');
+    expect(holderAt(civil, dayNumber(at('1950-02-15')), 110.176, 20.327, isLand)).toBe('a');
+    expect(holderAt(civil, dayNumber(at('1950-02-15')), 110.34, 20.04, isLand)).toBe('b');
+  });
+
+  it('keeps the desert garrisons local and the front by the coastal army', () => {
+    const t = theatre('ww2-western-desert');
+    const day = dayNumber(at('1940-10-25'));
+    const { lines } = frontAt(t, day, isLand, {});
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.every(([, y]) => y > 31)).toBe(true);
+    expect(holderAt(t, day, 24.38, 23.3, isLand)).toBeNull();
+    expect(holderAt(t, day, 25.1, 30, isLand)).toBeNull();
+    expect(holderAt(t, day, 23.29, 24.18, isLand)).toBe('a');
+    expect(holderAt(t, dayNumber(at('1941-03-01')), 23.29, 24.18, isLand)).toBe('b');
+    expect(
+      frontAt(t, dayNumber(at('1942-07-19')), isLand, {})
+        .lines.flat()
+        .every(([, y]) => y > 30),
+    ).toBe(true);
+  });
+
+  it('fills Castile, Sardinia and the north Sicilian coast without occupying remote islands', () => {
+    const sample = (id: string, date: string, x: number, y: number) =>
+      holderAt(theatre(id), dayNumber(at(date)), x, y, isLand);
+    for (const [x, y] of [
+      [-4.15, 41.05],
+      [-4.95, 40.5],
+      [-4.8, 41.55],
+      [-3.8, 42.1],
+    ] as const)
+      expect(sample('peninsular-war', '1810-07-10', x, y)).toBe('a');
+    expect(sample('peninsular-war', '1810-07-10', 1.42, 38.9)).toBe('b');
+    for (const [x, y] of [
+      [9.31, 40.07],
+      [9.69, 39.93],
+      [12.67, 38.02],
+    ] as const)
+      expect(sample('ww2-italian-front', '1943-09-28', x, y)).toBe('b');
+    expect(sample('korean-war', '1950-11-27', 129.75, 42.43)).toBe('a');
+    expect(sample('korean-war', '1950-11-27', 129.76, 41.79)).toBe('b');
+    expect(sample('korean-war', '1950-11-27', 130.86, 37.5)).toBeNull();
+  });
+  it('keeps temporary occupations, separate Wuhan crossings and offshore holdings in China', () => {
+    for (const [name, date, held] of [
+      ['Luoyang', '1948-03-13', false],
+      ['Luoyang', '1948-03-14', true],
+      ['Luoyang', '1948-03-17', false],
+      ['Luoyang', '1948-04-05', true],
+      ['Kaifeng', '1948-06-22', true],
+      ['Kaifeng', '1948-06-26', false],
+      ['Kaifeng', '1948-10-24', true],
+      ['Baoji', '1948-04-26', true],
+      ['Baoji', '1948-04-28', false],
+      ['Hankou', '1949-05-16', true],
+      ['Wuchang', '1949-05-16', false],
+      ['Hanyang', '1949-05-17', true],
+      ['Haikou', '1950-04-23', true],
+      ['Sanya', '1950-04-29', false],
+      ['Sanya', '1950-04-30', true],
+      ['Kinmen', '1950-05-01', false],
+      ['Dinghai', '1950-05-01', false],
+    ] as const)
+      expect(holds('chinese-civil-war', name, date), name + ' ' + date).toBe(held);
+  });
+  it('keeps local reversals and the movement through the Chosin passes', () => {
+    expect(
+      Math.min(...points('korean-war', '1950-06-25').map((p) => km(p, 125.409, 37.949))),
+    ).toBeLessThan(20);
+    for (const [name, date, held] of [
+      ['Yeongcheon', '1950-09-06', true],
+      ['Yeongcheon', '1950-09-07', false],
+      ['Yeongcheon', '1950-09-08', true],
+      ['Yeongcheon', '1950-09-09', false],
+      ['Waegwan', '1950-09-18', true],
+      ['Waegwan', '1950-09-19', false],
+      ['Onjong', '1950-10-25', false],
+      ['Onjong', '1950-10-26', true],
+      ['Hagaru-ri', '1950-12-06', false],
+      ['Hagaru-ri', '1950-12-07', true],
+      ['Koto-ri', '1950-12-09', false],
+      ['Koto-ri', '1950-12-10', true],
+      ['Seoul', '1951-01-04', true],
+      ['Seoul', '1951-03-15', false],
+    ] as const)
+      expect(holds('korean-war', name, date), name + ' ' + date).toBe(held);
+  });
+  it('keeps the 2015 Kunduz fighting separate from Helmand', () => {
+    const id = 'afghanistan-insurgency';
+    expect(holds(id, 'Kunduz', '2015-09-28')).toBe(true);
+    expect(holds(id, 'Kunduz', '2015-10-01')).toBe(false);
+    expect(holds(id, '~Western Kunduz', '2015-10-12')).toBe(true);
+    expect(holds(id, '~Western Kunduz', '2015-10-13')).toBe(false);
+    expect(points(id, '2015-09-28').every(([x]) => x! < 66 || x! > 68)).toBe(true);
+  });
+  it('opens every listed campaign on a day with visible geometry', () => {
+    for (const t of frontCoverage) {
+      const view = frontView(t.id)!;
+      expect(view, t.name).toBeDefined();
+      expect(Number.isFinite(view.camera.altitudeKm)).toBe(true);
+      expect(
+        reconstructedFrontlines(view.ms).some((f) => f.id === 'front-' + t.id),
+        t.id,
+      ).toBe(true);
+    }
+  });
+  it('keeps every displayed segment on an edge shared by the two control fills', () => {
+    type Edge = [LonLat, LonLat];
+    const edges = (polys: LonLat[][]) =>
+      polys.flatMap((poly) => poly.map((p, i): Edge => [p, poly[(i + 1) % poly.length]!]));
+    const key = ([a, b]: Edge) =>
+      a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]) ? `${a}/${b}` : `${b}/${a}`;
+    const onEdge = (point: number[], [[x, y], [u, v]]: Edge) => {
+      // Fills are unwrapped. Bring the stroke to the same turn at the date line.
+      const lon = point[0]! + 360 * Math.round((x - point[0]!) / 360);
+      const lat = point[1]!;
+      const eps = 1e-9;
+      if (
+        lon < Math.min(x, u) - eps ||
+        lon > Math.max(x, u) + eps ||
+        lat < Math.min(y, v) - eps ||
+        lat > Math.max(y, v) + eps
+      )
+        return false;
+      return Math.abs((lon - x) * (v - y) - (lat - y) * (u - x)) <= eps * Math.hypot(u - x, v - y);
+    };
+    for (const t of FRONT_THEATRES) {
+      const { ms } = frontView(t.id)!;
+      const front = reconstructedFrontlines(ms, t.conflictId).find((f) => f.id === 'front-' + t.id);
+      if (!front || front.geometry.type !== 'MultiLineString') throw new Error(t.id);
+      const { a, b } = controlAreas(t, dayNumber(ms), isLand);
+      const aEdges = new Set(edges(a).map(key));
+      const shared = edges(b).filter((edge) => aEdges.has(key(edge)));
+      // Shore clipping and sampling add vertices. Each consecutive pair must
+      // still lie on one shared edge, including both sides of sharp corners.
+      const lines = front.geometry.coordinates;
+      expect(lines.length, t.id).toBeGreaterThan(0);
+      for (const line of lines) {
+        expect(line.length, t.id).toBeGreaterThan(1);
+        for (let i = 1; i < line.length; i++) {
+          const from = line[i - 1]!,
+            to = line[i]!;
+          if (!shared.some((edge) => onEdge(from, edge) && onEdge(to, edge)))
+            throw new Error(`${t.id} ${new Date(ms).toISOString()} off boundary: ${from} to ${to}`);
+        }
+      }
+    }
+  });
+  it('distinguishes Afghan occupations, withdrawal, local operations and the 2021 changes', () => {
+    const cases: [string, string, string, boolean][] = [
+      ['soviet-afghan-war', 'Rukha regimental base', '1984-04-26', true],
+      ['soviet-afghan-war', 'Rukha regimental base', '1988-05-26', false],
+      ['soviet-afghan-war', 'Zhawar caves', '1986-04-19', true],
+      ['soviet-afghan-war', 'Zhawar caves', '1986-04-20', false],
+      ['soviet-afghan-war', 'Khost', '1989-02-15', true],
+      ['afghanistan-2001', 'Kabul', '2001-11-12', true],
+      ['afghanistan-2001', 'Kabul', '2001-11-13', false],
+      ['afghanistan-2001', 'Kunduz', '2001-11-26', false],
+      ['afghanistan-anaconda', 'Takur Ghar', '2002-03-04', false],
+      ['afghanistan-2021', 'Andkhoy', '2021-06-24', true],
+      ['afghanistan-2021', 'Andkhoy', '2021-06-25', false],
+      ['afghanistan-2021', 'Andkhoy', '2021-06-26', true],
+      ['afghanistan-2021', 'Zaranj', '2021-08-06', true],
+      ['afghanistan-2021', 'Kabul', '2021-08-14', false],
+      ['afghanistan-2021', 'Kabul', '2021-08-15', true],
+      ['afghanistan-2021', 'Bazarak', '2021-09-06', true],
+    ];
+    for (const [id, place, date, expected] of cases)
+      expect(holds(id, place, date), place + ' ' + date).toBe(expected);
+  });
+  it('keeps both the opening and closing day, handing off to the next theatre at midnight', () => {
+    for (const t of FRONT_THEATRES) {
+      expect(theatreActive(t, t.start - 1 / 24), t.id).toBe(false);
+      expect(theatreActive(t, t.start), t.id).toBe(true);
+      expect(theatreActive(t, t.end + 23 / 24), t.id).toBe(true);
+      expect(theatreActive(t, t.end + 1), t.id).toBe(false);
+    }
+    for (const [oldId, newId] of [
+      ['ww2-battle-of-france', 'ww2-occupied-france'],
+      ['ww2-occupied-france', 'ww2-western-front'],
+    ] as const)
+      expect(theatre(oldId).end + 1).toBe(theatre(newId).start);
+    expect(theatre('korean-war').end + 1).toBe(dayNumber(Date.parse('1953-07-27')));
+  });
+
+  it('paints every named change of control on the correct side before, at and after midnight', () => {
+    for (const t of FRONT_THEATRES) {
+      for (const p of t.places) {
+        if (p.neutral || unnamed(p)) continue;
+        for (const change of p.held.flat()) {
+          if (change < t.start || change > t.end) continue;
+          for (const d of [change - 0.5, change, change + 0.5]) {
+            if (d < t.start) continue;
+            const expected = heldByA(p, d) ? 'a' : 'b';
+            const actual = holderAt(t, d, p.lon, p.lat, isLand);
+            if (actual !== expected)
+              throw new Error(`${t.id}, ${p.name}, day ${d}: expected ${expected}, got ${actual}`);
+          }
+        }
+      }
+    }
+  }, 20_000);
+
+  it('uses the moving Kuwait front even when an occupation brief is available', () => {
+    const ids = controlAt(at('1991-02-26')).map((z) => z.theatre.id);
+    expect(ids).toContain('gulf-war-1991');
+    expect(ids).not.toContain('occupation-kuwait-1990');
+    expect(holds('gulf-war-1991', 'Ahmadi', '1991-02-25')).toBe(true);
+    expect(holds('gulf-war-1991', 'Ahmadi', '1991-02-26')).toBe(false);
+  });
+  it.each([
+    ['polish-ukrainian-war', 'Lwów centre', '1918-11-21', '1918-11-22'],
+    ['gulf-war-1991', 'Failaka Island', '1990-08-02', '1990-08-03'],
+    ['libya-2011', 'Ajdabiya', '2011-03-25', '2011-03-26'],
+    ['libya-2011', 'Wazin', '2011-04-30', '2011-05-04'],
+    ['ukraine-2022', 'Lyman', '2022-05-26', '2022-05-27'],
+    ['syria-2024', 'Homs', '2024-12-06', '2024-12-07'],
+  ])('%s changes control of %s only on the recorded day', (id, name, before, after) => {
+    expect(holds(id, name, before)).toBe(false);
+    expect(holds(id, name, after)).toBe(true);
+  });
+
   it('are well formed', () => {
     const conflicts = new Set(CONFLICTS.map((c) => c.id));
     expect(new Set(FRONT_THEATRES.map((t) => t.id)).size).toBe(FRONT_THEATRES.length);
@@ -56,8 +353,11 @@ describe('the front theatres', () => {
       }
       // Every place is on land or at its edge (a port, a lagoon city) — not a spot at sea —
       // islands' theatres aside.
+      // Check the intervening 0.1° mask cells too. Testing just the corners and
+      // centre skips the Outer Banks entirely near Hatteras Inlet.
+      const offsets = [0, -0.05, 0.05, -0.15, 0.15, -0.25, 0.25];
       const ashore = (lon: number, lat: number) =>
-        [-0.25, 0, 0.25].some((dx) => [-0.25, 0, 0.25].some((dy) => isLand(lon + dx, lat + dy)));
+        offsets.some((dx) => offsets.some((dy) => isLand(lon + dx, lat + dy)));
       if (t.clipToLand)
         for (const p of t.places) expect(ashore(p.lon, p.lat), `${t.id} ${p.name}`).toBe(true);
     }
@@ -85,6 +385,23 @@ describe('the front theatres', () => {
 
 describe('the Eastern Front, 1941–45', () => {
   const id = 'ww2-eastern-front';
+  it('distinguishes divided cities, holdouts and brief changes of hands', () => {
+    expect(holds(id, 'Brest', '1941-06-24')).toBe(true);
+    expect(holds(id, 'Brest Fortress', '1941-06-24')).toBe(false);
+    expect(holds(id, 'Brest Fortress', '1941-06-29')).toBe(true);
+    expect(holds(id, 'Velikiye Luki', '1941-07-20')).toBe(true);
+    expect(holds(id, 'Velikiye Luki', '1941-07-21')).toBe(false);
+    expect(holds(id, 'Velikiye Luki', '1941-08-25')).toBe(true);
+    expect(holds(id, 'Warsaw (Praga)', '1944-09-15')).toBe(false);
+    expect(holds(id, 'Warsaw', '1944-09-15')).toBe(true);
+    expect(holds(id, 'Pest', '1945-01-18')).toBe(false);
+    expect(holds(id, 'Budapest', '1945-01-18')).toBe(true);
+    expect(holds(id, 'Berlin (Marzahn)', '1945-04-21')).toBe(false);
+    expect(holds(id, 'Berlin', '1945-04-21')).toBe(true);
+    const stalingrad = dayNumber(at('1942-11-10'));
+    expect(holderAt(theatre(id), stalingrad, 44.515, 48.709, isLand)).toBe('a');
+    expect(holderAt(theatre(id), stalingrad, 44.545, 48.72, isLand)).toBe('b');
+  });
   it('knows who held what, when', () => {
     expect(holds(id, 'Minsk', '1941-06-27')).toBe(false);
     expect(holds(id, 'Minsk', '1941-06-29')).toBe(true);

@@ -27,6 +27,10 @@ export const WW1_CAUCASUS: TheatreSource = {
     'https://en.wikipedia.org/wiki/Erzurum_offensive',
     'https://en.wikipedia.org/wiki/Trebizond_campaign',
     'https://en.wikipedia.org/wiki/Battle_of_Baku',
+    'https://en.wikipedia.org/wiki/Battle_of_Ardahan',
+    'https://dhmi.gov.tr/Sayfalar/Havalimani/Agri/SehirTarihcesi.aspx',
+    'https://www.tuba.gov.tr/files/yayinlar/tarih-serisi/TUBA-978-625-8352-71-9_ch12.pdf#page=10',
+    'https://www.tuba.gov.tr/files/yayinlar/tarih-serisi/TUBA-978-625-8352-71-9_ch12.pdf#page=12',
   ],
   places: `
 # --- Ottoman Armenia and the Black Sea coast
@@ -38,6 +42,12 @@ Erzincan | @39.75,39.49 | <..1916-07-25, 1918-02-13..>
 Muş | @38.73,41.49 | <..1916-02-18, 1917-05-01..>
 Bitlis | @38.4,42.11 | <..1916-03-02, 1916-08-06..>
 Van | @38.5,43.38 | <..1915-05-20, 1918-04-06..>
+# TÜBA, pp. 448–450. During the July offensive the Ottoman right wing
+# recovered Tutak, south of Karakilise, until the Russian counterstroke.
+# The area pins omit the shorter fluctuations of the first winter.
+Diyadin | @39.54,43.672 | <..1914-11-06, 1918-04-14..>
+~Karakilise sector | @39.719,43.051 | <..1914-11-07, 1915-08-02..1915-08-06, 1918-04-15..>
+~Tutak approaches | @39.54,42.774 | <..1914-11-28, 1915-07-31..1915-08-06, 1918-04-14..>
 Samsun | @41.29,36.33 | <..>
 Sivas | @39.75,37.02 | <..>
 Harput | @38.67,39.22 | <..>
@@ -46,7 +56,7 @@ Siirt | @37.93,41.94 | <..>
 Cizre | @37.33,42.19 | <..>
 Hakkari | @37.57,43.74 | <..>
 # --- Russian Transcaucasia
-Ardahan | @41.11,42.7 | 1918-04-03..>
+Ardahan | @41.11,42.7 | 1914-12-27..1915-01-03, 1918-04-03..>
 Sarikamish | @40.33,42.59 | 1918-04-05..>
 Batum | @41.65,41.64 | 1918-04-14..>
 Kars | @40.6,43.1 | 1918-04-25..>
@@ -80,6 +90,10 @@ export const WW1_MIDDLE_EAST: TheatreSource = {
   end: '1918-10-30',
   horizonDays: 30,
   maxEdgeKm: 700,
+  // The two advances are independently sampled. A gap between the
+  // Euphrates and the Hejaz is not the edge of a giant encirclement.
+  sectors: [{ bounds: [25, 19, 41, 40] }, { bounds: [41, 25, 52, 40] }],
+  inlandReachKm: 20,
   colorA: 'ottoman',
   colorB: 'uk',
   politiesA: '^ottoman empire',
@@ -89,15 +103,31 @@ export const WW1_MIDDLE_EAST: TheatreSource = {
     'https://en.wikipedia.org/wiki/Sinai_and_Palestine_campaign',
     'https://en.wikipedia.org/wiki/Arab_Revolt',
     'https://en.wikipedia.org/wiki/Battle_of_Megiddo_(1918)',
+    'https://en.wikipedia.org/wiki/Fao_Landing',
+    'https://en.wikipedia.org/wiki/Battle_of_Wadi_(1916)',
+    'https://en.wikipedia.org/wiki/Battle_of_Hanna',
+    'https://en.wikipedia.org/wiki/Siege_of_Kut',
+    'https://cgsc.contentdm.oclc.org/digital/api/collection/p15766coll6/id/202/download#page=8',
+    'https://nationalwarmemorial.org/Bharat/Battle_of_Shaiba',
+    'https://ndl.ethernet.edu.et/bitstream/123456789/53344/1/16.pdf.pdf#page=152',
+    'https://mapcarta.com/12544750',
   ],
   places: `
 # --- Mesopotamia
 Fao | @29.98,48.47 | <..1914-11-08
+Fao landing | @29.93,48.46 | <..1914-11-06
 Basra | @30.51,47.81 | <..1914-11-22
 Qurna | @31.02,47.43 | <..1914-12-09
+# Shaiba was garrisoned by the end of December. The Ottoman position
+# in the woods southwest of the camp was overrun on 14 April.
+~Shaiba camp | @30.4,47.6333 | <..1914-12-31
+Barjisiyeh Wood | @30.368,47.61 | <..1915-04-14
 Amara | @31.84,47.15 | <..1915-06-03
 Nasiriyah | @31.04,46.26 | <..1915-07-25
 Kut | @32.51,45.82 | <..1915-09-28, 1916-04-29..1917-02-24
+# During the siege of Kut the Ottoman army held the Hanna defile between
+# the garrison and the relief column coming up from the Wadi.
+~Hanna defile | @32.65,46.05 | <..1915-09-28, 1915-12-07..1917-02-24
 Baghdad | @33.31,44.37 | <..1917-03-11
 Samarra | @34.2,43.87 | <..1917-04-24
 Ramadi | @33.43,43.3 | <..1917-09-29

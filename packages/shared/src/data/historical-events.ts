@@ -859,6 +859,7 @@ const DEFS: Def[] = [
   {
     id: 'hist-marco-polo-bridge',
     title: 'Marco Polo Bridge incident',
+    conflictId: 'conflict-second-sino-japanese-war',
     start: '1937-07-07',
     precision: 'day',
     place: 'Lugou Bridge, near Beijing',

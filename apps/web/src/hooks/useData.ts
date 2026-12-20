@@ -1,5 +1,13 @@
 /** TanStack Query hooks. Only what the camera/time/layers need is requested. */
-import { keepPreviousData, queryOptions, useQueries, useQuery } from '@tanstack/react-query';
+import { prepareLiveFills, type FillIndex, type FillDetail } from '../globe/liveFills';
+import { tilesForView, liveDetail, type BorderIndex, type BorderTile } from '../globe/liveBorders';
+import {
+  keepPreviousData,
+  queryOptions,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   CityLookupSchema,
   decodePlaceNames,
@@ -12,7 +20,10 @@ import {
 import type * as FrontsModule from '@worldlens/shared/fronts-data';
 import { useEffect, useMemo, useState } from 'react';
 import type { BorderLineLike } from '../globe/GeometryLayers';
-import { parseOhmIndex, type Succession } from '../globe/ohm';
+import { parseOhmIndex, type OhmWays, type Succession } from '../globe/ohm';
+import type { TerritoryScene } from '../globe/territory';
+import { loadShore, shoreSections, shoreWindow } from '../globe/frontShore';
+import { DetailLand, type DetailIndex } from '../globe/detailLand';
 import { LandSource, decodeLand, type LandCellIndex, type LandJson } from '../globe/land';
 import { api } from '../lib/api';
 import { eventsAt } from '../lib/timelineEvents';
@@ -39,7 +50,11 @@ export function useVisibleEvents(limit: number) {
   const bbox = useAppStore((s) => s.camera.bbox);
   const layers = useAppStore((s) => s.layers);
   const kindFilter = useAppStore((s) => s.kindFilter);
-  const period = mode === 'live' ? 'live' : toIso(floorTo(timeMs, resolution));
+  const frontDay = mode === 'historical' && (layers.frontlines || layers.territories);
+  // The painted ground and front move within a month. Keep the actual day in the
+  // query key and pass it to the API, which still lists other events by period.
+  const unit = frontDay && resolution !== 'hour' ? 'day' : resolution;
+  const period = mode === 'live' ? 'live' : toIso(floorTo(timeMs, unit));
   // Mode travels with the period so a request never mixes "live" and a date. Throttled, not
   // debounced: a dragged timeline changes the period every ~160 ms, so a debounce only fired
   // once the drag stopped and the map kept the events of the period the drag started in.
@@ -63,6 +78,7 @@ export function useVisibleEvents(limit: number) {
       kinds.join(','),
       layers.demo,
       layers.battles,
+      frontDay,
       limit,
     ],
     queryFn: ({ signal }) =>
@@ -83,6 +99,7 @@ export function useVisibleEvents(limit: number) {
               kinds: kinds.join(','),
               demo: layers.demo,
               battles: layers.battles,
+              frontDay,
               limit,
             },
             signal,
@@ -93,8 +110,8 @@ export function useVisibleEvents(limit: number) {
   });
   // Only the events of the selected time, even while the response is for an earlier one.
   const data = useMemo(
-    () => query.data && eventsAt(query.data, mode, timeMs, resolution),
-    [query.data, mode, timeMs, resolution],
+    () => query.data && eventsAt(query.data, mode, timeMs, resolution, frontDay, layers.battles),
+    [query.data, mode, timeMs, resolution, frontDay, layers.battles],
   );
   // Getters, not a spread: reading every field would re-render callers on any query change.
   return {
@@ -188,12 +205,15 @@ export function useLandOutline(enabled: boolean) {
         if (!res.ok) throw new Error('land outline unavailable');
         return (await res.json()) as T;
       };
-      const [low, cells] = await Promise.all([
+      const [low, cells, detail] = await Promise.all([
         get<LandJson>('low'),
         // Without the list of cells, close-up tiles use the coarse outline too.
         get<LandCellIndex>('cells').catch(() => null),
+        fetchJson<DetailIndex>('/data/land-detail/cells.json')
+          .then((index) => new DetailLand(index))
+          .catch(() => undefined),
       ]);
-      return new LandSource(decodeLand(low), cells, (name) => get<LandJson>(name));
+      return new LandSource(decodeLand(low), cells, (name) => get<LandJson>(name), detail);
     },
     enabled,
     staleTime: Number.POSITIVE_INFINITY,
@@ -229,16 +249,35 @@ export function useTimelineHour(): number {
   return floorTo(mode === 'live' ? Date.now() : timeMs, 'hour');
 }
 
-/**
- * Front lines reconstructed in the browser for the timeline's moment: they move with every
- * hour of the timeline and need no request.
- */
-export function useReconstructedFronts(data: FrontsData | null, enabled: boolean): Frontline[] {
+/** Refine the red lines when the same shoreline as the visible fills
+ * arrives. A timeline change reuses the loaded coast. */
+export function useReconstructedFronts(
+  data: FrontsData | null,
+  enabled: boolean,
+  scene: TerritoryScene | null,
+  view: string | null,
+  close: boolean,
+): Frontline[] {
   const hour = useTimelineHour();
-  return useMemo(
-    () => (enabled && data ? data.reconstructedFrontlines(hour) : []),
-    [enabled, data, hour],
-  );
+  const source = scene?.land;
+  const region = enabled && source ? shoreWindow(view, close, scene.zones) : null;
+  const { data: precise } = useQuery({
+    queryKey: ['front-shore', region],
+    queryFn: () => loadShore(source!, region!),
+    enabled: !!region,
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+    gcTime: 5000,
+  });
+  const mapped = !!scene;
+  return useMemo(() => {
+    if (!enabled || !data) return [];
+    if (!mapped) return data.reconstructedFrontlines(hour);
+    const coarse = source && shoreSections(180, () => source.low);
+    return data.reconstructedFrontlines(hour, undefined, {
+      shore: (a, b) => precise?.(a, b) ?? coarse?.(a, b),
+    });
+  }, [enabled, data, hour, mapped, source, precise]);
 }
 
 export type BorderLineScale = '110m' | '50m' | '10m';
@@ -315,7 +354,7 @@ export const ohmIndexQuery = queryOptions({
 /** Simplified (~2 km) geometry of every OHM way and where it lies (inland / coast / sea). */
 export const ohmCoarseQuery = queryOptions({
   queryKey: ['ohm-ways-coarse'],
-  queryFn: () => fetchJson<{ ways: number[][]; classes: string }>('/data/ohm/ways-coarse.json'),
+  queryFn: () => fetchJson<OhmWays>('/data/ohm/ways-coarse.json'),
   staleTime: Number.POSITIVE_INFINITY,
   retry: 1,
 });
@@ -358,29 +397,92 @@ export function useOhmFlags(enabled: boolean) {
   return useQuery({ ...ohmFlagsQuery, enabled });
 }
 
-/** Detailed (~100 m) OHM way geometry for the tiles in view; merged into one map. */
+const noDetail = new Map<number, number[]>();
+
+/** Keep the previous detail until the new view is ready. Merge each batch once
+ * so the lines and fills switch together instead of rebuilding per response. */
 export function useOhmDetail(tiles: string[]): Map<number, number[]> {
+  const client = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ['ohm-view', tiles],
+    enabled: !!tiles.length,
+    queryFn: async () => {
+      const results = await Promise.allSettled(
+        tiles.map((tile) =>
+          client.fetchQuery({
+            queryKey: ['ohm-ways', tile],
+            queryFn: async () => {
+              const res = await fetch(`/data/ohm/ways-${tile}.json`);
+              if (!res.ok) throw new Error('detail tile unavailable');
+              return ((await res.json()) as { ways: Record<string, number[]> }).ways;
+            },
+            staleTime: Infinity,
+            retry: 1,
+          }),
+        ),
+      );
+      const out = new Map<number, number[]>();
+      for (const r of results)
+        if (r.status === 'fulfilled')
+          for (const [k, v] of Object.entries(r.value)) out.set(Number(k), v);
+      return out;
+    },
+    staleTime: Infinity,
+    // Only the individual source tiles need to stay cached.
+    gcTime: 0,
+    placeholderData: keepPreviousData,
+  });
+  return tiles.length && data ? data : noDetail;
+}
+
+export function useLiveFills(enabled: boolean) {
+  return useQuery({
+    queryKey: ['live-fills'],
+    queryFn: async () =>
+      prepareLiveFills(await fetchJson<FillIndex>('/data/live-borders/fills.json')),
+    enabled,
+    staleTime: Infinity,
+    retry: 1,
+  });
+}
+
+// Keep the fallback layer intact until every visible tile has arrived. Switching
+// an incomplete group would open gaps or mix two different boundary surveys.
+export function useLiveBorders(bbox: string | null) {
+  const { data: index } = useQuery({
+    queryKey: ['live-border-index'],
+    queryFn: () => fetchJson<BorderIndex>('/data/live-borders/index.json'),
+    enabled: !!bbox,
+    staleTime: Infinity,
+    retry: 1,
+  });
+  const tiles = index && bbox ? tilesForView(index, bbox) : [];
   const results = useQueries({
     queries: tiles.map((tile) => ({
-      queryKey: ['ohm-ways', tile],
-      queryFn: async () => {
-        const res = await fetch(`/data/ohm/ways-${tile}.json`);
-        if (!res.ok) throw new Error('detail tile unavailable');
-        return ((await res.json()) as { ways: Record<string, number[]> }).ways;
-      },
-      staleTime: Number.POSITIVE_INFINITY,
+      queryKey: ['live-borders', tile],
+      queryFn: () => fetchJson<BorderTile>('/data/live-borders/' + tile + '.json'),
+      staleTime: Infinity,
       retry: 1,
     })),
   });
-  // Rebuild the merged map only when a tile finishes loading or the tile set changes.
-  const key = `${tiles.join(',')}|${results.map((r) => r.dataUpdatedAt).join(',')}`;
-  return useMemo(() => {
-    const out = new Map<number, number[]>();
-    for (const r of results)
-      if (r.data) for (const [k, v] of Object.entries(r.data)) out.set(Number(k), v);
-    return out;
+  const key = tiles.map((tile, i) => tile + ':' + results[i]!.dataUpdatedAt).join(',');
+  const loaded = useMemo((): FillDetail | undefined => {
+    if (!index || results.some((r) => !r.data)) return undefined;
+    return tiles.map((tile, i) => [tile, results[i]!.data!]);
+    // Keep the tile references stable across camera moves inside one region.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [index, key]);
+  return useMemo(() => {
+    if (!index || !bbox || !loaded) return undefined;
+    return {
+      ...liveDetail(
+        index,
+        loaded.map(([, tile]) => tile),
+        bbox,
+      ),
+      tiles: loaded,
+    };
+  }, [index, bbox, loaded]);
 }
 
 /** Natural Earth land boundary lines (public domain) for modern borders, by map scale. */

@@ -1,18 +1,19 @@
 /**
  * Battles, sieges, naval battles and offensives since 1800 from Wikidata (CC0), built by
- * `pnpm data:battles` (scripts/build-battles.ts). Records come straight from Wikidata — dates,
- * coordinates, participants and "part of" links are Wikidata's statements, not curated by
- * WorldLens — so they carry `provenance.provider = 'wikidata'` and the Wikidata item as a
- * reference. Battles also curated in historical-events.ts are excluded at build time. The few
- * whose Wikidata dates are not the battle's own have the dates of their Wikipedia article
- * instead (DATE_OVERRIDES in the script), and their provenance note says so and why.
+ * `pnpm data:battles` (scripts/build-battles.ts). The underlying records come from Wikidata.
+ * BATTLE_POSITIONS and battleConflict apply reviewed corrections at read time. The events
+ * retain `provenance.provider = 'wikidata'` and the Wikidata item as a
+ * reference. Battles also curated in historical-events.ts are excluded at build time.
+ * DATE_OVERRIDES records corrections from the linked article or an additional cited
+ * source. The provenance note gives the reason for each correction.
  *
  * Importance (level-of-detail) is derived from how many Wikipedia language editions describe
  * the battle: ≥40 → 4, ≥15 → 3, ≥5 → 2, else 1. Curated events keep the 5 tier for themselves.
  */
-import type { Participant, WorldEvent } from '../schemas';
+import type { Citation, Participant, WorldEvent } from '../schemas';
 import type { Granularity } from '../temporal';
 import battlesJson from './battles.json';
+import { BATTLE_POSITIONS, battleConflict } from './battle-positions';
 
 type Row = [
   qid: string,
@@ -41,9 +42,14 @@ type Row = [
 const data = battlesJson as unknown as {
   generated: string;
   rows: Row[];
-  /** Why a battle's dates come from its Wikipedia article instead of Wikidata, by item. */
+  /** Corrections and any sources beyond the linked article, by item. */
   dateOverrides?: Record<string, string>;
+  dateSources?: Record<string, Citation>;
+  dateReviews?: Record<string, { reason: string; url: string; confirmed?: string | string[] }>;
 };
+
+/** Independently dated actions inside a broader event of uncertain duration. */
+export const BATTLE_DATE_REVIEWS = data.dateReviews ?? {};
 
 /** Date the Wikidata snapshot was taken. */
 export const BATTLES_GENERATED = data.generated;
@@ -97,20 +103,38 @@ function build(r: Row): WorldEvent {
     lat,
     lon,
     importance,
-    enwiki,
+    article,
     ,
     war,
-    conflictId,
+    originalConflict,
     place,
     participants,
     dateLabel,
   ] = r;
-  const summary = summaryOf(r);
+  // The old link for Goumakoura leads to the 7–8 February attack at Tinzaouaten.
+  const enwiki = qid === 'Q15231233' ? 'Battle of Goumakoura' : article;
+  const description = summaryOf(r);
+  const dateSource = data.dateSources?.[qid];
+  const review = BATTLE_DATE_REVIEWS[qid];
+  // Explain the best supported date in the card, including conflicting days.
+  // The calendar retains the source precision. No possible date triggers a pin.
+  const uncertain = review && !review.confirmed && qid !== 'Q2005006';
+  const summary = uncertain
+    ? [description, review.reason].filter(Boolean).join(' ').slice(0, 1200)
+    : description;
+  const position = BATTLE_POSITIONS[qid];
+  const conflictId = battleConflict(qid, originalConflict);
+  const edited = position || conflictId !== originalConflict;
   return {
     id: `wd-${qid}`,
     kind: 'historical',
     isDemo: false,
-    title: label.slice(0, 300),
+    title:
+      qid === 'Q19799151'
+        ? 'First Battle of Baiji'
+        : qid === 'Q17621839'
+          ? 'Second Battle of Baiji'
+          : label.slice(0, 300),
     ...(summary ? { summary } : {}),
     category: 'conflict',
     tags: ['battle-layer', TYPE_TAG[type], ...(war ? [war.slice(0, 60)] : [])],
@@ -122,11 +146,11 @@ function build(r: Row): WorldEvent {
       ...(dateLabel ? { label: dateLabel } : {}),
     },
     location: {
-      name: (place ?? label).slice(0, 200),
-      lat,
-      lon,
-      precision: 'city',
-      confidence: 0.85,
+      name: (position?.name ?? place ?? label).slice(0, 200),
+      lat: position?.lat ?? lat,
+      lon: position?.lon ?? lon,
+      precision: position?.region ? 'region' : position ? 'approximate' : 'city',
+      confidence: position?.region ? 0.5 : 0.85,
     },
     extraLocations: [],
     participants: participants.map(([name, kind]): Participant => ({
@@ -153,6 +177,18 @@ function build(r: Row): WorldEvent {
             },
           ]
         : []),
+      ...(dateSource ? [dateSource] : []),
+      ...(position?.source ? [position.source] : []),
+      ...(review && !dateSource
+        ? [
+            {
+              title: 'Date evidence for ' + label.slice(0, 260),
+              url: review.url,
+              publisher: new URL(review.url).hostname,
+              kind: 'other' as const,
+            },
+          ]
+        : []),
     ],
     importance,
     confidence: 0.85,
@@ -164,9 +200,9 @@ function build(r: Row): WorldEvent {
       provider: 'wikidata',
       note: `Wikidata item ${qid} (CC0), snapshot ${data.generated}. ${
         data.dateOverrides?.[qid]
-          ? `Dates set by WorldLens from Wikipedia: ${data.dateOverrides[qid]}`
-          : 'Not curated by WorldLens.'
-      }`,
+          ? `Dates set by WorldLens from ${dateSource?.publisher ?? 'Wikipedia'}: ${data.dateOverrides[qid]}`
+          : (review?.reason ?? (edited ? '' : 'Not curated by WorldLens.'))
+      }${position ? ' WorldLens placed this marker using ' + (position.source?.publisher ?? 'the linked article') + '.' : ''}${conflictId !== originalConflict ? ' Conflict association reviewed against the campaign dates and location.' : ''}`.trim(),
       retrievedAt: data.generated,
     },
   };

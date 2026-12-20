@@ -20,10 +20,14 @@ export const POLISH_SOVIET_WAR: TheatreSource = {
   maxEdgeKm: 460,
   colorA: 'ussr',
   colorB: 'poland',
+  // OHM's "Belarus" spans both the 1919 Polish advance and the 1920 Soviet return.
+  // Keep the separate Lithuanian and Latvian states out of this two-army mask.
   politiesA:
-    '^(russian soviet federative|ukrainian ssr|ukraine|belarusian|byelorussian|lithuanian)',
-  politiesB: '^(poland|regency kingdom of poland)',
+    '^(russian soviet federative|ukrainian ssr|ukraine|belarus$|belarusian|byelorussian|lithuanian)',
+  politiesB: '^(poland|regency kingdom of poland|belarus$)',
   sources: [
+    'https://www.walkaogranice.ipn.gov.pl/en/polish-soviet-war.html',
+    'https://eng.ipn.gov.pl/en/digital-resources/articles/7147%2C1919-diplomatic-attempts-to-end-the-Polish-Bolshevik-war.html',
     'https://en.wikipedia.org/wiki/Polish%E2%80%93Soviet_War',
     'https://en.wikipedia.org/wiki/Kiev_offensive_(1920)',
     'https://en.wikipedia.org/wiki/Battle_of_Warsaw_(1920)',

@@ -24,12 +24,36 @@ export const WW2_WESTERN_FRONT: TheatreSource = {
   sources: [
     'https://en.wikipedia.org/wiki/Western_Front_(World_War_II)',
     'https://en.wikipedia.org/wiki/Operation_Overlord',
+    'https://www.army.mil/D-day/index.html',
+    'https://en.wikipedia.org/wiki/Battle_of_Authion',
     'https://en.wikipedia.org/wiki/Operation_Dragoon',
+    // The Bayonne subprefect's diary records the separate departures at Hendaye and Bayonne.
+    'https://ent2d.ac-bordeaux.fr/disciplines/histoire-geographie/wp-content/uploads/sites/18/2017/06/Liberationretourrepubliqueterreettempseleve.pdf#page=1',
+    'https://www.pau.fr/les-ceremonies-paloises',
+    'https://cultureetvous.hautbearn.fr/la-liberation-des-basses-pyrenees-une-resistance-acharnee-jusqua-la-victoire/',
+    'https://www.lourdes.fr/retour-sur-la-ceremonie-commemorative-de-la-liberation-de-lourdes/',
+    'https://www.tarbes.fr/wp-content/uploads/2024/08/TARBES-LE-MAG-20x26-sept-2024-basse-def.pdf#page=12',
+    'https://www.ariege.gouv.fr/content/download/8654/53690/file/CARNET#page=13',
     'https://en.wikipedia.org/wiki/Battle_of_the_Bulge',
     'https://en.wikipedia.org/wiki/Western_Allied_invasion_of_Germany',
+    'https://www.tirol.gv.at/fileadmin/themen/kunst-kultur/landesarchiv/downloads/kriegsende1945.PDF#page=6',
+    'https://www.uswarmemorials.org/html/monument_details.php?MemID=5218&SiteID=3719',
+    'https://www.tiroler-kameradschaftsbund.at/userUploads/kameradschaftreith-beilage-a4-ansicht.pdf#page=2',
+    'https://www.uvw.at/wp-content/uploads/sites/3/2022/01/9783710767005_leseprobe.pdf#page=23',
+    'https://www.canada.ca/content/dam/themes/defence/caf/militaryhistory/dhh/official/book-1960-army-ww2-3-en.pdf#page=668',
+    'https://www.amsterdam.nl/stadsarchief/1940-1945-amsterdam-during-war',
+    'https://www.liberationroute.com/pois/639/never-the-same-again',
+    'https://szlakinadziei.ipn.gov.pl/sne/exposures/places/9838%2CWilhelmshaven.html',
+    'https://www.festungswerke-cuxhaven.de/kapitulation-cuxhaven',
+    'https://kiel.de/de/kultur_freizeit/stadtarchiv/erinnerungstage.php?id=34',
   ],
   places: `
 # --- Normandy and Brittany
+Utah Beach | @49.414,-1.174 | <..1944-06-06
+Omaha Beach | @49.369,-0.882 | <..1944-06-06
+Gold Beach | @49.342,-0.59 | <..1944-06-06
+Juno Beach | @49.335,-0.46 | <..1944-06-06
+Sword Beach | @49.305,-0.319 | <..1944-06-06
 Sainte-Mère-Église | | <..1944-06-06
 Barneville-Carteret | @49.38,-1.75 | <..1944-06-18
 Saint-Sauveur-le-Vicomte | @49.39,-1.53 | <..1944-06-16
@@ -120,12 +144,20 @@ Saint-Tropez | | <..1944-08-15
 Draguignan | | <..1944-08-16
 Cannes | | <..1944-08-24
 Nice | | <..1944-08-28
+Authion massif | @44.001,7.434 | <..1945-04-12
 Toulon | | <..1944-08-27
 Marseille | | <..1944-08-28
 Aix-en-Provence | | <..1944-08-21
 Avignon | | <..1944-08-25
 Montpellier | | <..1944-08-24
 Perpignan | | <..1944-08-19
+Foix | @42.9664,1.6078 | <..1944-08-19
+Tarbes | @43.232,0.073 | <..1944-08-20
+Lourdes | @43.096,-0.046 | <..1944-08-19
+Gabas | @42.89,-0.427 | <..1944-08-22
+Pau | @43.30,-0.37 | <..1944-08-20
+Hendaye | @43.36,-1.77 | <..1944-08-21
+Bayonne | @43.494,-1.475 | <..1944-08-23
 Toulouse | | <..1944-08-20
 Bordeaux | | <..1944-08-28
 Limoges | | <..1944-08-21
@@ -194,11 +226,12 @@ Zwolle | | <..1945-04-14
 Apeldoorn | | <..1945-04-17
 Groningen | | <..1945-04-16
 Leeuwarden | | <..1945-04-15
-Utrecht | | <..>
-Amsterdam | | <..>
-Rotterdam | | <..>
-The Hague | | <..>
-Den Helder | | <..>
+# Troops entered the western cities on 7–8 May, after the surrender at Wageningen.
+Utrecht | | <..1945-05-07
+Amsterdam | | <..1945-05-08
+Rotterdam | | <..1945-05-08
+The Hague | | <..1945-05-08
+Den Helder | | <..1945-05-08
 # --- The Rhineland and the Ruhr
 Aachen | | <..1944-10-21
 Geilenkirchen | | <..1944-11-19
@@ -248,9 +281,9 @@ Hamburg | | <..1945-05-03
 Lübeck | | <..1945-05-02
 Wismar | | <..1945-05-02
 Schwerin | | <..1945-05-02
-Wilhelmshaven | | <..>
-Cuxhaven | | <..>
-Kiel | | <..>
+Wilhelmshaven | | <..1945-05-06
+Cuxhaven | | <..1945-05-07
+Kiel | | <..1945-05-04
 Flensburg | | <..>
 Erfurt | | <..1945-04-12
 Weimar | | <..1945-04-12
@@ -287,6 +320,13 @@ Passau | | <..1945-05-02
 Kempten | | <..1945-04-27
 Bregenz | | <..1945-05-01
 Innsbruck | | <..1945-05-03
+# The first American detachment to reach Itter on the 4th came from
+# Kufstein. The relief column fought through on the 5th. Nearby Tyrolean
+# communities were still awaiting the main US advance.
+Kufstein | @47.583,12.17 | <..1945-05-04
+Itter Castle | @47.47,12.139 | <..1945-05-04
+Kössen | @47.67,12.406 | <..1945-05-07
+Kitzbühel | @47.447,12.391 | <..1945-05-08
 Salzburg | | <..1945-05-04
 Linz | | <..1945-05-05
 Cheb | | <..1945-04-26

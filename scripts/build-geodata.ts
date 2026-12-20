@@ -115,14 +115,18 @@ async function main() {
     .map((f) => {
       const p = f.properties;
       const g = f.geometry as { type: 'Point'; coordinates: [number, number] };
+      // Natural Earth's 50m capital point lands across the border in France.
+      // Use the palace in Monaco-Ville. https://www.geonames.org/10278971/
+      const [lon, lat] =
+        p.adm0_a3 === 'MCO' && num(p.adm0cap) === 1 ? ([7.4202, 43.73133] as const) : g.coordinates;
       return {
         name: str(p.name),
         ascii: str(p.nameascii),
         country: str(p.adm0name),
         iso3: str(p.adm0_a3),
         admin1: str(p.adm1name),
-        lat: Math.round(g.coordinates[1] * 1000) / 1000,
-        lon: Math.round(g.coordinates[0] * 1000) / 1000,
+        lat: Math.round(lat * 1000) / 1000,
+        lon: Math.round(lon * 1000) / 1000,
         rank: num(p.scalerank) ?? 10,
         pop: num(p.pop_max) ?? 0,
         capital: num(p.adm0cap) === 1,

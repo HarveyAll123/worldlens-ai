@@ -14,7 +14,7 @@ export const WW2_OCCUPIED_FRANCE: TheatreSource = {
   sideA: 'Germany (occupied zone; from November 1942, with Italy, all of France)',
   sideB: 'Vichy France (free zone)',
   start: '1940-06-25',
-  end: '1944-06-06',
+  end: '1944-06-05', // The Western Front takes over on D-Day.
   horizonDays: 3,
   maxEdgeKm: 420,
   colorA: 'germany',

@@ -27,9 +27,13 @@ export const WW2_GREECE: TheatreSource = {
     'https://en.wikipedia.org/wiki/Battle_of_Crete',
     'https://en.wikipedia.org/wiki/Axis_occupation_of_Greece',
     'https://en.wikipedia.org/wiki/Liberation_of_Greece',
+    // Local gendarmerie reports on the German occupation of the Evros valley.
+    'https://sitalkisking.blogspot.com/2014/04/1941-44.html',
   ],
   places: `
 # --- Macedonia and Thrace
+Nea Vyssa | @41.583,26.533 | 1941-04-11..1944-08-28
+Soufli | @41.20,26.30 | 1941-04-10..1944-08-31
 Alexandroupoli | @40.85,25.87 | 1941-04-09..1944-10-25
 Kavala | @40.94,24.41 | 1941-04-09..1944-10-25
 Serres | @41.09,23.55 | 1941-04-09..1944-10-25

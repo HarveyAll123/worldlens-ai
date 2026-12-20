@@ -117,6 +117,8 @@ interface AppState {
   /** Desktop Context Card visibility (mobile uses the bottom sheet). */
   cardOpen: boolean;
   layers: Record<LayerId, boolean>;
+  showOffFrontBattles: boolean;
+  setShowOffFrontBattles: (show: boolean) => void;
   /**
    * Borders were switched on or off by hand (the layer menu, the assistant, a country searched
    * or opened): they stay as set. Until then they follow the time (layersFor).
@@ -304,6 +306,8 @@ export const useAppStore = create<AppState>()(
     chatDocked: false,
     pendingQuestion: null,
     cardOpen: true,
+    showOffFrontBattles: false,
+    setShowOffFrontBattles: (showOffFrontBattles) => set({ showOffFrontBattles }),
     layers: {
       news: true,
       history: true,
