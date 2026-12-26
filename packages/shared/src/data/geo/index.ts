@@ -245,19 +245,23 @@ export function countryByIso3(iso3: string): CountryEntry | null {
   return countryByIso.get(iso3) ?? null;
 }
 
-const placesByName = new Map<string, PlaceEntry[]>();
-for (const p of PLACES) {
-  for (const n of [p.name, p.ascii]) {
-    if (!n) continue;
-    const k = normalizeName(n);
-    const list = placesByName.get(k) ?? [];
-    if (!list.includes(p)) list.push(p);
-    placesByName.set(k, list);
-  }
-}
+// Country-only clients can omit the populated-places dataset and its index.
+let placesByName: Map<string, PlaceEntry[]> | undefined;
 
 /** Best populated place for a name (largest / most prominent first). */
 export function findPlace(query: string): PlaceEntry | null {
+  if (!placesByName) {
+    placesByName = new Map();
+    for (const p of PLACES) {
+      for (const n of [p.name, p.ascii]) {
+        if (!n) continue;
+        const k = normalizeName(n);
+        const list = placesByName.get(k) ?? [];
+        if (!list.includes(p)) list.push(p);
+        placesByName.set(k, list);
+      }
+    }
+  }
   const list = placesByName.get(normalizeName(query));
   return list?.[0] ?? null;
 }

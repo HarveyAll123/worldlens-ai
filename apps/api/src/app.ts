@@ -13,6 +13,7 @@ import { z, ZodError } from 'zod';
 import {
   CreatePaymentRequestSchema,
   EventKindSchema,
+  IdSchema,
   IsoInstantSchema,
   MAX_EVENTS_PER_REQUEST,
   OSM_ATTRIBUTION,
@@ -20,7 +21,10 @@ import {
   ResolutionSchema,
   TEMPORAL_CONFIG,
   clampToNavigable,
+  countRatings,
+  coveragePublishers,
   isBeforeNavigable,
+  isPoliticallyRelevant,
   parseBBox,
   parseIso,
   toIso,
@@ -34,6 +38,7 @@ import {
 } from './ai/agent';
 import { aiClusterSummary, aiFraming, heuristicFraming } from './ai/framing';
 import { runOfflineAssistant } from './ai/offline';
+import { NewsBatch } from './ai/news-spectrum';
 import { AiUnavailableError } from './ai/provider';
 import { CITY_LOOKUPS_PER_ANSWER, type ToolContext } from './ai/tools-impl';
 import { AI_HEALTH_NAME, type AppDeps } from './deps';
@@ -397,15 +402,18 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
     const id = c.req.param('id');
     const e = await deps.repo.getEvent(id, now());
     if (!e) return c.json({ error: 'NOT_FOUND', message: 'Event not found' }, 404);
-    const articles = await deps.repo.getArticles(id, now());
-    // Outlets named, described and rated from Wikidata where it knows them; and where each is
-    // based (the card's "Based in" flies there and outlines it).
-    const { sources, places } = await describePublishers(
-      await deps.repo.getSources(articles.map((a) => a.sourceId)),
+    const articles = await deps.repo.getArticles(e.id, now());
+    // Coverage includes publishers beyond the article preview, with provenance for each rating.
+    const { sources: profiles, places } = await describePublishers(
+      await deps.repo.getSources(
+        articles.map((a) => a.sourceId),
+        e.id,
+      ),
       deps.publishers,
     );
+    const sources = coveragePublishers({ sources: profiles, articles, isDemo: e.isDemo });
     const perspectives = {
-      byRating: count(sources.map((s) => s.rating.value)),
+      byRating: isPoliticallyRelevant(e) ? countRatings(sources) : {},
       byCountry: count(
         sources.map((s) => places[s.id]?.name ?? s.nationalPerspective ?? 'Unknown'),
       ),
@@ -414,16 +422,45 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
     return c.json({ eventId: id, isDemo: e.isDemo, articles, sources, perspectives, places });
   });
 
+  // A publisher can contribute to the spectrum even when all its articles are older
+  // than the event preview. Page within that publisher's coverage of this event.
+  const PublisherQuery = z.object({
+    sourceId: IdSchema,
+    offset: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int()).default(0),
+  });
+  app.get('/api/events/:id/articles', async (c) => {
+    const id = IdSchema.parse(c.req.param('id'));
+    const query = PublisherQuery.parse(c.req.query());
+    const nowMs = now();
+    const event = await deps.repo.getEvent(id, nowMs);
+    if (!event) return c.json({ error: 'NOT_FOUND', message: 'Event not found' }, 404);
+    const size = 20;
+    const rows = await deps.repo.getArticles(event.id, nowMs, { ...query, limit: size + 1 });
+    return c.json({ articles: rows.slice(0, size), hasMore: rows.length > size });
+  });
+
   app.get('/api/events/:id/context', async (c) => {
     const related = await deps.repo.getRelated(c.req.param('id'), now());
     return c.json({ related });
+  });
+
+  app.post('/api/news/spectrum', bodyLimit({ maxSize: 4096 }), async (c) => {
+    const { ids } = NewsBatch.parse(await c.req.json());
+    const readings = await deps.newsSpectrum.read(
+      ids,
+      deps,
+      () => aiLimiter.take(`spectrum:${clientKey(c.req.raw.headers)}`).ok,
+    );
+    return c.json({ readings });
   });
 
   app.post('/api/events/:id/framing', async (c) => {
     const id = c.req.param('id');
     const e = await deps.repo.getEvent(id, now());
     if (!e) return c.json({ error: 'NOT_FOUND', message: 'Event not found' }, 404);
-    const articles = await deps.repo.getArticles(id, now());
+    const articles = (await deps.repo.getArticles(e.id, now())).filter(
+      (a) => !id.startsWith('wnews-') || a.origin === 'wikipedia-citation',
+    );
     const sources = await deps.repo.getSources(articles.map((a) => a.sourceId));
     if (articles.length < 2) {
       return c.json({
@@ -591,6 +628,7 @@ export function createApp(deps: AppDeps, defaults: { defer?: Defer } = {}) {
   /* ------------------------------------------------------------- AI */
 
   const toolContext = (): ToolContext => ({
+    newsReading: (event, articles) => deps.newsSpectrum.lookup(event, articles, deps.ai),
     repo: deps.repo,
     borders: deps.borders,
     payments: deps.payments,

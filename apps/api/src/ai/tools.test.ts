@@ -696,9 +696,11 @@ describe('the assistant knows the app and its limits', () => {
       expect(p).toMatch(/Never ask for, accept, repeat or keep a password/);
       expect(p).toMatch(/decline in one friendly sentence/);
       expect(p).toMatch(/tutor them one step at a time/);
-      // Outlets named as the tools give them; ratings said to come from Wikidata, with confidence.
+      // Name the outlet and the actual source of its rating.
       expect(p).toMatch(/Name outlets exactly as get_event_sources gives them/);
-      expect(p).toMatch(/say it comes from Wikidata's community-edited statements/);
+      expect(p).toContain('actual rating_source, confidence and check date');
+      expect(p).toContain('Wikidata and Wikipedia are community-edited');
+      expect(p).toContain('Crosswire comparisons are approximate');
     }
     expect(AGENT_SYSTEM_PROMPT).toContain('Taking control');
     // A question about a city marks it; what shows (its boundary or a pin) is what the tool says.

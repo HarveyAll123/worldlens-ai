@@ -8,6 +8,7 @@ import type { EventRepository } from './data/repository';
 import { AnthropicProvider } from './ai/anthropic';
 import { OpenAiCompatibleProvider } from './ai/openai';
 import { AiBudget } from './ai/budget';
+import { NewsSpectrum } from './ai/news-spectrum';
 import { NullAiProvider, type AiProvider } from './ai/provider';
 import type { CombinedRun, FallbackStore } from './pipeline/ingest';
 import type { FetchLike } from './lib/http';
@@ -56,6 +57,7 @@ export interface AppDeps {
   ingestFallback: FallbackStore;
   ai: AiProvider;
   budget: AiBudget;
+  newsSpectrum: NewsSpectrum;
   payments: PaymentService;
   paymentStore: PaymentStore;
   ingestFlight: SingleFlight<CombinedRun | null>;
@@ -298,6 +300,7 @@ export function createDeps(env: Env, o: DepOverrides = {}): AppDeps {
     payments,
     paymentStore,
     ingestFlight: new SingleFlight<CombinedRun | null>(),
+    newsSpectrum: new NewsSpectrum(),
     auth,
     accounts,
     mailer,

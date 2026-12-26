@@ -1,14 +1,14 @@
 /**
- * Assistant conversation store (browser-local).
+ * Assistant conversation helpers.
  *
- * Conversations live in localStorage so they survive closing the panel, collapsing the mobile
- * sheet and reloading. There is no server-side conversation state: `POST /api/ai/chat` stays
- * stateless and receives the last twelve turns as context.
+ * Guests' chats stay in memory. Signed-in users' chats sync through accountSync.ts.
+ * The localStorage helpers migrate older chats. POST /api/ai/chat stays stateless
+ * and receives up to twelve recent turns as context.
  *
  * Pure helpers live here so they can be tested without a DOM; the Zustand wrapper in
  * `state/chats.ts` only wires them to React.
  */
-import type { ChatResponse } from './api';
+import type { ChatMessage, ChatResponse } from './api';
 
 /** The event a question was asked from (an event card's "Ask AI" prompts). */
 export interface TurnAbout {
@@ -19,6 +19,8 @@ export interface TurnAbout {
 export interface ChatTurn {
   role: 'user' | 'assistant';
   content: string;
+  /** When the source answer was written, including on a later format conversion. */
+  preparedAt?: number;
   /** User turns asked from an event card: shown above the question, and sent with it. */
   about?: TurnAbout;
   /** Assistant metadata (citations, tool trace, model, cost). Absent on user turns. */
@@ -45,6 +47,25 @@ const MAX_TURNS = 40;
 const MAX_CONTENT = 8000;
 const MAX_TITLE = 64;
 const MAX_TOOL_TRACE = 24;
+
+/** Keep recent answers, including long multilingual reports, under the API's 64 KiB
+ * request limit with room for the map context. No traces or attachment data are sent. */
+export function chatHistory(turns: ChatTurn[]): ChatMessage[] {
+  const history: ChatMessage[] = [];
+  let remaining = 60 * 1024;
+  const encoder = new TextEncoder();
+  for (const t of turns.slice(-12).reverse()) {
+    const message = {
+      role: t.role,
+      content: t.content.slice(0, MAX_CONTENT),
+      ...(t.about ? { about: t.about } : {}),
+    };
+    remaining -= encoder.encode(JSON.stringify(message)).length + 1;
+    if (remaining < 0) break;
+    history.unshift(message);
+  }
+  return history;
+}
 
 /** A stable, human-readable title from the first thing the user asked. */
 export function titleFromMessage(text: string): string {
@@ -125,6 +146,7 @@ function sanitizeTurn(turn: ChatTurn): ChatTurn {
   return {
     role: turn.role,
     content: turn.content.slice(0, MAX_CONTENT),
+    ...(typeof turn.preparedAt === 'number' ? { preparedAt: turn.preparedAt } : {}),
     ...(about ? { about } : {}),
     ...(meta ? { meta } : {}),
   };

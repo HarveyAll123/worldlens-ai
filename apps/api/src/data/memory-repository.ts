@@ -6,10 +6,12 @@
 import {
   battlesOnDay,
   battleAliases,
+  coveragePublishers,
   isBattleMarker,
   floorTo,
   inPeriod,
   intersects,
+  isPoliticallyRelevant,
   listedSpan,
   parseIso,
   periodAt,
@@ -40,11 +42,14 @@ import {
 } from '@worldlens/shared/data';
 import type { BuiltEvent } from '../pipeline/build-events';
 import { continueStories, priorOf, type Continuity, type PriorEvent } from '../pipeline/continuity';
+import { publisherSpectrum } from './publishers';
 import {
   minImportanceFor,
+  publisherArticles,
   type EventRepository,
   type ListEventsQuery,
   type ListEventsResult,
+  type PublisherPage,
   type RelatedEvent,
 } from './repository';
 import { SearchIndex, type TimeWindow } from './search';
@@ -59,6 +64,7 @@ export function toSummary(e: WorldEvent): EventSummary {
     isDemo: e.isDemo,
     title: e.title,
     category: e.category,
+    ...(e.kind === 'news' && { politicalRelevance: isPoliticallyRelevant(e) }),
     time: e.time,
     location: e.location,
     importance: e.importance,
@@ -108,6 +114,25 @@ export class MemoryRepository implements EventRepository {
     }
   }
 
+  /** Only annotate new response objects, never the events shared with the search index. */
+  private addSpectra(items: (EventSummary | SearchResult)[], nowMs: number): void {
+    for (const item of items) {
+      if (!item.politicalRelevance) continue;
+      const articles = item.isDemo
+        ? (this.demoData(nowMs).articles.get(item.id) ?? [])
+        : (this.live.get(item.id)?.articles ?? []);
+      const ids = new Set(articles.map((a) => a.sourceId));
+      const sources: NewsSource[] = [];
+      for (const id of ids) {
+        const source = this.sources.get(id);
+        if (source) sources.push(source);
+      }
+      item.publisherSpectrum = publisherSpectrum(
+        coveragePublishers({ sources, articles, isDemo: item.isDemo }),
+      );
+    }
+  }
+
   async listEvents(q: ListEventsQuery): Promise<ListEventsResult> {
     const window =
       q.mode === 'live'
@@ -138,8 +163,10 @@ export class MemoryRepository implements EventRepository {
     matches.sort(
       (a, b) => b.importance - a.importance || parseIso(b.time.start) - parseIso(a.time.start),
     );
+    const events = matches.slice(0, q.limit).map(toSummary);
+    this.addSpectra(events, q.nowMs);
     return {
-      events: matches.slice(0, q.limit).map(toSummary),
+      events,
       total: matches.length,
       truncated: matches.length > q.limit,
       window,
@@ -159,10 +186,12 @@ export class MemoryRepository implements EventRepository {
     return { ...e, hasTakeAction: this.actionOptions(e).length > 0 };
   }
 
-  async getArticles(eventId: string, nowMs: number): Promise<Article[]> {
+  async getArticles(eventId: string, nowMs: number, page?: PublisherPage): Promise<Article[]> {
     const live = this.live.get(this.resolveLiveId(eventId));
-    if (live) return live.articles;
-    return this.demoData(nowMs).articles.get(eventId) ?? [];
+    return publisherArticles(
+      live?.articles ?? this.demoData(nowMs).articles.get(eventId) ?? [],
+      page,
+    );
   }
 
   async getSources(ids: string[]): Promise<NewsSource[]> {
@@ -186,6 +215,10 @@ export class MemoryRepository implements EventRepository {
         if (ev) out.push({ relation, direction: 'in', event: toSummary(ev) });
       }
     }
+    this.addSpectra(
+      out.map((r) => r.event),
+      nowMs,
+    );
     // Newest first, back from NOW to THEN: on a historical event's card the later events
     // linked to it (labelled from its side, relationLabel) come before its earlier context.
     return out.sort((a, b) => parseIso(b.event.time.start) - parseIso(a.event.time.start));
@@ -196,7 +229,9 @@ export class MemoryRepository implements EventRepository {
     opts: { limit: number; nowMs: number; includeDemo: boolean; window?: TimeWindow },
   ): Promise<SearchResult[]> {
     this.ensureIndex(opts.nowMs);
-    return this.index.search(query, opts);
+    const results = this.index.search(query, opts);
+    this.addSpectra(results, opts.nowMs);
+    return results;
   }
 
   async density(

@@ -90,11 +90,27 @@ describe.skipIf(!url)('PostgreSQL repository (integration)', () => {
     expect(built).toHaveLength(2);
   });
 
+  it('samples multiple stored stories in preview order without needing a warm cache', async () => {
+    const { repo, health } = freshReader();
+    const samples = await repo.getNewsSamples(
+      [...built.map((b) => b.event.id), 'news-unknown'],
+      NOW,
+    );
+    expect(samples.size).toBe(built.length);
+    for (const { event } of built) {
+      expect(samples.get(event.id)?.event.title).toBe(event.title);
+      expect(samples.get(event.id)?.articles).toEqual(await repo.getArticles(event.id, NOW));
+    }
+    expect(health.get('database').state).toBe('ok');
+  });
+
   it('serves stored news to another isolate, with viewport filtering', async () => {
     const { repo, health } = freshReader();
     const all = await repo.listEvents(liveQuery());
     const ids = all.events.map((e) => e.id);
     for (const b of built) expect(ids).toContain(b.event.id);
+    expect(all.events.find((e) => e.id === quakeId)?.politicalRelevance).toBe(false);
+    expect(all.events.find((e) => e.id === quakeId)?.publisherSpectrum).toBeUndefined();
     expect(health.get('database').state).toBe('ok');
 
     const indonesia = await repo.listEvents(
@@ -129,6 +145,11 @@ describe.skipIf(!url)('PostgreSQL repository (integration)', () => {
     expect(articles[0]!.publishedAt).toMatch(/^2026-10-14T0\d:\d\d:00Z$/);
 
     const unknown = original.sources.find((s) => s.domain === 'smallwire-example.org')!;
+    const page = { sourceId: unknown.id, offset: 0, limit: 21 };
+    expect(await repo.getArticles(quakeId, NOW, page)).toEqual(
+      articles.filter((a) => a.sourceId === unknown.id),
+    );
+    expect(await repo.getArticles(quakeId, NOW, { ...page, offset: 1 })).toEqual([]);
     const sources = await repo.getSources([unknown.id]);
     expect(sources).toHaveLength(1);
     expect(sources[0]!.domain).toBe('smallwire-example.org');
@@ -183,12 +204,22 @@ describe.skipIf(!url)('PostgreSQL repository (integration)', () => {
     const ids = listed.events.map((e) => e.id);
     expect(ids).toContain(first!.event.id);
     expect(ids).not.toContain(second!.event.id);
+    const spectrum = listed.events.find((e) => e.id === first!.event.id)?.publisherSpectrum;
+    expect(Object.values(spectrum!).reduce((a, b) => a + b, 0)).toBe(3);
     expect((await repo.getEvent(second!.event.id, STORY_NOW))?.id).toBe(first!.event.id);
     expect(await repo.getEvent(first!.event.id, STORY_NOW)).toMatchObject({
       articleCount: 3,
       sourceCount: 3,
     });
     expect(await repo.getArticles(first!.event.id, STORY_NOW)).toHaveLength(3);
+    const samples = await repo.getNewsSamples([second!.event.id, first!.event.id], STORY_NOW);
+    expect(samples.get(second!.event.id)).toBe(samples.get(first!.event.id));
+    expect(samples.get(second!.event.id)?.event.id).toBe(first!.event.id);
+    // Two outlets ran the same syndicated headline. Keep just the newest of those copies.
+    expect(samples.get(second!.event.id)?.articles.map((a) => a.id)).toEqual([
+      'art-kxan.com-40',
+      'art-kare11.com-60',
+    ]);
     expect(health.get('database').state).toBe('ok');
   });
 

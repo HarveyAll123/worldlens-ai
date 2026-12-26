@@ -5,17 +5,29 @@
  * - Outlets outside it are named and described from Wikidata where Wikidata knows their website
  *   (name, kind, owner), and placed by Wikidata (headquarters, else country), by the country
  *   their news feed reported, or by GDELT's list of news outlets by country (2018).
- * - A left–right rating comes only from Wikidata's "political alignment" statements, only when
- *   they are spectrum positions that agree (scripts/build-publishers.ts), shown with Wikidata's
- *   own words and as community-edited: low confidence, medium when the statement cites a source.
+ * - Validated source profiles take priority, then Wikidata's "political alignment" statements,
+ *   then cited newspaper positions from specific Wikipedia revisions, then explicit
+ *   left/right comparisons for exact domains in the dated Crosswire directory.
  *
  * Places too small for an outline (Hong Kong, Singapore) are flown to without one; a country the
  * map does not know at all is named only.
  */
-import { outletFormat, type NewsSource, type PublisherEntry } from '@worldlens/shared';
+import {
+  countRatings,
+  decodePublisherEntry,
+  outletFormat,
+  PoliticalRatingValueSchema,
+  publisherDomains,
+  type NewsSource,
+  type PublisherEntry,
+  type PublisherSpectrum,
+} from '@worldlens/shared';
 import { PUBLISHER_DIRECTORY } from '@worldlens/shared/data';
 import { findCountry, resolvePlace, type CountryEntry } from '@worldlens/shared/geo-data';
 import type { PublisherDirectory } from '../providers/publisher-directory';
+import { newspaperPosition } from './newspaper-positions';
+import { RATED_PUBLISHERS } from './rated-publishers';
+import { CROSSWIRE } from './crosswire';
 
 export interface PublisherPlace {
   /** The country outline to highlight; null when the map has none (a city-state). */
@@ -107,9 +119,15 @@ function described(s: NewsSource, e: PublisherEntry): NewsSource {
     ...(format ? { format: format.label } : {}),
     ...(e.wikidata ? { wikidata: e.wikidata } : {}),
   };
-  if (e.rating && e.wikidata && s.rating.value === 'UNRATED' && !s.isDemo)
+  if (s.isDemo || s.rating.value !== 'UNRATED' || !e.wikidata || !/^Q\d+$/.test(e.wikidata))
+    return out;
+  if (!e.rating) {
+    out.rating = newspaperPosition(e.wikidata) ?? s.rating;
+  } else {
+    const value = PoliticalRatingValueSchema.safeParse(e.rating.value);
+    if (!value.success || value.data === 'UNRATED') return out;
     out.rating = {
-      value: e.rating.value as NewsSource['rating']['value'],
+      value: value.data,
       methodology: WIKIDATA_RATING_METHOD,
       source: `Wikidata (${e.wikidata})`,
       sourceUrl: `https://www.wikidata.org/wiki/${e.wikidata}`,
@@ -118,7 +136,62 @@ function described(s: NewsSource, e: PublisherEntry): NewsSource {
       illustrative: false,
       ...(e.rating.words ? { statement: e.rating.words.slice(0, 200) } : {}),
     };
+  }
   return out;
+}
+
+// APNews.com is the website. The registry's publisher is the Associated Press (Q40469).
+const publisherHost = (s: NewsSource) =>
+  s.id === 'src-ap' && s.domain === 'apnews.com' ? 'ap.org' : s.domain;
+
+function bundledPublisher(host: string): PublisherEntry | undefined {
+  const [domain] = publisherDomains(host);
+  const raw = domain && RATED_PUBLISHERS[domain];
+  return raw ? decodePublisherEntry(raw) : undefined;
+}
+
+function withComparison(source: NewsSource): NewsSource {
+  if (source.isDemo || source.rating.value !== 'UNRATED') return source;
+  const [host] = publisherDomains(source.domain);
+  const pair = host && CROSSWIRE[host];
+  if (!pair) return source;
+  const [slug, lean] = pair;
+  return {
+    ...source,
+    rating: {
+      value: lean === 'left' ? 'LEFT' : 'RIGHT',
+      statement: lean,
+      source: 'Crosswire (crosswire.online)',
+      sourceUrl: 'https://crosswire.online/outlet/' + slug,
+      methodology:
+        'Approximate orientation within the publisher’s country in the 2 December 2026 directory. Crosswire does not document individual assessments for every outlet. WorldLens uses explicit Left or Right entries only. The Center group also includes unknowns.',
+      confidence: 'low',
+      lastReviewed: '2026-12-21',
+      illustrative: false,
+    },
+  };
+}
+
+function withRating(source: NewsSource, entry: PublisherEntry | undefined): NewsSource {
+  return withComparison(entry?.basis === 'wikidata' ? described(source, entry) : source);
+}
+
+/** Marker and search payloads only need ratings. Use the same bundled profiles as the card
+ * without looking up remote shards or computing names and map positions for a whole viewport.
+ * Registry and ingested publisher objects are immutable. A new database profile gets a new key. */
+const rated = new WeakMap<NewsSource, NewsSource>();
+
+export function publisherSpectrum(sources: NewsSource[]): PublisherSpectrum {
+  return countRatings(
+    sources.map((s) => {
+      if (s.isDemo || s.rating.value !== 'UNRATED') return s;
+      const cached = rated.get(s);
+      if (cached) return cached;
+      const result = withRating(s, bundledPublisher(publisherHost(s)));
+      rated.set(s, result);
+      return result;
+    }),
+  );
 }
 
 /**
@@ -130,11 +203,12 @@ export async function describePublishers(
   directory?: PublisherDirectory,
 ): Promise<{ sources: NewsSource[]; places: Record<string, PublisherPlace> }> {
   const listed = directory
-    ? await directory.lookup(sources.filter((s) => !s.isDemo).map((s) => s.domain))
+    ? await directory.lookup(sources.filter((s) => !s.isDemo).map(publisherHost))
     : new Map<string, PublisherEntry>();
   const places: Record<string, PublisherPlace> = {};
   const out = sources.map((s) => {
-    const e = listed.get(s.domain);
+    const host = publisherHost(s);
+    const e = s.isDemo ? undefined : (listed.get(host) ?? bundledPublisher(host));
     const own = publisherPlace(s);
     const fromList = e?.country ? placeOf([e.country], e.basis) : null;
     const place =
@@ -144,7 +218,7 @@ export async function describePublishers(
           ? (fromList ?? own)
           : (own ?? fromList);
     if (place) places[s.id] = place;
-    return e?.basis === 'wikidata' ? described(s, e) : s;
+    return withRating(s, e);
   });
   return { sources: out, places };
 }

@@ -42,14 +42,14 @@ export function toSelection(p: OhmPolity): CountrySelection {
 }
 
 /** Camera altitude that frames a country's extent. */
-function altitudeFor(c: CountrySelection): number {
+function altitudeFor(c: Pick<CountrySelection, 'bbox'>): number {
   const [w, s, e, n] = c.bbox;
   const latSpan = n - s;
   const lonSpan = Math.min(e - w, 120) * Math.cos(((s + n) / 2) * (Math.PI / 180));
   return Math.min(9_000, Math.max(350, Math.max(latSpan, lonSpan) * 111 * 1.9));
 }
 
-export function flyToCountry(c: CountrySelection): void {
+export function flyToCountry(c: Pick<CountrySelection, 'bbox' | 'label' | 'name'>): void {
   useAppStore.getState().flyTo({
     lat: c.label[1],
     lon: c.label[0],

@@ -1,35 +1,46 @@
 import { useMutation } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   battleSiteWindows,
   battleContexts,
+  coveragePublishers,
+  isPoliticallyRelevant,
   parseIso,
   relationLabel,
   resolutionFor,
+  toIso,
   type ActionOption,
   type Framing,
   type NewsSource,
-  type PoliticalRatingValue,
   type WorldEvent,
 } from '@worldlens/shared';
 import { api, type PublisherPlace, type SourcesResponse } from '../lib/api';
 import { eventPrompts } from '../lib/askPrompts';
-import { relativeTime, safeExternalUrl, temporalWithPrecision } from '../lib/format';
+import { flyToCountry } from '../lib/countries';
+import {
+  datedCountries,
+  participantCountry,
+  type ParticipantTarget,
+} from '../lib/participantCountries';
+import {
+  LIVE_WINDOW_MS,
+  relativeTime,
+  safeExternalUrl,
+  temporalWithPrecision,
+} from '../lib/format';
 import { learnMoreLink, sourceLine } from '../lib/learnMore';
 import { scrollToSection } from '../lib/sectionScroll';
-import { useEventDetail, useRelated, useSources, useWikipedia } from '../hooks/useData';
+import {
+  useEventDetail,
+  useOhmIndex,
+  useRelated,
+  useSources,
+  useWikipedia,
+} from '../hooks/useData';
 import { useAppStore } from '../state/store';
+import { PoliticalSpectrum } from './PoliticalSpectrum';
+import { NewsSpectrumRow, RATING_TEXT } from './NewsFraming';
 import { Badge, ExternalLink, Icon, Notice, Section, Spinner } from './ui';
-
-const RATING_ORDER: PoliticalRatingValue[] = [
-  'LEFT',
-  'CENTER-LEFT',
-  'CENTER',
-  'CENTER-RIGHT',
-  'RIGHT',
-  'MIXED',
-  'UNRATED',
-];
 
 // The question waits in the store with its event (shown above the question in the chat, and
 // told to the model): the chat sends it once shown — at once when docked beside the card,
@@ -121,7 +132,18 @@ function Header({ e }: { e: WorldEvent }) {
   );
 }
 
-function Participants({ e }: { e: WorldEvent }) {
+export function Participants({ e }: { e: WorldEvent }) {
+  const day = useAppStore((s) => (s.mode === 'historical' ? toIso(s.timeMs).slice(0, 10) : null));
+  const pinned = useAppStore((s) => s.highlightPolity ?? s.highlightIso3);
+  const preview = useAppStore((s) => s.previewParticipant);
+  const index = useOhmIndex(
+    !!day && e.participants.some((p) => p.type === 'country' || p.type === 'state'),
+  );
+  const dated = useMemo(
+    () => (day && index.data ? datedCountries(index.data.polities, day) : null),
+    [index.data, day],
+  );
+  useEffect(() => () => preview(null), [e.id, day, preview]);
   if (!e.participants.length) return null;
   return (
     <Section
@@ -133,25 +155,63 @@ function Participants({ e }: { e: WorldEvent }) {
       }
     >
       <ul className="flex flex-wrap gap-1.5">
-        {e.participants.map((p) => (
-          <li
-            key={p.name}
-            className="rounded-full border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[12px] text-white/85"
-          >
-            {p.name}
-          </li>
-        ))}
+        {e.participants.map((p) => {
+          const target = participantCountry(p, dated, e.kind === 'news');
+          const active = target && pinned === target.mark;
+          return (
+            <li key={p.name} className="flex items-center text-[12px]">
+              {target ? (
+                <button
+                  type="button"
+                  data-testid="participant-country"
+                  aria-pressed={!!active}
+                  title={active ? 'Clear the country outline' : 'Show this country on the globe'}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === 'mouse') preview(target.mark);
+                  }}
+                  onPointerLeave={() => preview(null)}
+                  onFocus={(event) => {
+                    if (event.currentTarget.matches(':focus-visible')) preview(target.mark);
+                  }}
+                  onBlur={() => preview(null)}
+                  onClick={() => showPlace(target)}
+                  className={`flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 text-left transition-colors ${
+                    active
+                      ? 'border-transparent bg-[var(--active-bg)] text-[var(--active-fg)]'
+                      : 'border-white/12 bg-white/[0.05] text-white/85 hover:bg-white/15 hover:text-white'
+                  }`}
+                >
+                  <Icon name="pin" className="h-3.5 w-3.5 shrink-0" />
+                  {p.name}
+                </button>
+              ) : (
+                <span className="rounded-full border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-white/85">
+                  {p.name}
+                </span>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </Section>
   );
 }
 
-function SourceCoverage({ data }: { data: SourcesResponse }) {
+function SourceCoverage({
+  data,
+  articleCount,
+  showRatings,
+}: {
+  data: SourcesResponse;
+  articleCount: number;
+  showRatings: boolean;
+}) {
   const byId = new Map(data.sources.map((s) => [s.id, s]));
+  const shown = data.articles.length;
   return (
     <Section
       id="sec-sources"
-      title={`Source coverage (${data.articles.length})`}
+      title={`Source coverage (${shown < articleCount ? `${shown} of ${articleCount}` : shown})`}
       testId="source-coverage"
     >
       {data.isDemo && (
@@ -169,6 +229,14 @@ function SourceCoverage({ data }: { data: SourcesResponse }) {
               <li key={a.id} className="text-[13px] leading-snug">
                 <span className="text-[11px] text-white/50">
                   {src?.name ?? a.sourceId}
+                  {showRatings && (
+                    <>
+                      {' · '}
+                      {src?.rating.value && src.rating.value !== 'UNRATED'
+                        ? RATING_TEXT[src.rating.value]
+                        : 'Publisher unrated'}
+                    </>
+                  )}
                   {(src?.nationalPerspective ?? data.places?.[a.sourceId]?.name) && (
                     <span className="text-white/35">
                       {' '}
@@ -178,7 +246,12 @@ function SourceCoverage({ data }: { data: SourcesResponse }) {
                   {a.origin && (
                     <span className="text-white/35">
                       {' '}
-                      · via {a.origin === 'rss' ? 'RSS' : 'GDELT'}
+                      · via{' '}
+                      {a.origin === 'rss'
+                        ? 'RSS'
+                        : a.origin === 'wikipedia-citation'
+                          ? 'Wikipedia citation'
+                          : 'GDELT'}
                     </span>
                   )}{' '}
                   · {relativeTime(a.publishedAt)}
@@ -216,29 +289,24 @@ const SOURCE_TYPE: Record<NewsSource['sourceType'], string> = {
   unknown: 'Type unknown',
 };
 
-const RATING_TEXT: Record<PoliticalRatingValue, string> = {
-  LEFT: 'Left',
-  'CENTER-LEFT': 'Center-left',
-  CENTER: 'Center',
-  'CENTER-RIGHT': 'Center-right',
-  RIGHT: 'Right',
-  MIXED: 'Mixed',
-  UNRATED: 'Not rated',
-};
-
 /** How many publishers the list shows before "Show all". */
 const PUBLISHERS_SHOWN = 5;
 
 /**
- * Where a publisher is based, on the globe: its country outlined and the camera over it (on a
+ * A participant or publisher's country outlined and the camera over it (on a
  * phone the sheet steps down so the globe shows). Again on the outlined country: the outline goes.
  */
-function showPlace(p: PublisherPlace) {
+function showPlace(p: PublisherPlace | ParticipantTarget) {
   const s = useAppStore.getState();
-  if (p.lat === undefined || p.lon === undefined) return;
-  if (p.iso3 && s.highlightIso3 === p.iso3) return s.setHighlight(null);
-  s.setHighlight(p.iso3);
-  s.flyTo({ lat: p.lat, lon: p.lon, altitudeKm: p.altitudeKm ?? 1500, label: p.name });
+  const mark = 'mark' in p ? p.mark : p.iso3;
+  if (mark && (s.highlightPolity ?? s.highlightIso3) === mark) return s.setHighlight(null);
+  if ('mark' in p) {
+    flyToCountry(p);
+  } else {
+    if (p.lat === undefined || p.lon === undefined) return;
+    s.flyTo({ lat: p.lat, lon: p.lon, altitudeKm: p.altitudeKm ?? 1500, label: p.name });
+  }
+  s.setHighlight(mark);
   if (window.matchMedia('(max-width: 767px)').matches) s.setSheetExpanded(false);
   s.announce(`Showing ${p.name}`);
 }
@@ -247,13 +315,15 @@ function PublisherRow({
   s,
   place,
   articles,
+  showRatings,
 }: {
   s: NewsSource;
   place: PublisherPlace | undefined;
   articles: number;
+  showRatings: boolean;
 }) {
-  const site = s.isDemo ? null : safeExternalUrl(`https://${s.domain}`);
-  const rated = s.rating.value !== 'UNRATED';
+  const site = s.isDemo || !s.domain ? null : safeExternalUrl(`https://${s.domain}`);
+  const rated = showRatings && s.rating.value !== 'UNRATED';
   const where = place?.name ?? s.nationalPerspective ?? 'Country unknown';
   // An outlet outside the registry is known by its site: the name is the link.
   const bare = s.name === s.domain;
@@ -262,9 +332,11 @@ function PublisherRow({
     (k, i, all): k is string =>
       !!k && all.findIndex((x) => x?.toLowerCase() === k.toLowerCase()) === i,
   );
-  const facts = [...kinds, where, `${articles} article${articles === 1 ? '' : 's'}`];
+  const facts = [...kinds, where, `${articles} article${articles === 1 ? '' : 's'} shown`];
   const ratingLink = s.rating.sourceUrl ? safeExternalUrl(s.rating.sourceUrl) : null;
-  const community = !!s.rating.source?.startsWith('Wikidata');
+  const wikipedia = s.rating.source === 'Wikipedia contributors (CC BY-SA 4.0)';
+  const crosswire = s.rating.source === 'Crosswire (crosswire.online)';
+  const community = wikipedia || s.rating.source?.startsWith('Wikidata');
   return (
     <li className="min-w-0 px-3 py-2.5" data-testid="coverage-publisher">
       <div className="flex min-w-0 items-baseline gap-2">
@@ -277,9 +349,11 @@ function PublisherRow({
             s.name
           )}
         </span>
-        <span className={`shrink-0 text-[11px] ${rated ? 'text-white/75' : 'text-white/35'}`}>
-          {RATING_TEXT[s.rating.value]}
-        </span>
+        {showRatings && (
+          <span className={`shrink-0 text-[11px] ${rated ? 'text-white/80' : 'text-white/55'}`}>
+            {RATING_TEXT[s.rating.value]}
+          </span>
+        )}
       </div>
       <p className="truncate text-[11px] text-white/50">{facts.join(' · ')}</p>
       {s.ownership && (
@@ -294,21 +368,51 @@ function PublisherRow({
       )}
       {rated && (
         <p
-          className="mt-0.5 text-[10.5px] leading-snug text-white/35"
+          className="mt-0.5 text-[10.5px] leading-snug text-white/55"
           data-testid="coverage-rating"
         >
           {s.rating.illustrative ? 'Illustrative rating (demo) · ' : ''}
+          {crosswire && 'Approximate · '}
           {s.rating.statement ? `“${s.rating.statement}” · ` : ''}
           {ratingLink ? (
-            <ExternalLink href={ratingLink} className="text-white/45">
-              {s.rating.source}
-            </ExternalLink>
+            <>
+              <ExternalLink href={ratingLink} className="text-white/75">
+                {wikipedia ? 'Wikipedia contributors' : s.rating.source}
+              </ExternalLink>
+              {wikipedia && (
+                <>
+                  {' · '}
+                  <ExternalLink href="https://creativecommons.org/licenses/by-sa/4.0/">
+                    CC BY-SA 4.0
+                  </ExternalLink>
+                </>
+              )}
+              {crosswire && (
+                <>
+                  {' · '}
+                  <ExternalLink href="https://creativecommons.org/licenses/by/4.0/">
+                    CC BY 4.0
+                  </ExternalLink>
+                </>
+              )}
+            </>
           ) : (
             s.rating.source
           )}
           {community ? ', community-edited' : ''} · {s.rating.confidence} confidence ·{' '}
-          {community ? 'checked' : 'reviewed'} {s.rating.lastReviewed}
+          {community || crosswire ? 'checked' : 'reviewed'} {s.rating.lastReviewed}
         </p>
+      )}
+      {rated && s.rating.methodology && (
+        <details className="mt-1 text-[11px] text-white/60">
+          <summary className="cursor-pointer hover:text-white/90">Rating method</summary>
+          <p className="mt-1 leading-snug">{s.rating.methodology}</p>
+          {crosswire && (
+            <ExternalLink href="https://crosswire.online/methodology">
+              Crosswire methodology
+            </ExternalLink>
+          )}
+        </details>
       )}
     </li>
   );
@@ -319,16 +423,22 @@ function PublisherRow({
  * each publisher with its type, owner and site, and its left–right rating only where a
  * documented rating is loaded — never guessed.
  */
-function CoveragePerspectives({ data }: { data: SourcesResponse }) {
+function CoveragePerspectives({
+  data,
+  showRatings,
+}: {
+  data: SourcesResponse;
+  showRatings: boolean;
+}) {
   const places = data.places ?? {};
   const highlight = useAppStore((s) => s.highlightIso3);
   const [all, setAll] = useState(false);
   const perSource = new Map<string, number>();
   for (const a of data.articles) perSource.set(a.sourceId, (perSource.get(a.sourceId) ?? 0) + 1);
-  // Most articles first; at a tie, rated outlets, then those WorldLens or Wikidata describes,
-  // then bare sites.
+  // Prioritize rated outlets in ties only when the ratings are relevant to this story.
   const rank = (s: NewsSource) =>
-    (s.rating.value !== 'UNRATED' ? 0 : 2) + (s.sourceType === 'unknown' && !s.wikidata ? 1 : 0);
+    (showRatings && s.rating.value === 'UNRATED' ? 2 : 0) +
+    (s.sourceType === 'unknown' && !s.wikidata ? 1 : 0);
   const publishers = [...data.sources].sort(
     (a, b) =>
       (perSource.get(b.id) ?? 0) - (perSource.get(a.id) ?? 0) ||
@@ -350,20 +460,17 @@ function CoveragePerspectives({ data }: { data: SourcesResponse }) {
     else countries.set(key, { place: p, n: 1 });
   }
   const byCountry = [...countries.values()].sort((a, b) => b.n - a.n);
-  const ratings = new Map<PoliticalRatingValue, number>();
-  for (const s of publishers) ratings.set(s.rating.value, (ratings.get(s.rating.value) ?? 0) + 1);
-  const rated = publishers.length - (ratings.get('UNRATED') ?? 0);
   const shown = all ? publishers : publishers.slice(0, PUBLISHERS_SHOWN);
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
   return (
     <Section id="sec-perspectives" title="Coverage perspectives" testId="coverage-perspectives">
       <p className="text-[11.5px] leading-snug text-white/50">
-        Who reported this and where they are based. Ratings describe publishers, never the event.
+        Who reported this and where they are based.
+        {showRatings && ' Ratings describe the publishers.'}
       </p>
       <p className="tabular mt-1 text-[11px] text-white/35">
         {plural(publishers.length, 'publisher')} ·{' '}
-        {byCountry.length === 1 ? '1 country' : `${byCountry.length} countries`} ·{' '}
-        {rated ? `${rated} rated` : 'none rated'}
+        {byCountry.length === 1 ? '1 country' : `${byCountry.length} countries`}
       </p>
 
       {byCountry.length > 0 && (
@@ -426,6 +533,7 @@ function CoveragePerspectives({ data }: { data: SourcesResponse }) {
               s={s}
               place={places[s.id]}
               articles={perSource.get(s.id) ?? 0}
+              showRatings={showRatings}
             />
           ))}
         </ul>
@@ -450,32 +558,6 @@ function CoveragePerspectives({ data }: { data: SourcesResponse }) {
           which can be out of date.
         </p>
       )}
-
-      <div className="mt-3">
-        <p className="mb-1 text-[10.5px] text-white/40">Political orientation</p>
-        {rated === 0 ? (
-          <p className="text-[11.5px] leading-snug text-white/50" data-testid="coverage-unrated">
-            Not rated. WorldLens shows a left–right rating only where a published source states one
-            — Wikidata's "political alignment", with its method and date. None of these outlets has
-            one, so nothing is guessed.
-          </p>
-        ) : (
-          <>
-            <p className="tabular text-[12px] text-white/75">
-              {RATING_ORDER.filter((r) => ratings.get(r))
-                .map((r) => `${RATING_TEXT[r]} ${ratings.get(r)}`)
-                .join(' · ')}
-            </p>
-            {publishers.some((s) => s.rating.source?.startsWith('Wikidata')) && (
-              <p className="mt-1 text-[10.5px] leading-snug text-white/35">
-                From Wikidata's "political alignment" statements, edited by its community: low
-                confidence unless the statement cites a source. Outlets without one are not rated;
-                nothing is guessed.
-              </p>
-            )}
-          </>
-        )}
-      </div>
     </Section>
   );
 }
@@ -603,7 +685,12 @@ function HistoricalContext({ id }: { id: string }) {
                 className="w-full rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
                 onClick={() => {
                   const s = useAppStore.getState();
-                  if (r.event.kind === 'news') s.returnToLive();
+                  if (
+                    r.event.kind === 'news' &&
+                    !r.event.id.startsWith('wnews-') &&
+                    Date.now() - parseIso(r.event.time.start) <= LIVE_WINDOW_MS
+                  )
+                    s.returnToLive();
                   else {
                     const site =
                       s.layers.frontlines || s.layers.territories
@@ -641,6 +728,7 @@ function HistoricalContext({ id }: { id: string }) {
                 <span className="block text-[13px] text-white/90">
                   {r.event.title} {r.event.isDemo && <Badge tone="demo">DEMO</Badge>}
                 </span>
+                {r.event.kind === 'news' && <NewsSpectrumRow item={r.event} />}
                 {r.relation.notes && (
                   <span className="block text-[11.5px] text-white/50">{r.relation.notes}</span>
                 )}
@@ -684,9 +772,8 @@ function TakeActionSection({ e, actions }: { e: WorldEvent; actions: ActionOptio
   );
 }
 
-/** Three prompts fitted to this event (lib/askPrompts.ts), each sent with the event. */
 /**
- * The three suggested questions, then "Custom question": the user's own, about this event.
+ * Suggested questions, a downloadable brief or a custom question about this event.
  * Rendered with key={e.id}, so another event in the card starts with the button again.
  */
 function AskAi({ e }: { e: WorldEvent }) {
@@ -758,22 +845,83 @@ function AskAi({ e }: { e: WorldEvent }) {
           </button>
         </form>
       ) : (
-        <button
-          type="button"
-          onClick={() => setWriting(true)}
-          className="mt-2 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] text-white/55 transition-colors hover:bg-white/[0.06] hover:text-white/85"
-          data-testid="ask-ai-custom"
-        >
-          <Icon name="pencil" className="h-3.5 w-3.5" />
-          Custom question
-        </button>
+        <div className="mt-2 flex flex-wrap items-center gap-1 text-[12px] text-white/65">
+          <button
+            type="button"
+            onClick={() => setWriting(true)}
+            className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5 transition-colors hover:bg-white/[0.06] hover:text-white"
+            data-testid="ask-ai-custom"
+          >
+            <Icon name="pencil" className="h-3.5 w-3.5" />
+            Custom question
+          </button>
+          <button
+            type="button"
+            onClick={() => askAi('Prepare a PDF brief about this event with sources.', e)}
+            className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5 transition-colors hover:bg-white/[0.06] hover:text-white"
+            title="Ask WorldLens for a brief to download as PDF or Word"
+            data-testid="ask-ai-brief"
+          >
+            <Icon name="download" className="h-3.5 w-3.5" />
+            Create brief
+          </button>
+        </div>
       )}
     </Section>
   );
 }
 
+function EventCoverage({ e }: { e: WorldEvent }) {
+  // Historical references alone don't imply a set of reporting outlets.
+  const query = useSources(e.id, e.kind === 'news' || e.articleCount > 0 || e.sourceCount > 0);
+  const showRatings = isPoliticallyRelevant(e);
+  const publishers = query.data ? coveragePublishers(query.data) : [];
+  const data = query.data && { ...query.data, sources: publishers };
+  // Stories without a spectrum still need loading feedback and a way to retry the source list.
+  if (!showRatings && !data && (query.isLoading || query.isError)) {
+    return (
+      <Section id="sec-sources" title="Source coverage" testId="source-coverage">
+        {query.isLoading ? (
+          <Spinner label="Loading sources" />
+        ) : (
+          <p role="alert" className="text-[12px] text-white/70">
+            Sources could not be loaded.{' '}
+            <button
+              type="button"
+              className="text-white/90 underline"
+              onClick={() => void query.refetch()}
+            >
+              Try again
+            </button>
+          </p>
+        )}
+      </Section>
+    );
+  }
+  return (
+    <>
+      <PoliticalSpectrum
+        event={e}
+        articles={data?.articles}
+        publishers={publishers}
+        loading={query.isLoading}
+        onRetry={query.isError && !data ? () => void query.refetch() : undefined}
+      />
+      {data && data.articles.length > 0 && (
+        <SourceCoverage data={data} articleCount={e.articleCount} showRatings={showRatings} />
+      )}
+      {data && publishers.length > 0 && (
+        <CoveragePerspectives data={data} showRatings={showRatings} />
+      )}
+      {data &&
+        data.articles.some(
+          (a) => !e.id.startsWith('wnews-') || a.origin === 'wikipedia-citation',
+        ) && <SourceFraming eventId={e.id} sources={publishers} />}
+    </>
+  );
+}
+
 function NewsBody({ e, actions }: { e: WorldEvent; actions: ActionOption[] }) {
-  const sources = useSources(e.id, e.kind === 'news');
   return (
     <>
       <Section id="sec-summary" title="Summary">
@@ -797,11 +945,7 @@ function NewsBody({ e, actions }: { e: WorldEvent; actions: ActionOption[] }) {
         </Section>
       )}
       <Participants e={e} />
-      {sources.data && <SourceCoverage data={sources.data} />}
-      {sources.data && sources.data.sources.length > 0 && (
-        <CoveragePerspectives data={sources.data} />
-      )}
-      {sources.data && <SourceFraming eventId={e.id} sources={sources.data.sources} />}
+      <EventCoverage key={`coverage-${e.id}`} e={e} />
       <HistoricalContext id={e.id} />
       <AskAi key={e.id} e={e} />
       <TakeActionSection e={e} actions={actions} />
@@ -824,6 +968,7 @@ function HistoryBody({ e }: { e: WorldEvent }) {
         </Section>
       )}
       <Participants e={e} />
+      <EventCoverage key={`coverage-${e.id}`} e={e} />
       <HistoricalContext id={e.id} />
       <Section id="sec-learn" title="Learn more" testId="learn-more">
         {wiki.data?.summary?.extract && (
@@ -858,6 +1003,7 @@ const SECTION_INDEX: Array<[string, string]> = [
   ['sec-summary', 'Summary'],
   ['sec-why', 'Why'],
   ['sec-participants', 'Participants'],
+  ['sec-spectrum', 'Spectrum'],
   ['sec-sources', 'Sources'],
   ['sec-perspectives', 'Perspectives'],
   ['sec-framing', 'Framing'],

@@ -272,7 +272,10 @@ export function GlobeView({
   const settings = TIER_SETTINGS[tier];
   const events = useVisibleEvents(settings.maxEvents);
   const layers = useAppStore((s) => s.layers);
-  const highlightIso3 = useAppStore((s) => s.highlightIso3);
+  // Hover previews never replace the mark the user pinned.
+  const mark = useAppStore((s) => s.participantPreview ?? s.highlightPolity ?? s.highlightIso3);
+  const highlightIso3 = typeof mark === 'string' ? mark : null;
+  const markedPolity = typeof mark === 'string' ? null : mark;
   const mode = useAppStore((s) => s.mode);
   const timeMs = useAppStore((s) => s.timeMs);
 
@@ -334,8 +337,9 @@ export function GlobeView({
   const needScene = territories || campaigns.length > 0;
   const koreanWarFront = campaigns.some((t) => t.id === 'korean-war');
   const selectedCountry = useAppStore((s) => s.selectedCountry);
-  const ohmIndex = useOhmIndex(historicalBorders || needScene || !!selectedCountry);
-  const ohmCoarse = useOhmCoarseWays(historicalBorders || needScene || !!selectedCountry);
+  const needCountry = !!selectedCountry || !!markedPolity;
+  const ohmIndex = useOhmIndex(historicalBorders || needScene || needCountry);
+  const ohmCoarse = useOhmCoarseWays(historicalBorders || needScene || needCountry);
   const ohm = historicalBorders && !ohmIndex.isError && !ohmCoarse.isError;
   const day = toIso(floorTo(timeMs, 'day')).slice(0, 10);
   // Detailed lines for the area in view, once close: for the borders and for the colours.
@@ -344,10 +348,10 @@ export function GlobeView({
   const ohmCullBox = detailKm < OHM_DETAIL_BELOW_KM ? detailView : null;
   const detailTiles = useMemo(
     () =>
-      (ohm || needScene || !!selectedCountry) && ohmIndex.data && ohmCullBox
+      (ohm || needScene || needCountry) && ohmIndex.data && ohmCullBox
         ? tilesInView(ohmCullBox, ohmIndex.data, ohmCoarse.data?.spill)
         : [],
-    [ohm, needScene, selectedCountry, ohmIndex.data, ohmCoarse.data, ohmCullBox],
+    [ohm, needScene, needCountry, ohmIndex.data, ohmCoarse.data, ohmCullBox],
   );
   const ohmDetail = useOhmDetail(detailTiles);
   useEffect(() => {
@@ -462,7 +466,7 @@ export function GlobeView({
   }, [globe, ohm, ohmLabels]);
 
   useEffect(() => {
-    if (!globe) return;
+    if (!globe || markedPolity) return;
     const f = highlightIso3
       ? outlines.data?.features.find((x) => x.properties.iso3 === highlightIso3)
       : null;
@@ -477,7 +481,22 @@ export function GlobeView({
         });
       globe.setHighlight(f ? f.geometry : null);
     });
-  }, [globe, highlightIso3, outlines.data, live]);
+  }, [globe, highlightIso3, outlines.data, live, markedPolity]);
+
+  useEffect(() => {
+    if (!globe || !markedPolity) return;
+    const data = ohmCoarse.data;
+    safely('participant outline', () => {
+      if (!data) return globe.setHighlight(null);
+      const lines = ohmLines(markedPolity.ways, data.ways, ohmDetail);
+      globe.setHighlight({
+        type: 'MultiLineString',
+        coordinates: lines.flatMap(({ geometry }) =>
+          geometry.type === 'LineString' ? [geometry.coordinates] : geometry.coordinates,
+        ),
+      });
+    });
+  }, [globe, markedPolity, ohmCoarse.data, ohmDetail]);
 
   // Outline of the selected country: its borders on land (its coast is left to the imagery).
   useEffect(() => {

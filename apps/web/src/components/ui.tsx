@@ -154,6 +154,7 @@ export type IconName =
   | 'trash'
   | 'dots'
   | 'forward'
+  | 'download'
   | 'user'
   | 'eye'
   | 'eye-off'
@@ -219,6 +220,7 @@ const PATHS: Record<IconName, ReactNode> = {
   ),
   // A forwarded message: an arrow curving onward from where it came from.
   forward: <path d="M14 6.5 19.5 12 14 17.5M19.5 12H11a6.5 6.5 0 0 0-6.5 6.5v.5" />,
+  download: <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />,
   check: <path d="M4.5 12.5 9.5 17.5 20 6.5" />,
   globe: (
     <>

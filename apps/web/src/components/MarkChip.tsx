@@ -35,10 +35,11 @@ function Pill({ what, kind, onClear }: { what: string; kind: string; onClear: ()
 export function MarkChip() {
   const marks = useAppStore((s) => s.placeMarks);
   const iso3 = useAppStore((s) => s.highlightIso3);
+  const polity = useAppStore((s) => s.highlightPolity);
   const outlines = useCountryOutlines(!!iso3);
   const country = iso3
     ? (outlines.data?.features.find((f) => f.properties.iso3 === iso3)?.properties.name ?? iso3)
-    : null;
+    : polity?.name;
   // The globe's labels make room for the pills (and for what they push down).
   const shown = `${marks.map((m) => m.id).join(' ')}|${country ?? ''}`;
   useEffect(() => {

@@ -8,12 +8,14 @@ import {
   formatTemporal,
   haversineKm,
   normalizeText,
+  requestedDocument,
   resolutionFor,
   type ClientAction,
   type WorldEvent,
 } from '@worldlens/shared';
 import { findCountry, resolvePlace } from '@worldlens/shared/geo-data';
 import type { ChatRequest, ChatResponse, ToolTraceEntry } from './agent';
+import { offlineDocument } from './offlineDocuments';
 import {
   prepareClientAction,
   runServerTool,
@@ -24,10 +26,11 @@ import {
 const NOTICE =
   'Offline assistant (rule-based): the AI model is unavailable, so answers come directly from WorldLens data.';
 
-class Session {
+export class Session {
   actions: ClientAction[] = [];
   citations: CitationOut[] = [];
   trace: ToolTraceEntry[] = [];
+  private hasDocumentData = false;
   constructor(readonly ctx: ToolContext) {}
 
   async client(tool: string, args: Record<string, unknown>): Promise<boolean> {
@@ -45,23 +48,32 @@ class Session {
   async server<T = Record<string, unknown>>(
     tool: Parameters<typeof runServerTool>[0],
     args: Record<string, unknown>,
+    citationLimit?: number,
   ): Promise<T | null> {
-    const o = await runServerTool(tool, args, this.ctx);
+    const o = await runServerTool(tool, args, this.ctx, this.hasDocumentData);
+    if (o.subject) this.hasDocumentData = true;
     this.trace.push({
       tool,
       ok: o.ok,
       kind: 'server',
       summary: JSON.stringify(o.result).slice(0, 140),
     });
-    this.citations.push(...o.citations);
-    return o.ok ? (o.result as T) : null;
+    this.citations.push(...o.citations.slice(0, citationLimit));
+    return o.ok ? ((o.document ?? o.result) as T) : null;
   }
 
-  done(reply: string): ChatResponse {
+  cite(event: WorldEvent) {
+    if (!event.isDemo)
+      for (const { title, url, publisher } of event.references)
+        this.citations.push({ title, url, publisher });
+  }
+
+  done(reply: string, subject?: string): ChatResponse {
     const seen = new Set<string>();
     return {
       mode: 'offline',
       reply,
+      ...(subject ? { subject } : {}),
       actions: this.actions,
       citations: this.citations
         .filter((c) => (seen.has(c.url) ? false : (seen.add(c.url), true)))
@@ -92,6 +104,8 @@ export async function runOfflineAssistant(
 ): Promise<ChatResponse> {
   const s = new Session(ctx);
   const text = req.messages[req.messages.length - 1]!.content.trim();
+  const format = requestedDocument(text);
+  if (format) return offlineDocument(s, req, format);
   const lower = text.toLowerCase();
   const years = extractYears(text);
 
@@ -188,10 +202,7 @@ export async function runOfflineAssistant(
           : b.available
             ? `${y}: ${b.note as string}`
             : `${y}: ${b.reason as string}`;
-      for (const e of events)
-        s.citations.push(
-          ...e.references.map((r) => ({ title: r.title, url: r.url, publisher: r.publisher })),
-        );
+      for (const e of events) s.cite(e);
       return s.done(
         [
           `Territorial changes involving ${country.name}, ${y1}–${y2} (from WorldLens’s curated events):`,
@@ -205,6 +216,9 @@ export async function runOfflineAssistant(
           '',
           'I’ve highlighted the modern outline and turned on the borders layer; the timeline will step through the events.',
         ].join('\n'),
+        events.length || ba?.available || bb?.available
+          ? `Territorial changes in ${country.name}, ${y1}–${y2}`
+          : undefined,
       );
     }
   }
@@ -231,6 +245,7 @@ export async function runOfflineAssistant(
     for (const r of related) {
       const e = await ctx.repo.getEvent(r.id as string, ctx.nowMs);
       if (!e) continue;
+      s.cite(e);
       await s.client('set_time', { date: e.time.start, resolution: resolutionFor(e.time) });
       await s.client('fly_to', {
         lat: e.location.lat,
@@ -251,6 +266,7 @@ export async function runOfflineAssistant(
         '',
         'I’m stepping the globe and timeline through these. Links show relevant context, not proven causation.',
       ].join('\n'),
+      ev ? `Historical context for ${ev.title}` : undefined,
     );
   }
 
@@ -289,6 +305,8 @@ export async function runOfflineAssistant(
         `LIVE: no current events are clustered near ${place.name} in WorldLens right now.`,
       );
     await s.client('open_event', { event_id: nearby[0]!.e.id });
+    const closest = nearby.find(({ e }) => !e.isDemo);
+    if (closest) await s.server('get_event_sources', { event_id: closest.e.id }, 4);
     return s.done(
       [
         `LIVE — events near ${place.name}:`,
@@ -299,6 +317,7 @@ export async function runOfflineAssistant(
         '',
         'I opened the closest one. Check “Source coverage” to see who reported what; demo items are synthetic.',
       ].join('\n'),
+      `News near ${place.name}`,
     );
   }
 
@@ -336,7 +355,13 @@ export async function runOfflineAssistant(
         });
     }
     const eventHit = results.find((r) => r.eventId);
-    if (eventHit?.eventId) await s.client('open_event', { event_id: eventHit.eventId });
+    if (eventHit?.eventId) {
+      await s.client('open_event', { event_id: eventHit.eventId });
+      if (!eventHit.isDemo)
+        await s.server(eventHit.type === 'NEWS' ? 'get_event_sources' : 'get_event', {
+          event_id: eventHit.eventId,
+        });
+    }
     return s.done(
       [
         'Here’s what I found:',
@@ -347,6 +372,7 @@ export async function runOfflineAssistant(
               `• ${r.type}: ${r.title}${r.subtitle ? ` — ${r.subtitle}` : ''}${r.isDemo ? ' [DEMO]' : ''}`,
           ),
       ].join('\n'),
+      eventHit?.title ?? (top.type === 'CONFLICT' ? top.title : undefined),
     );
   }
 

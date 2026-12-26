@@ -1,3 +1,4 @@
+import { parseIso } from '@worldlens/shared';
 import type {
   ActionOption,
   Article,
@@ -60,13 +61,33 @@ export interface SearchOptions {
   includePast?: boolean;
 }
 
+export type NewsSamples = Map<string, { event: WorldEvent; articles: Article[] }>;
+
+export interface PublisherPage {
+  sourceId: string;
+  offset: number;
+  limit: number;
+}
+
+/** Match the database ordering for in-memory and archived coverage. */
+export function publisherArticles(articles: Article[], page?: PublisherPage): Article[] {
+  if (!page) return articles;
+  return articles
+    .filter((a) => a.sourceId === page.sourceId)
+    .sort((a, b) => parseIso(b.publishedAt) - parseIso(a.publishedAt) || a.id.localeCompare(b.id))
+    .slice(page.offset, page.offset + page.limit);
+}
+
 /** Read/write access to events. Implementations: in-memory (curated + demo + live cache), PostgreSQL (Neon). */
 export interface EventRepository {
   readonly name: string;
   listEvents(q: ListEventsQuery): Promise<ListEventsResult>;
   getEvent(id: string, nowMs: number): Promise<WorldEvent | null>;
-  getArticles(eventId: string, nowMs: number): Promise<Article[]>;
-  getSources(ids: string[]): Promise<NewsSource[]>;
+  getArticles(eventId: string, nowMs: number, page?: PublisherPage): Promise<Article[]>;
+  /** Samples for news framing, keyed by the requested ID even when a story has merged. */
+  getNewsSamples?(ids: string[], nowMs: number): Promise<NewsSamples>;
+  /** Pass the event to include publishers beyond the article response limit. */
+  getSources(ids: string[], eventId?: string): Promise<NewsSource[]>;
   getRelated(eventId: string, nowMs: number): Promise<RelatedEvent[]>;
   search(query: string, opts: SearchOptions): Promise<SearchResult[]>;
   /**
@@ -90,6 +111,28 @@ export interface EventRepository {
   frontlinesFor(conflictId: string): Promise<Frontline[]>;
   replaceLiveNews(events: BuiltEvent[], nowMs: number): Promise<void>;
   liveNewsStatus(): { count: number; lastIngestedAt: string | null };
+}
+
+/** Batch when available. A missing story or an unavailable article feed must not take
+ * other stories out of the batch. The title is usable even when no articles are available. */
+export async function getNewsSamples(
+  repo: EventRepository,
+  ids: string[],
+  nowMs: number,
+): Promise<NewsSamples> {
+  const unique = [...new Set(ids)];
+  const samples: NewsSamples = new Map();
+  if (!unique.length) return samples;
+  if (repo.getNewsSamples) return repo.getNewsSamples(unique, nowMs);
+  await Promise.all(
+    unique.map(async (id) => {
+      const event = await repo.getEvent(id, nowMs).catch(() => null);
+      if (!event || event.kind !== 'news' || event.isDemo) return;
+      const articles = await repo.getArticles(event.id, nowMs).catch(() => []);
+      samples.set(id, { event, articles });
+    }),
+  );
+  return samples;
 }
 
 /** Level-of-detail filter: coarse resolutions only show more important events. */

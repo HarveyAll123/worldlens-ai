@@ -7,6 +7,7 @@ import {
   battleAliases,
   extractYears,
   intersects,
+  isPoliticallyRelevant,
   normalizeText,
   temporalSpan,
   tokenize,
@@ -47,12 +48,19 @@ for (const event of BATTLE_EVENTS) {
 export class SearchIndex {
   private events: IndexedEvent[] = [];
 
-  setEvents(events: WorldEvent[]): void {
+  setEvents(events: WorldEvent[], includeReferences = false): void {
     this.events = events.map((event) => ({
       event,
       title: new Set([...tokenize(event.title), ...(alternateTitles.get(event.id) ?? [])]),
       body: new Set(
-        tokenize(`${event.summary ?? ''} ${event.tags.join(' ')} ${event.whyItMatters ?? ''}`),
+        tokenize(
+          [
+            event.summary,
+            ...event.tags,
+            event.whyItMatters,
+            ...(includeReferences ? event.references.map((r) => r.title) : []),
+          ].join(' '),
+        ),
       ),
       place: new Set(tokenize(`${event.location.name} ${event.location.countryCode ?? ''}`)),
       people: new Set(tokenize(event.participants.map((p) => p.name).join(' '))),
@@ -203,6 +211,7 @@ export class SearchIndex {
       if (isBattleLayerEvent(ie.event)) score -= 3;
       results.push({
         type: ie.event.kind === 'news' ? 'NEWS' : 'HISTORY',
+        ...(ie.event.kind === 'news' && { politicalRelevance: isPoliticallyRelevant(ie.event) }),
         id: ie.event.id,
         title: ie.event.title,
         subtitle: ie.event.location.name,

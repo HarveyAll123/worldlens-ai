@@ -2,13 +2,13 @@
  * Publisher registry.
  *
  * Real publishers: country, organisation type and (where well established) ownership.
- * Political-orientation ratings are UNRATED: WorldLens has not yet imported a rating
- * dataset with a documented methodology. Import one through `source_profiles` (see
- * DATA_MODEL.md) — never hand-assign ratings.
+ * Real outlets start UNRATED. Source profiles and the publisher directory supply
+ * attributed ratings at read time — never hand-assign ratings.
  *
  * Demo publishers are FICTIONAL and exist only for the labelled demo scenarios. Their
  * ratings are marked `illustrative: true` so the UI can show how ratings are displayed.
  */
+import { publisherDomains } from '../publishers';
 import type { NewsSource, PoliticalRating } from '../schemas';
 import { UNRATED } from '../schemas';
 
@@ -302,10 +302,13 @@ const REAL: Real[] = [
   ],
   ['src-tempo', 'Tempo', 'tempo.co', 'ID', 'commercial', null, 'Indonesia'],
   ['src-thehindu', 'The Hindu', 'thehindu.com', 'IN', 'commercial', null, 'India'],
+  // Older records used this ID for all indiatimes.com outlets. Keep the ID/domain
+  // pair together without treating those mixed records as The Times of India.
+  ['src-toi', 'Indiatimes', 'indiatimes.com', 'IN', 'commercial', 'The Times Group', 'India'],
   [
-    'src-toi',
+    'src-timesofindia',
     'The Times of India',
-    'indiatimes.com',
+    'timesofindia.indiatimes.com',
     'IN',
     'commercial',
     'The Times Group (Bennett, Coleman & Co.)',
@@ -483,14 +486,16 @@ const DEMO_SOURCES: NewsSource[] = DEMO.map(
 export const NEWS_SOURCES: NewsSource[] = [...REAL_SOURCES, ...DEMO_SOURCES];
 
 const byDomain = new Map(REAL_SOURCES.map((s) => [s.domain, s]));
+byDomain.set('ap.org', byDomain.get('apnews.com')!);
 
 /** Match a hostname (e.g. "www.reuters.com", "edition.cnn.com") to a registry entry. */
 export function sourceForDomain(host: string): NewsSource | null {
-  let h = host.toLowerCase().replace(/^www\./, '');
-  while (h.includes('.')) {
+  const domains = publisherDomains(host);
+  for (const h of domains) {
+    // The Economic Times and other publications have their own profiles on this host.
+    if (h === 'indiatimes.com' && h !== domains[0]) continue;
     const hit = byDomain.get(h);
     if (hit) return hit;
-    h = h.slice(h.indexOf('.') + 1);
   }
   return null;
 }

@@ -10,7 +10,10 @@ import {
   formatTemporal,
   haversineKm,
   intersects,
+  countRatings,
+  coveragePublishers,
   isBeforeNavigable,
+  isPoliticallyRelevant,
   isClientTool,
   isServerTool,
   normalizePlaceName,
@@ -24,7 +27,10 @@ import {
   temporalSpan,
   toIso,
   yearOf,
+  type Article,
+  type NewsReading,
   type ActionOption,
+  type AnswerDocument,
   type CityLookup,
   type ClientAction,
   type EventSummary,
@@ -53,6 +59,7 @@ import { limitsHold, type CityQuery } from '../providers/city-boundaries';
 
 export interface ToolContext {
   repo: EventRepository;
+  newsReading?: (event: WorldEvent, articles: Article[]) => NewsReading | undefined;
   borders: HistoricalBordersProvider;
   payments: PaymentService;
   /** Where outlets outside the registry are based (GDELT's list); absent in some tests. */
@@ -372,6 +379,9 @@ export interface ToolOutcome {
   result: unknown;
   citations: CitationOut[];
   action?: ClientAction;
+  /** A successful world-data lookup can ground a downloadable answer. */
+  subject?: string;
+  document?: AnswerDocument & { body: string };
 }
 
 function eventBrief(e: EventSummary | WorldEvent) {
@@ -429,6 +439,7 @@ export async function runServerTool(
   name: ServerToolName,
   rawArgs: unknown,
   ctx: ToolContext,
+  hasDocumentData = false,
 ): Promise<ToolOutcome> {
   const parsed = serverToolSchemas[name].safeParse(rawArgs ?? {});
   if (!parsed.success) {
@@ -440,6 +451,19 @@ export async function runServerTool(
   }
   const citations: CitationOut[] = [];
   switch (name) {
+    case 'create_document': {
+      if (!hasDocumentData)
+        return {
+          ok: false,
+          result: {
+            error:
+              'Look up the subject in WorldLens first. If no data matches, explain the gap without creating a file.',
+          },
+          citations,
+        };
+      const document = parsed.data as AnswerDocument & { body: string };
+      return { ok: true, result: { format: document.format }, document, citations };
+    }
     case 'search_events':
     case 'search_history': {
       const a = parsed.data as {
@@ -486,6 +510,7 @@ export async function runServerTool(
       }
       return {
         ok: true,
+        subject: out.length ? a.query : undefined,
         result: {
           results: out,
           note: out.length === 0 ? 'No matching events in the WorldLens dataset.' : undefined,
@@ -499,6 +524,7 @@ export async function runServerTool(
       citations.push(...wikiCitation(e));
       return {
         ok: true,
+        subject: e.title,
         result: {
           ...eventBrief(e),
           summary: e.summary ?? null,
@@ -519,11 +545,15 @@ export async function runServerTool(
       const id = (parsed.data as { event_id: string }).event_id;
       const e = await ctx.repo.getEvent(id, ctx.nowMs);
       if (!e) return { ok: false, result: { error: 'Event not found' }, citations };
-      const articles = await ctx.repo.getArticles(id, ctx.nowMs);
-      const { sources, places } = await describePublishers(
-        await ctx.repo.getSources(articles.map((a) => a.sourceId)),
+      const articles = await ctx.repo.getArticles(e.id, ctx.nowMs);
+      const { sources: profiles, places } = await describePublishers(
+        await ctx.repo.getSources(
+          articles.map((a) => a.sourceId),
+          e.id,
+        ),
         ctx.publishers,
       );
+      const sources = coveragePublishers({ sources: profiles, articles, isDemo: e.isDemo });
       const byId = new Map(sources.map((s) => [s.id, s]));
       for (const a of articles) {
         if (!a.isDemo)
@@ -535,16 +565,26 @@ export async function runServerTool(
       }
       return {
         ok: true,
+        subject: e.title,
         result: {
           demo: e.isDemo,
-          articles: articles.map((a) => ({
-            headline: a.headline,
-            snippet: a.snippet ?? null,
-            publisher: byId.get(a.sourceId)?.name ?? a.sourceId,
-            source_id: a.sourceId,
-            published: a.publishedAt,
-            url: a.isDemo ? null : a.url,
-          })),
+          // Keep counts before the headline preview so long clusters fit the model's tool limit.
+          ...(isPoliticallyRelevant(e) && {
+            publisher_spectrum: countRatings(sources),
+            story_framing: ctx.newsReading?.(e, articles),
+          }),
+          publishers_total: sources.length,
+          articles: articles
+            .filter((a) => !e.id.startsWith('wnews-') || a.origin === 'wikipedia-citation')
+            .map((a) => ({
+              id: a.id,
+              headline: a.headline,
+              snippet: a.snippet ?? null,
+              publisher: byId.get(a.sourceId)?.name ?? a.sourceId,
+              source_id: a.sourceId,
+              published: a.publishedAt,
+              url: a.isDemo ? null : a.url,
+            })),
           publishers: sources.map((s) => ({
             id: s.id,
             name: s.name,
@@ -561,6 +601,8 @@ export async function runServerTool(
             political_rating: s.rating.value,
             // Where a rating comes from, in its own words, and how sure it is.
             rating_source: s.rating.source,
+            rating_url: s.rating.sourceUrl ?? null,
+            rating_checked: s.rating.lastReviewed,
             rating_words: s.rating.statement ?? null,
             rating_confidence: s.rating.confidence,
             rating_is_illustrative: s.rating.illustrative,
@@ -575,6 +617,7 @@ export async function runServerTool(
       const related = await ctx.repo.getRelated(id, ctx.nowMs);
       return {
         ok: true,
+        subject: related.length ? 'Historical context' : undefined,
         result: {
           related: related.map((r) => ({
             ...eventBrief(r.event),
@@ -624,6 +667,7 @@ export async function runServerTool(
       }
       return {
         ok: true,
+        subject: sel.available ? `Borders in ${a.date}` : undefined,
         result: {
           ...sel,
           ...(matches ? { matching_polities: matches } : {}),
@@ -645,6 +689,10 @@ export async function runServerTool(
       const occupations = occupationBriefs(ms, a.conflict_id);
       return {
         ok: true,
+        subject:
+          lines.length || fronts.length || occupations.length
+            ? `Frontlines on ${a.date}`
+            : undefined,
         result:
           lines.length === 0 && fronts.length === 0 && occupations.length === 0
             ? {
@@ -706,7 +754,12 @@ export async function runServerTool(
           .map(eventBrief);
         return { date: iso, year: yearOf(ms), events, borders: selectBorderSnapshot(ms) };
       };
-      return { ok: true, result: { a: await side(a.date_a), b: await side(a.date_b) }, citations };
+      return {
+        ok: true,
+        subject: `${a.date_a} and ${a.date_b}`,
+        result: { a: await side(a.date_a), b: await side(a.date_b) },
+        citations,
+      };
     }
     case 'compare_frontlines': {
       const a = parsed.data as { conflict_id: string; date_a: string; date_b: string };
@@ -739,6 +792,10 @@ export async function runServerTool(
       };
       return {
         ok: true,
+        subject:
+          la.length || lb.length || fronts.length
+            ? (known?.name ?? 'Frontline comparison')
+            : undefined,
         result: {
           conflict: known?.name ?? a.conflict_id,
           a: names(la, msA),
@@ -816,6 +873,7 @@ export async function runServerTool(
       const noNews = a.kind === 'news' && period.endMs <= NEWS_FROM_MS;
       return {
         ok: true,
+        subject: list.events.length ? `Events in ${a.date}` : undefined,
         result: {
           period: { from: toIso(period.startMs), to: toIso(period.endMs), span },
           events: list.events.map(eventBrief),

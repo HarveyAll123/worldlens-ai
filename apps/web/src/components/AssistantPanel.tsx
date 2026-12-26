@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom';
 import { toIso } from '@worldlens/shared';
 import { runActions } from '../ai/actionExecutor';
 import { AiActions } from './AiActions';
-import { api, type ChatMessage } from '../lib/api';
+import { api } from '../lib/api';
+import { AnswerDownloads } from './AnswerDownloads';
+import { convertPrevious } from '../lib/documents';
 import { relativeTime, safeExternalUrl } from '../lib/format';
-import type { ChatTurn, TurnAbout } from '../lib/chats';
+import { chatHistory, type ChatTurn, type TurnAbout } from '../lib/chats';
 import { useConfig, useVisibleEvents } from '../hooks/useData';
 import { personalPrompts, starterPrompts } from '../lib/askPrompts';
 import { linkify } from '../lib/linkify';
@@ -220,13 +222,9 @@ export function AssistantPanel() {
     if (!q || busy) return;
     setError(null);
     setView('chat');
-    const withAbout = (t: ChatTurn): ChatMessage => ({
-      role: t.role,
-      content: t.content,
-      ...(t.about ? { about: t.about } : {}),
-    });
     const turn: ChatTurn = { role: 'user', content: q, ...(about ? { about } : {}) };
-    const history: ChatMessage[] = [...turns, turn].map(withAbout).slice(-12);
+    const previous = turns.at(-1);
+    const conversion = about ? null : convertPrevious(q, previous);
     const now = Date.now();
     // No stored chat until the first message: empty drafts never appear in history.
     const chatId = appendTurn(turn, now, active?.id);
@@ -234,25 +232,32 @@ export function AssistantPanel() {
     setBusy(true);
     const s = useAppStore.getState();
     try {
-      const res = await api.chat({
-        messages: history,
-        context: {
-          mode: s.mode,
-          timeIso: toIso(s.mode === 'live' ? Date.now() : s.timeMs),
-          resolution: s.resolution,
-          selectedEventId: s.selectedEventId,
-          camera: { lat: s.camera.lat, lon: s.camera.lon, altitudeKm: s.camera.altitudeKm },
-          layers: s.layers,
-          agent: s.aiAgent,
-          // Left out of "earlier conversations" the assistant may recall (AI settings).
-          chatId,
-        },
-      });
+      const res =
+        conversion ??
+        (await api.chat({
+          messages: chatHistory([...turns, turn]),
+          context: {
+            mode: s.mode,
+            timeIso: toIso(s.mode === 'live' ? Date.now() : s.timeMs),
+            resolution: s.resolution,
+            selectedEventId: s.selectedEventId,
+            camera: { lat: s.camera.lat, lon: s.camera.lon, altitudeKm: s.camera.altitudeKm },
+            layers: s.layers,
+            agent: s.aiAgent,
+            // Left out of "earlier conversations" the assistant may recall (AI settings).
+            chatId,
+          },
+        }));
       // Chat mode never moves the globe, even if a reply carried actions.
       const ran = useAppStore.getState().aiAgent ? res.actions : [];
       const { rejected } = runActions(ran);
       appendTurn(
-        { role: 'assistant', content: res.reply, meta: { ...res, actions: ran, rejected } },
+        {
+          role: 'assistant',
+          content: res.reply,
+          preparedAt: conversion ? previous?.preparedAt : Date.now(),
+          meta: { ...res, actions: ran, rejected },
+        },
         Date.now(),
         chatId,
       );
@@ -520,6 +525,10 @@ export function AssistantPanel() {
                     WorldLens data.
                   </p>
                 )}
+                <p className="text-white/65">
+                  Ask for a PDF or Word brief about a news story or historical event. You can also
+                  say “Turn that into a PDF”.
+                </p>
                 {starters.map((g) => (
                   <div key={g.label} className="pt-1">
                     <p className="px-0.5 pb-1 text-[10.5px] text-white/35">{g.label}</p>
@@ -551,9 +560,26 @@ export function AssistantPanel() {
                   data-testid={t.role === 'assistant' ? 'assistant-reply' : undefined}
                 >
                   {t.about && <ForwardedFrom about={t.about} />}
-                  <p className="whitespace-pre-wrap">
-                    <LinkedText text={t.content} />
-                  </p>
+                  {t.meta?.document ? (
+                    <>
+                      <AnswerDownloads turn={t} />
+                      <details>
+                        <summary className="cursor-pointer text-[11.5px] text-white/65">
+                          Read report
+                        </summary>
+                        <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                          <LinkedText text={t.content} />
+                        </p>
+                      </details>
+                    </>
+                  ) : (
+                    <>
+                      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        <LinkedText text={t.content} />
+                      </p>
+                      {t.meta?.subject && <AnswerDownloads turn={t} />}
+                    </>
+                  )}
                   {t.meta && t.meta.actions.length > 0 && <AiActions raw={t.meta.actions} />}
                   {t.meta && (
                     <div className="mt-2 space-y-1.5 text-[10.5px] text-white/40">
@@ -622,6 +648,7 @@ export function AssistantPanel() {
                 id="assistant-input"
                 ref={inputRef}
                 rows={1}
+                maxLength={4000}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {

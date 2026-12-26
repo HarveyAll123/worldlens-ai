@@ -9,7 +9,7 @@ import { ProviderHealth } from '../providers/health';
 import { CONGRESS, copy, DC, ingestWindow, MIN, NOW, publisherOf } from '../testing/stories';
 import { MemoryRepository } from './memory-repository';
 import { eventToRow, PostgresNewsRepository } from './postgres';
-import type { ListEventsQuery } from './repository';
+import { getNewsSamples, type ListEventsQuery } from './repository';
 import type { SqlClient, SqlQuery } from './sql';
 
 /** Answers queries from `rows`; records every query and transaction statement. */
@@ -65,6 +65,228 @@ const live: ListEventsQuery = {
   includeDemo: false,
   limit: 100,
 };
+
+describe('news samples for political framing', () => {
+  it('reads grouped stories in one query, including merged IDs and title-only stories', async () => {
+    const [story] = await ingestWindow([copy('theguardian.com', 10)]);
+    const first = { ...eventToRow(story!.event, NOW), id: 'news-kept' };
+    const article = story!.articles[0]!;
+    const db = new FakeDb(() => [
+      {
+        ...first,
+        requested_ids: [first.id, 'news-merged'],
+        articles: [
+          {
+            id: article.id,
+            source_id: article.sourceId,
+            headline: article.headline,
+            published_at: article.publishedAt,
+            url: article.url,
+            snippet: 'An excerpt.',
+          },
+        ],
+      },
+      { ...first, id: 'news-title', requested_ids: ['news-title'], articles: null },
+      {
+        ...first,
+        id: 'news-bad',
+        requested_ids: ['news-bad'],
+        time_start: 'invalid',
+        articles: null,
+      },
+    ]);
+    const { repo } = repoOn(db);
+    const samples = await getNewsSamples(
+      repo,
+      ['news-kept', 'news-merged', 'news-title', 'news-kept', 'hist-waterloo', 'news-bad'],
+      NOW,
+    );
+    expect(db.queries).toHaveLength(1);
+    expect(db.queries[0]!.params).toEqual([['news-kept', 'news-merged', 'news-title', 'news-bad']]);
+    expect(samples.size).toBe(3);
+    expect(samples.get('news-merged')).toBe(samples.get('news-kept'));
+    expect(samples.get('news-merged')).toMatchObject({
+      event: { id: 'news-kept' },
+      articles: [
+        { id: article.id, sourceId: article.sourceId, headline: CONGRESS, snippet: 'An excerpt.' },
+      ],
+    });
+    expect(samples.get('news-title')?.articles).toEqual([]);
+  });
+
+  it('does not fan out to individual DB reads when the batch fails', async () => {
+    const [story] = await ingestWindow([copy('theguardian.com', 10)]);
+    const memory = new MemoryRepository();
+    await memory.replaceLiveNews([story!], NOW);
+    const db = new FakeDb(() => {
+      throw new Error('Offline');
+    });
+    const health = new ProviderHealth();
+    health.register('database', true);
+    const repo = new PostgresNewsRepository(memory, db, health);
+    const samples = await getNewsSamples(repo, [story!.event.id, 'news-missing'], NOW);
+    expect(db.queries).toHaveLength(1);
+    expect(samples.size).toBe(1);
+    expect(samples.get(story!.event.id)?.articles).toEqual(story!.articles);
+  });
+
+  it('isolates individual errors and samples the resolved event with non-batch repositories', async () => {
+    const [story] = await ingestWindow([copy('theguardian.com', 10)]);
+    const memory = new MemoryRepository();
+    memory.getEvent = async (id) => {
+      if (id === 'missing') throw new Error('Unavailable');
+      if (id === 'demo') return { ...story!.event, isDemo: true };
+      if (id === 'history') return { ...story!.event, kind: 'historical' };
+      return id === 'old' ? story!.event : { ...story!.event, id };
+    };
+    const calls: string[] = [];
+    memory.getArticles = async (id) => {
+      calls.push(id);
+      if (id === 'title') throw new Error('Unavailable');
+      return story!.articles;
+    };
+    const samples = await getNewsSamples(
+      memory,
+      ['old', 'old', 'missing', 'demo', 'history', 'title'],
+      NOW,
+    );
+    expect(calls).toEqual([story!.event.id, 'title']);
+    expect(samples.size).toBe(2);
+    expect(samples.get('old')?.articles).toEqual(story!.articles);
+    expect(samples.get('title')?.articles).toEqual([]);
+  });
+});
+
+describe('PostgreSQL publisher coverage', () => {
+  const row = {
+    id: 'src-guardian',
+    name: 'Stale name',
+    domain: 'theguardian.com',
+    country: 'GB',
+    source_type: 'commercial',
+    ownership: null,
+    national_perspective: null,
+    rating: 'CENTER-LEFT',
+    rating_source: 'Reviewed profile',
+    rating_source_url: 'https://ratings.example/outlet',
+    methodology: 'Publisher survey',
+    confidence: 'medium',
+    reviewed: '2026-10-01',
+  };
+
+  it('loads the newest non-demo profile even for a cached publisher, once per ID', async () => {
+    const db = new FakeDb(() => [row]);
+    const { repo } = repoOn(db);
+    const result = await repo.getSources([row.id, row.id], 'news-short');
+    expect(db.queries[0]!.params).toEqual([[row.id], null]);
+    expect(db.queries[0]!.text).toContain('not illustrative');
+    expect(db.queries[0]!.text).toContain('order by created_at desc, id desc limit 1');
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      name: 'The Guardian',
+      rating: {
+        value: 'CENTER-LEFT',
+        source: row.rating_source,
+        sourceUrl: row.rating_source_url,
+        methodology: row.methodology,
+        confidence: row.confidence,
+        lastReviewed: row.reviewed,
+        illustrative: false,
+      },
+    });
+  });
+
+  it('filters by event and publisher before paging, leaving the default preview intact', async () => {
+    const db = new FakeDb(() => []);
+    const { repo } = repoOn(db);
+    await repo.getArticles('news-many', NOW, { sourceId: 'src-older', offset: 40, limit: 21 });
+    const page = db.queries[0]!;
+    expect(page.params).toEqual(['news-many', 'src-older', 21, 40]);
+    expect(page.text.replace(/\s+/g, ' ')).toContain(
+      'where ea.event_id = $1 and a.source_id = $2 order by a.published_at desc, a.id limit $3 offset $4',
+    );
+    await repo.getArticles('news-many', NOW);
+    expect(db.queries[1]!.params).toEqual(['news-many']);
+    expect(db.queries[1]!.text).toContain('limit 200');
+  });
+
+  it('includes publishers beyond the article preview and skips profiles without provenance', async () => {
+    const db = new FakeDb(() => [
+      { ...row, id: 'src-extra', domain: 'extra.example', methodology: ' ' },
+      {
+        ...row,
+        id: 'src-other',
+        domain: 'other.example',
+        rating_source_url: 'javascript:alert(1)',
+      },
+    ]);
+    const { repo } = repoOn(db);
+    const result = await repo.getSources(Array(200).fill(row.id), 'news-many');
+    expect(db.queries[0]!.params).toEqual([[row.id], 'news-many']);
+    expect(db.queries[0]!.text).toContain('where ea.event_id = $2');
+    expect(result.map((s) => s.id)).toEqual([row.id, 'src-extra', 'src-other']);
+    expect(result.every((s) => s.rating.value === 'UNRATED')).toBe(true);
+  });
+
+  it('skips the publisher ratings query when a viewport only has nonpolitical stories', async () => {
+    const [story] = await ingestWindow([copy('theguardian.com', 10, 'Storm hits Washington')]);
+    const db = new FakeDb((sql) =>
+      sql.includes('events_in_window') ? [eventToRow(story!.event, NOW)] : [],
+    );
+    const { repo } = repoOn(db);
+    const { events } = await repo.listEvents(live);
+    expect(events[0]).toMatchObject({ id: story!.event.id, politicalRelevance: false });
+    expect(events[0]?.publisherSpectrum).toBeUndefined();
+    expect(db.queries.some((q) => q.text.includes('source_profiles'))).toBe(false);
+  });
+
+  it('loads all visible publisher counts in one batch and reuses them in search', async () => {
+    const [story] = await ingestWindow([copy('theguardian.com', 10)]);
+    const first = {
+      ...eventToRow(story!.event, NOW),
+      id: 'news-a',
+      source_count: 2,
+      article_count: 201,
+    };
+    const second = { ...first, id: 'news-b', source_count: 1 };
+    const db = new FakeDb((sql) => {
+      if (sql.includes('events_in_window')) return [first, second];
+      if (sql.includes('source_profiles'))
+        return [
+          { ...row, rating: 'MIXED', event_ids: [first.id, second.id] },
+          { ...row, id: 'src-other', domain: 'other.example', rating: null, event_ids: [first.id] },
+        ];
+      return [];
+    });
+    const { repo } = repoOn(db);
+    const events = (await repo.listEvents(live)).events;
+    expect(events[0]?.publisherSpectrum).toEqual({ MIXED: 1, UNRATED: 1 });
+    expect(events[1]?.publisherSpectrum).toEqual({ MIXED: 1 });
+    const batch = db.queries.find((q) => q.text.includes('source_profiles'))!;
+    expect(batch.params).toEqual([['news-a', 'news-b']]);
+    expect(batch.text).toContain('array_agg(distinct ea.event_id)');
+    const results = await repo.search('Congress', { limit: 10, nowMs: NOW, includeDemo: false });
+    expect(results.find((r) => r.id === first.id)?.publisherSpectrum).toEqual(
+      events[0]?.publisherSpectrum,
+    );
+    await repo.listEvents(live);
+    expect(db.queries.filter((q) => q.text.includes('source_profiles'))).toHaveLength(1);
+  });
+
+  it('keeps the stories and their local fallback when the batch lookup fails', async () => {
+    const [story] = await ingestWindow([copy('theguardian.com', 10)]);
+    const db = new FakeDb((sql) => {
+      if (sql.includes('events_in_window')) return [eventToRow(story!.event, NOW)];
+      if (sql.includes('source_profiles')) throw new Error('Unavailable');
+      return [];
+    });
+    const { repo } = repoOn(db);
+    await repo.replaceLiveNews([story!], NOW);
+    const events = (await repo.listEvents(live)).events;
+    expect(events[0]?.id).toBe(story!.event.id);
+    expect(events[0]?.publisherSpectrum).toEqual({ 'CENTER-LEFT': 1 });
+  });
+});
 
 describe('PostgreSQL repository: one event per story', () => {
   it('continues the stored copy, links its stored articles, then marks the other copy merged', async () => {

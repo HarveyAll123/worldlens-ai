@@ -59,6 +59,11 @@ export const serverToolSchemas = {
   }),
   get_event: z.object({ event_id: EventIdArg }),
   get_event_sources: z.object({ event_id: EventIdArg }),
+  create_document: z.object({
+    format: z.enum(['pdf', 'docx']),
+    title: z.string().trim().min(1).max(140),
+    body: z.string().trim().min(20).max(8000),
+  }),
   get_historical_context: z.object({ event_id: EventIdArg }),
   get_border_at_date: z.object({
     date: DateArg,
@@ -298,6 +303,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
   search_history:
     'Search historical events only (1800 onward). Use for "what happened in X year/place" questions.',
   get_event: 'Get one event with summary, participants, time precision, location and references.',
+  create_document:
+    'Finish a requested WorldLens report after looking up the relevant data. This is the final answer. Give a short subject title and the full plain-text body. The app adds links from the tools and offers the file for download.',
   get_event_sources:
     "Get the articles and publishers attached to an event, with each publisher's country, ownership type and political-orientation rating (often UNRATED).",
   get_historical_context:

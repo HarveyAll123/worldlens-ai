@@ -16,7 +16,9 @@ import {
   SERVER_TOOL_NAMES,
   TOOL_DESCRIPTIONS,
   isServerTool,
+  requestedDocument,
   toolInputJsonSchema,
+  type AnswerDocument,
   type ClientAction,
 } from '@worldlens/shared';
 import type { AiBudget } from './budget';
@@ -38,11 +40,13 @@ const AboutSchema = z.object({
 export const ChatRequestSchema = z.object({
   messages: z
     .array(
-      z.object({
-        role: z.enum(['user', 'assistant']),
-        content: z.string().min(1).max(4000),
-        about: AboutSchema.optional(),
-      }),
+      z
+        .object({
+          role: z.enum(['user', 'assistant']),
+          content: z.string().min(1).max(8000),
+          about: AboutSchema.optional(),
+        })
+        .refine((m) => m.role === 'assistant' || m.content.length <= 4000, 'Question too long'),
     )
     .min(1)
     .max(20)
@@ -80,6 +84,8 @@ export interface ToolTraceEntry {
 
 export interface ChatResponse {
   mode: 'ai' | 'offline';
+  document?: AnswerDocument;
+  subject?: string;
   reply: string;
   actions: ClientAction[];
   citations: CitationOut[];
@@ -184,6 +190,9 @@ export async function runAgent(
   let cost = 0;
   let model = deps.provider.modelFor('strong');
   let reply = '';
+  let subject: string | undefined;
+  let document: AnswerDocument | undefined;
+  const format = requestedDocument(last.content);
   let notice: string | undefined;
 
   for (let i = 0; i < MAX_ITERATIONS; i++) {
@@ -215,6 +224,7 @@ export async function runAgent(
 
     if (res.stopReason === 'refusal') {
       reply = 'I can’t help with that request.';
+      subject = undefined;
       break;
     }
     if (res.stopReason === 'pause_turn') {
@@ -234,7 +244,7 @@ export async function runAgent(
     for (const tu of toolUses) {
       // Chat mode offers no globe tools; a model that calls one anyway gets an error, not an action.
       const outcome = isServerTool(tu.name)
-        ? await runServerTool(tu.name, tu.input, deps.tools)
+        ? await runServerTool(tu.name, tu.input, deps.tools, !!subject)
         : agent
           ? await prepareClientAction(tu.name, tu.input, deps.tools)
           : {
@@ -244,6 +254,7 @@ export async function runAgent(
               action: undefined,
             };
       if (outcome.action) actions.push(outcome.action);
+      subject ??= outcome.subject;
       citations.push(...outcome.citations);
       trace.push({
         tool: tu.name,
@@ -251,6 +262,13 @@ export async function runAgent(
         kind: isServerTool(tu.name) ? 'server' : 'client',
         summary: summarize(outcome.result),
       });
+      // The validated body is the final answer. Never echo it back to the model, put it
+      // in the tool trace, or automatically write a file to the user's device.
+      if (outcome.document) {
+        document = { title: outcome.document.title, format: format ?? outcome.document.format };
+        reply = outcome.document.body;
+        break;
+      }
       let content = JSON.stringify(outcome.result);
       if (content.length > MAX_TOOL_RESULT_CHARS)
         content = `${content.slice(0, MAX_TOOL_RESULT_CHARS)}…(truncated)`;
@@ -261,6 +279,7 @@ export async function runAgent(
         ...(outcome.ok ? {} : { is_error: true }),
       });
     }
+    if (document) break;
     // All results for one assistant turn go back in a single user message.
     messages.push({ role: 'user', content: results });
   }
@@ -272,6 +291,7 @@ export async function runAgent(
   return {
     mode: 'ai',
     reply: reply || 'Done.',
+    ...(document ? { document } : subject && reply && !notice ? { subject } : {}),
     actions: agent ? actions.slice(0, 24) : [],
     citations: uniqueCitations,
     toolTrace: trace,

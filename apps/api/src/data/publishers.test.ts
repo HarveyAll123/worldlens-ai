@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   PoliticalRatingSchema,
+  countRatings,
   publisherDomains,
   publisherShard,
   type NewsSource,
   type PublisherEntryRaw,
 } from '@worldlens/shared';
-import { NEWS_SOURCES } from '@worldlens/shared/data';
+import { NEWS_SOURCES, sourceForDomain } from '@worldlens/shared/data';
 import { PublisherDirectory } from '../providers/publisher-directory';
 import { unknownSource } from '../pipeline/normalize';
-import { describePublishers, publisherPlace } from './publishers';
+import { describePublishers, publisherPlace, publisherSpectrum } from './publishers';
+import { RATED_PUBLISHERS } from './rated-publishers';
 
 /** The directory as the web app serves it: one file per hash bucket. */
 function directory(listed: Record<string, PublisherEntryRaw>) {
@@ -26,6 +28,82 @@ function directory(listed: Record<string, PublisherEntryRaw>) {
 }
 
 describe('publishers: who they are and where they are based', () => {
+  it('keeps all bundled ratings available, attributed and valid without the web app', async () => {
+    const inputs = Object.keys(RATED_PUBLISHERS).map((host) => unknownSource(host, null));
+    const { sources } = await describePublishers(inputs);
+    expect(publisherSpectrum(inputs)).toEqual(countRatings(sources));
+    for (const [index, source] of sources.entries()) {
+      const r = source.rating;
+      expect(r.value, source.domain).not.toBe('UNRATED');
+      expect(r.illustrative).toBe(false);
+      expect(r.sourceUrl).toMatch(/^https:\/\/(www\.wikidata|en\.wikipedia)\.org\/wiki\//);
+      expect(PoliticalRatingSchema.safeParse(r).success).toBe(true);
+      expect(inputs[index]!.rating.value).toBe('UNRATED');
+    }
+  });
+
+  it('looks up the actual registered publisher, keeping sibling outlets distinct', async () => {
+    const ap = sourceForDomain('apnews.com')!;
+    const times = sourceForDomain('m.timesofindia.indiatimes.com')!;
+    const portal = sourceForDomain('indiatimes.com')!;
+    expect(sourceForDomain('www.ap.org')).toBe(ap);
+    expect(sourceForDomain('economictimes.indiatimes.com')).toBeNull();
+    expect(times.id).not.toBe(portal.id);
+    const { sources } = await describePublishers([ap, times, portal]);
+    expect(sources[0]).toMatchObject({
+      name: 'Associated Press',
+      wikidata: 'Q40469',
+      rating: { value: 'CENTER' },
+    });
+    expect(sources[1]).toMatchObject({
+      name: 'The Times of India',
+      wikidata: 'Q46807',
+      rating: { value: 'CENTER-RIGHT' },
+    });
+    expect(sources[2]!.rating.value).toBe('UNRATED');
+  });
+
+  it('keeps a specific outlet, falls through country-only matches and fails closed on bad ratings', async () => {
+    const { dir } = directory({
+      'news.paper.example': 'GBR',
+      'sibling.paper.example': ['GBR', 'Sibling', 'n', null, 'Q2'],
+      'paper.example': ['GBR', 'Paper', 'n', null, 'Q1', 'LEFT', 'left-wing', 1],
+      'invalid.example': ['GBR', 'Invalid', 'n', null, 'Q3', 'UNKNOWN', 'none', 0],
+    });
+    const { sources } = await describePublishers(
+      ['news.paper.example', 'sibling.paper.example', 'invalid.example'].map((host) =>
+        unknownSource(host, null),
+      ),
+      dir,
+    );
+    expect(sources[0]).toMatchObject({ name: 'Paper', rating: { value: 'LEFT' } });
+    expect(sources[1]).toMatchObject({ name: 'Sibling', rating: { value: 'UNRATED' } });
+    expect(sources[2]!.rating.value).toBe('UNRATED');
+  });
+
+  it('uses the cited newspaper revision only for a matching item without a stronger profile', async () => {
+    const paper = sourceForDomain('elpais.com')!;
+    const { sources } = await describePublishers([paper]);
+    expect(sources[0]!.rating).toMatchObject({
+      value: 'CENTER-LEFT',
+      confidence: 'low',
+      statement: 'Center-left',
+      source: 'Wikipedia contributors (CC BY-SA 4.0)',
+      sourceUrl: 'https://en.wikipedia.org/wiki/Special:PermanentLink/1392029876',
+    });
+    const imported = { ...paper, rating: { ...sources[0]!.rating, source: 'Reviewed profile' } };
+    const { dir } = directory({
+      'elpais.com': ['ESP', 'El País', 'd', null, 'Q50009', 'CENTER-LEFT', 'centre-left', 1],
+    });
+    const result = await describePublishers([paper, imported], dir);
+    expect(result.sources[0]!.rating.source).toBe('Wikidata (Q50009)');
+    expect(result.sources[1]!.rating.source).toBe('Reviewed profile');
+    const different = directory({ 'elpais.com': ['ESP', 'Other', 'd', null, 'Q99'] });
+    expect((await describePublishers([paper], different.dir)).sources[0]!.rating.value).toBe(
+      'UNRATED',
+    );
+  });
+
   it('registry publishers: from their own record ("China (PRC)", a city-state without outline)', () => {
     const xinhua = NEWS_SOURCES.find((s) => s.nationalPerspective === 'China (PRC)')!;
     expect(publisherPlace(xinhua)).toMatchObject({ iso3: 'CHN', name: 'China', basis: 'registry' });

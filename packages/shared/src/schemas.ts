@@ -148,6 +148,25 @@ export const EventSchema = z.object({
 });
 export type WorldEvent = z.infer<typeof EventSchema>;
 
+export const POLITICAL_RATINGS = [
+  'LEFT',
+  'CENTER-LEFT',
+  'CENTER',
+  'CENTER-RIGHT',
+  'RIGHT',
+  'MIXED',
+  'UNRATED',
+] as const;
+export const PoliticalRatingValueSchema = z.enum(POLITICAL_RATINGS);
+export type PoliticalRatingValue = z.infer<typeof PoliticalRatingValueSchema>;
+
+/** Compact publisher counts for news. Omitted positions have zero publishers. */
+const PublisherSpectrumSchema = z.partialRecord(
+  PoliticalRatingValueSchema,
+  z.number().int().nonnegative(),
+);
+export type PublisherSpectrum = z.infer<typeof PublisherSpectrumSchema>;
+
 /** Compact marker payload for the globe (keeps list responses small). */
 export const EventSummarySchema = EventSchema.pick({
   id: true,
@@ -162,6 +181,9 @@ export const EventSummarySchema = EventSchema.pick({
   articleCount: true,
   sourceCount: true,
   hasTakeAction: true,
+}).extend({
+  politicalRelevance: z.boolean().optional(),
+  publisherSpectrum: PublisherSpectrumSchema.optional(),
 });
 export type EventSummary = z.infer<typeof EventSummarySchema>;
 
@@ -172,18 +194,6 @@ export type EventSummary = z.infer<typeof EventSummarySchema>;
 export const MAX_EVENTS_PER_REQUEST = 1000;
 
 /* ------------------------------------------------------------------ sources & perspectives */
-
-export const POLITICAL_RATINGS = [
-  'LEFT',
-  'CENTER-LEFT',
-  'CENTER',
-  'CENTER-RIGHT',
-  'RIGHT',
-  'MIXED',
-  'UNRATED',
-] as const;
-export const PoliticalRatingValueSchema = z.enum(POLITICAL_RATINGS);
-export type PoliticalRatingValue = z.infer<typeof PoliticalRatingValueSchema>;
 
 /**
  * A rating is only defensible with methodology, source, confidence and review date.
@@ -270,7 +280,7 @@ export const ArticleSchema = z.object({
   snippet: z.string().max(600).optional(),
   imageUrl: SafeUrlSchema.optional(),
   /** Which provider supplied the record. Absent for rows read back without it. */
-  origin: z.enum(['gdelt', 'rss']).optional(),
+  origin: z.enum(['gdelt', 'rss', 'wikipedia-citation']).optional(),
   isDemo: z.boolean().default(false),
 });
 export type Article = z.infer<typeof ArticleSchema>;
@@ -471,6 +481,8 @@ export const SearchResultSchema = z.object({
   altitude: z.number().positive().optional(),
   time: TemporalSchema.optional(),
   eventId: z.string().optional(),
+  politicalRelevance: z.boolean().optional(),
+  publisherSpectrum: PublisherSpectrumSchema.optional(),
   isDemo: z.boolean().default(false),
   score: z.number(),
 });

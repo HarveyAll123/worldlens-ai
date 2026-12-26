@@ -9,6 +9,7 @@ import {
   parseIso,
   type ActionOption,
   type Article,
+  type EventSummary,
   type NewsSource,
   type Resolution,
   type SearchResult,
@@ -19,11 +20,16 @@ import type { ProviderHealth } from '../providers/health';
 import { GDELT_FILES_WINDOW_HOURS } from '../providers/gdelt-files';
 import type { PastEvent, WikipediaNewsProvider } from '../providers/wikipedia-news';
 import { toSummary } from './memory-repository';
+import { publisherSpectrum } from './publishers';
 import {
+  getNewsSamples,
   minImportanceFor,
+  publisherArticles,
   type EventRepository,
   type ListEventsQuery,
   type ListEventsResult,
+  type NewsSamples,
+  type PublisherPage,
   type RelatedEvent,
   type SearchOptions,
 } from './repository';
@@ -47,6 +53,25 @@ export class WithPastNews implements EventRepository {
     private readonly health?: ProviderHealth,
   ) {
     this.name = inner.name;
+  }
+
+  /** Use the results already returned by Wikipedia, even if their pages have since been
+   * evicted from the provider's cache. One lookup for registered or imported profiles covers
+   * all the visible stories. A reference without a news outlet contributes no rating. */
+  private async addPastSpectra(items: (EventSummary | SearchResult)[], past: PastEvent[]) {
+    const visible = new Map(
+      items.filter((i) => i.politicalRelevance && isPast(i.id)).map((i) => [i.id, i]),
+    );
+    if (!visible.size) return;
+    const shown = past.filter((p) => visible.has(p.event.id));
+    const ids = new Set(shown.flatMap((p) => p.sources.map((s) => s.id)));
+    const known = ids.size ? await this.inner.getSources([...ids]) : [];
+    const byId = new Map(known.map((s) => [s.id, s]));
+    for (const { event, sources } of shown) {
+      visible.get(event.id)!.publisherSpectrum = publisherSpectrum(
+        sources.map((s) => byId.get(s.id) ?? s),
+      );
+    }
   }
 
   async listEvents(q: ListEventsQuery): Promise<ListEventsResult> {
@@ -77,9 +102,11 @@ export class WithPastNews implements EventRepository {
     const merged = [...base.events, ...extra].sort(
       (a, b) => b.importance - a.importance || parseIso(b.time.start) - parseIso(a.time.start),
     );
+    const events = merged.slice(0, q.limit);
+    await this.addPastSpectra(events, past);
     return {
       ...base,
-      events: merged.slice(0, q.limit),
+      events,
       total: base.total + extra.length,
       truncated: base.truncated || merged.length > q.limit,
       finestPrecision: finestOf(merged.map((e) => e.time.precision)),
@@ -91,13 +118,44 @@ export class WithPastNews implements EventRepository {
     return (await this.past.find(id).catch(() => null))?.event ?? null;
   }
 
-  async getArticles(eventId: string, nowMs: number): Promise<Article[]> {
-    if (!isPast(eventId)) return this.inner.getArticles(eventId, nowMs);
-    return (await this.past.find(eventId).catch(() => null))?.articles ?? [];
+  async getArticles(eventId: string, nowMs: number, page?: PublisherPage): Promise<Article[]> {
+    if (!isPast(eventId)) return this.inner.getArticles(eventId, nowMs, page);
+    return publisherArticles(
+      (await this.past.find(eventId).catch(() => null))?.articles ?? [],
+      page,
+    );
   }
 
-  async getSources(ids: string[]): Promise<NewsSource[]> {
-    const known = await this.inner.getSources(ids);
+  async getNewsSamples(ids: string[], nowMs: number): Promise<NewsSamples> {
+    const unique = [...new Set(ids)];
+    // A cached Wikipedia page already has the event and citations together.
+    const [samples, archived] = await Promise.all([
+      getNewsSamples(
+        this.inner,
+        unique.filter((id) => !isPast(id)),
+        nowMs,
+      ),
+      Promise.all(unique.filter(isPast).map((id) => this.past.find(id).catch(() => null))),
+    ]);
+    for (const item of archived) {
+      if (!item || item.event.kind !== 'news' || item.event.isDemo) continue;
+      samples.set(item.event.id, { event: item.event, articles: item.articles });
+    }
+    return samples;
+  }
+
+  async getSources(ids: string[], eventId?: string): Promise<NewsSource[]> {
+    if (eventId && isPast(eventId)) {
+      // Some archive citations identify the publisher but have no link safe to expose.
+      const record = await this.past.find(eventId).catch(() => null);
+      if (record) {
+        const all = new Map(record.sources.map((s) => [s.id, s]));
+        const wanted = new Set([...ids, ...all.keys()]);
+        for (const s of await this.inner.getSources([...wanted])) all.set(s.id, s);
+        return [...all.values()];
+      }
+    }
+    const known = await this.inner.getSources(ids, eventId);
     const have = new Set(known.map((s) => s.id));
     return [...known, ...this.past.sourcesById(ids.filter((i) => !have.has(i)))];
   }
@@ -125,21 +183,21 @@ export class WithPastNews implements EventRepository {
     }
     if (past.length === 0) return [];
     this.health?.ok('wikipedia');
-    // The topic articles an item links (its first reference) count as its words.
+    // Reference titles help find a story, but don't change its subject for the spectrum.
     const index = new SearchIndex();
     index.setEvents(
-      past.map(({ event }) => ({
-        ...event,
-        tags: [...event.tags, ...event.references.map((r) => r.title)],
-      })),
+      past.map(({ event }) => event),
+      true,
     );
-    return index
+    const results = index
       .search(query, {
         limit: opts.limit,
         includeDemo: false,
         ...(opts.window ? { window: opts.window } : {}),
       })
       .filter((r) => r.type === 'NEWS');
+    await this.addPastSpectra(results, past);
+    return results;
   }
 
   /** With `includePast` (the assistant's searches), the news of the past too, merged by score. */

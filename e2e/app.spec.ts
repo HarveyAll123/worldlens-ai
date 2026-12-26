@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { mockPayPalSdk, openApp } from './helpers';
 
 test.describe('globe, time and events', () => {
@@ -51,6 +52,18 @@ test.describe('globe, time and events', () => {
     await expect(page.getByTestId('event-title')).toContainText('Taiwan Strait');
     await expect(page.getByTestId('demo-banner')).toContainText('DEMO');
     await expect(page.getByTestId('source-coverage')).toContainText('Pacific Wire (demo)');
+    const spectrum = page.getByTestId('political-spectrum');
+    await expect(spectrum).toContainText('Illustrative (demo)');
+    const count = spectrum.getByRole('button', { name: 'Center-right · 1 publisher' });
+    const matches = spectrum.getByTestId('spectrum-coverage');
+    await count.click();
+    await expect(count).toHaveAttribute('aria-expanded', 'true');
+    await expect(matches).toContainText('Island Times (demo)');
+    await expect(matches).toContainText("Tokyo 'closely monitoring' drills");
+    await expect(matches).not.toContainText('Pacific Wire (demo)');
+    await count.click();
+    await expect(count).toHaveAttribute('aria-expanded', 'false');
+    await expect(matches).toHaveCount(0);
     // Who reported it and where they are based; a country shows on the globe, outlined.
     const coverage = page.getByTestId('coverage-perspectives');
     await expect(coverage.getByTestId('coverage-publisher').first()).toBeVisible();
@@ -70,12 +83,183 @@ test.describe('globe, time and events', () => {
     );
   });
 
+  test('clicking a participant marks its country and keeps the news card open', async ({
+    page,
+  }) => {
+    await openApp(page);
+    await page.getByTestId('event-list-item').filter({ hasText: 'Taiwan Strait' }).click();
+    const taiwan = page.getByTestId('participant-country').filter({ hasText: 'Taiwan' });
+    const china = page.getByTestId('participant-country').filter({ hasText: 'China' });
+    const selection = page.getByTestId('mark-chip');
+    await taiwan.click();
+    await expect(taiwan).toHaveAttribute('aria-pressed', 'true');
+    await expect(selection).toContainText('Taiwan');
+    await china.focus();
+    await page.keyboard.press('Enter');
+    await expect(china).toHaveAttribute('aria-pressed', 'true');
+    await expect(taiwan).toHaveAttribute('aria-pressed', 'false');
+    await expect(selection).toContainText('China');
+    await china.click();
+    await expect(selection).toHaveCount(0);
+    await expect(page.getByTestId('event-title')).toContainText('Taiwan Strait');
+    await expect(page.getByTestId('live-status')).toContainText('LIVE');
+  });
+
   test('THEN ↔ NOW moves both the timeline and the globe', async ({ page }) => {
     await openApp(page);
     await page.getByTestId('event-list-item').filter({ hasText: 'Scarborough' }).click();
     await page.getByTestId('context-item').filter({ hasText: 'arbitration' }).click();
     await expect(page.getByTestId('historical-time')).toHaveText('12 JUL 2016');
     await expect(page.getByTestId('event-title')).toContainText('arbitration');
+  });
+
+  async function mockNewsStory(
+    page: Page,
+    title: string,
+    category: 'society' | 'disaster',
+    rating: 'UNRATED' | 'MIXED',
+    politicalRelevance: boolean,
+  ) {
+    const id = 'news-spectrum-sample';
+    const demo = '/api/events/demo-news-taiwan-strait-drills';
+    const loaded = await (await page.request.get(demo)).json();
+    const coverage = await (await page.request.get(demo + '/sources')).json();
+    const event = {
+      ...loaded.event,
+      id,
+      title,
+      category,
+      participants: [],
+      tags: [],
+      whyItMatters: undefined,
+      isDemo: false,
+      articleCount: 1,
+      sourceCount: 1,
+      summary: title,
+    };
+    const source = {
+      ...coverage.sources[0],
+      id: 'test-paper',
+      isDemo: false,
+      name: 'Example Gazette',
+      rating: { ...coverage.sources[0].rating, illustrative: false, value: rating },
+    };
+    const article = {
+      ...coverage.articles[0],
+      sourceId: source.id,
+      headline: title,
+      snippet: undefined,
+      isDemo: false,
+      url: 'https://example.org/news',
+    };
+    await page.route('**/api/events?*', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          events: [{ ...event, politicalRelevance, publisherSpectrum: { [rating]: 1 } }],
+          total: 1,
+        },
+      });
+    });
+    await page.route('**/api/events/' + id, (route) =>
+      route.fulfill({ json: { event, actions: [] } }),
+    );
+    await page.route('**/api/events/' + id + '/sources', (route) =>
+      route.fulfill({
+        json: {
+          ...coverage,
+          eventId: id,
+          isDemo: false,
+          sources: [source],
+          articles: [article],
+          places: {},
+        },
+      }),
+    );
+    await page.route('**/api/events/' + id + '/context', (route) =>
+      route.fulfill({ json: { related: [] } }),
+    );
+    return { id, source, article };
+  }
+
+  test('earthquake news keeps its sources and skips political labels and AI spectrum requests', async ({
+    page,
+  }) => {
+    const title = 'Magnitude 5.2 earthquake shakes the east coast overnight';
+    // A mixed publisher normally triggers a framing request on a political story.
+    const { source, article } = await mockNewsStory(page, title, 'disaster', 'MIXED', false);
+    const requests: string[] = [];
+    await page.route('**/api/news/spectrum', (route) => {
+      requests.push(...route.request().postDataJSON().ids);
+      return route.fulfill({ json: { readings: {} } });
+    });
+    await openApp(page);
+    const row = page.getByTestId('event-list-item').filter({ hasText: title });
+    await expect(row).toBeVisible();
+    await expect(row.getByTestId('news-spectrum-row')).toHaveCount(0);
+    await row.click();
+    const sources = page.getByTestId('source-coverage');
+    const perspectives = page.getByTestId('coverage-perspectives');
+    await expect(sources.getByRole('link', { name: title })).toHaveAttribute('href', article.url);
+    await expect(perspectives).toContainText(source.name);
+    await expect(page.getByTestId('political-spectrum')).toHaveCount(0);
+    await expect(
+      page.getByTestId('section-index').getByRole('button', { name: 'Spectrum' }),
+    ).toHaveCount(0);
+    await expect(sources).not.toContainText(/Mixed|Unrated/i);
+    await expect(perspectives).not.toContainText(/Mixed|Unrated|Rating method/i);
+    await expect(perspectives.getByTestId('coverage-rating')).toHaveCount(0);
+    // Allow a mistakenly queued request to reach the 90 ms batching deadline.
+    await page.waitForTimeout(180);
+    expect(requests).toEqual([]);
+  });
+
+  test('a news row and its card share the verified AI estimate for an unrated outlet', async ({
+    page,
+  }) => {
+    const title = 'City council votes to fund a new bus route';
+    const { id, source, article } = await mockNewsStory(page, title, 'society', 'UNRATED', true);
+    const batches: string[][] = [];
+    await page.route('**/api/news/spectrum', (route) => {
+      batches.push(route.request().postDataJSON().ids);
+      return route.fulfill({
+        json: {
+          readings: {
+            [id]: {
+              position: 'CENTER',
+              method: 'ai',
+              model: 'gemini-test',
+              confidence: 'low',
+              basis: 'headline',
+              articleId: article.id,
+              sourceCount: 1,
+              textCount: 1,
+              quote: 'votes to fund a new bus route',
+              reason: 'The headline reports a vote without endorsing the decision.',
+            },
+          },
+        },
+      });
+    });
+    await openApp(page);
+    const row = page.getByTestId('event-list-item').filter({ hasText: title });
+    await expect(row.getByTestId('news-spectrum-row')).toContainText(
+      'AI framing · Center · low confidence',
+    );
+    await row.click();
+    const estimate = page.getByTestId('framing-estimate');
+    await expect(estimate).toContainText('Low confidence');
+    await expect(estimate).toContainText('“votes to fund a new bus route”');
+    await expect(estimate).toContainText('without endorsing the decision');
+    await expect(estimate.getByRole('link')).toHaveAttribute('href', article.url);
+    await expect(page.getByTestId('coverage-unrated')).toContainText('No documented');
+    await page.getByRole('button', { name: 'Unrated · 1 publisher' }).click();
+    const matches = page.getByTestId('spectrum-coverage');
+    await expect(matches).toContainText(source.name);
+    await expect(matches.getByRole('link', { name: title })).toHaveAttribute('href', article.url);
+    expect(batches).toEqual([[id]]);
   });
 });
 
@@ -87,10 +271,20 @@ test.describe('history and search', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('historical-time')).toHaveText('18 JUN 1815');
     await expect(page.getByTestId('event-title')).toHaveText('Battle of Waterloo');
+    await expect(page.getByTestId('political-spectrum')).toContainText('no linked news coverage');
     const link = page.getByTestId('learn-more').getByRole('link', { name: /Read on Wikipedia/ });
     await expect(link).toHaveAttribute('href', 'https://en.wikipedia.org/wiki/Battle_of_Waterloo');
     // Wikipedia is unreachable in CI: the curated summary still shows (history provider failure).
     await expect(page.getByTestId('event-detail')).toContainText('Wellington');
+    const prussia = page
+      .getByTestId('participant-country')
+      .filter({ hasText: 'Kingdom of Prussia' });
+    await prussia.click();
+    await expect(page.getByTestId('mark-chip')).toContainText('Kingdom of Prussia');
+    await expect(page.getByTestId('historical-time')).toHaveText('18 JUN 1815');
+    await expect(page.getByTestId('event-title')).toHaveText('Battle of Waterloo');
+    await page.getByTestId('mark-chip-clear').click();
+    await expect(prussia).toHaveAttribute('aria-pressed', 'false');
   });
 
   test('a campaign without a confirmed day stays searchable', async ({ page }) => {
@@ -1064,6 +1258,52 @@ test.describe('place names and clusters', () => {
 });
 
 test.describe('AI assistant (offline fallback — no API key in CI)', () => {
+  test('downloads a historical PDF and converts the same answer to Word locally', async ({
+    page,
+  }, info) => {
+    let requests = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith('/api/ai/chat')) requests++;
+    });
+    await openApp(page);
+    await page.getByTestId('open-assistant').click();
+    for (const [question, label, ext] of [
+      ['Make a PDF about the Battle of Waterloo', 'PDF', 'pdf'],
+      ['Turn that into a Word document', 'Word (.docx)', 'docx'],
+    ] as const) {
+      await page.getByTestId('assistant-input').fill(question);
+      await page.getByTestId('assistant-send').click();
+      const answer = page.getByTestId('assistant-reply').last();
+      const button = answer.getByText('Download ' + label, { exact: true });
+      await expect(button).toBeVisible();
+      await expect(answer).toContainText('Battle of Waterloo');
+      await answer.getByText('Read report').click();
+      await expect(answer).toContainText('Wellington');
+      const ready = page.waitForEvent('download', { timeout: 20_000 });
+      await button.click();
+      const download = await ready;
+      expect(download.suggestedFilename()).toBe('worldlens-battle-of-waterloo.' + ext);
+      const path = info.outputPath(download.suggestedFilename());
+      await download.saveAs(path);
+      const bytes = await readFile(path);
+      expect(bytes.length).toBeGreaterThan(3000);
+      expect(bytes.toString('ascii', 0, 5)).toMatch(ext === 'pdf' ? /^%PDF-/ : /^PK/);
+    }
+    expect(requests).toBe(1);
+    await expect(page.getByTestId('live-status')).toBeVisible();
+  });
+
+  test('Create brief follows the selected event and labels synthetic stories', async ({ page }) => {
+    await openApp(page);
+    await page.getByTestId('event-list-item').filter({ hasText: 'Taiwan Strait' }).click();
+    await page.getByTestId('ask-ai-brief').click();
+    const answer = page.getByTestId('assistant-reply');
+    await expect(answer.getByTestId('answer-downloads')).toContainText('Taiwan Strait');
+    await answer.getByText('Read report').click();
+    await expect(answer).toContainText('DEMO — This is a synthetic scenario.');
+    await expect(answer.getByRole('button', { name: /Download Word/ })).toBeVisible();
+  });
+
   test('"What is happening near Taiwan?" returns to live, flies and opens an event', async ({
     page,
   }) => {
@@ -1455,6 +1695,34 @@ test.describe("the event card's index of sections", () => {
 
   test.describe('on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('tapping Left 1 shows the article and excerpt inside the event sheet', async ({
+      page,
+    }) => {
+      await page.route('**/api/events/demo-news-taiwan-strait-drills/sources', async (route) => {
+        const response = await route.fetch();
+        const data = await response.json();
+        // Supply a Left count on this fictional story to exercise the first bar.
+        const outlet = data.sources.find((s: { id: string }) => s.id === 'demo-src-island-times');
+        outlet.rating.value = 'LEFT';
+        await route.fulfill({ response, json: data });
+      });
+      await openApp(page);
+      const sheet = page.getByTestId('bottom-sheet');
+      await page.getByTestId('sheet-handle').tap();
+      await expect.poll(() => sheet.evaluate((el) => el.getAnimations().length)).toBe(0);
+      await page.getByTestId('event-list-item').filter({ hasText: 'Taiwan Strait' }).tap();
+      await page.getByTestId('section-index').getByRole('button', { name: 'Spectrum' }).tap();
+      const spectrum = page.getByTestId('political-spectrum');
+      await spectrum.getByRole('button', { name: 'Left · 1 publisher', exact: true }).tap();
+      const panel = spectrum.getByTestId('spectrum-coverage');
+      await expect(panel.getByText('Island Times (demo)')).toBeInViewport();
+      await expect(panel).toContainText("Tokyo 'closely monitoring' drills");
+      await expect(panel).toContainText('Officials said some activity took place');
+      await expect(panel).not.toContainText('Pacific Wire (demo)');
+      expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      expect(await page.locator('#root > div').evaluate((el) => el.scrollTop)).toBe(0);
+    });
 
     test('only the card scrolls: the app stays on the screen', async ({ page }) => {
       await longSourceList(page);

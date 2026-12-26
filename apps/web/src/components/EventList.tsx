@@ -5,6 +5,7 @@ import { temporalWithPrecision } from '../lib/format';
 import { TIER_SETTINGS } from '../perf/tiers';
 import { useAppStore } from '../state/store';
 import { Notice, Spinner } from './ui';
+import { NewsSpectrumRow } from './NewsFraming';
 
 export function selectAndFly(e: EventSummary): void {
   const s = useAppStore.getState();
@@ -52,6 +53,7 @@ export function EventRowLines({ e, place = true }: { e: EventSummary; place?: bo
       {footer && (
         <span className="mt-0.5 block truncate text-[10.5px] text-white/40">{footer}</span>
       )}
+      {e.kind === 'news' && <NewsSpectrumRow item={e} />}
     </>
   );
 }

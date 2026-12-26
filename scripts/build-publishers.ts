@@ -5,6 +5,7 @@
  * a domain is in.
  *
  *   pnpm data:publishers                         (downloads GDELT's list; queries Wikidata)
+ *   pnpm data:publishers --ratings-only          (rebuild the API fallback from local shards)
  *   pnpm data:publishers <gdelt file> [--cache=<file>]
  *       a copy of GDELT's list; --cache keeps Wikidata's answers in a file (reused when present)
  *
@@ -21,11 +22,13 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { newspaperPosition } from '../apps/api/src/data/newspaper-positions';
 import { findCountry } from '../packages/shared/src/data/geo';
 import {
   OUTLET_FORMATS,
   PUBLISHER_SHARDS,
   WIKIDATA_ALIGNMENT,
+  publisherDomains,
   publisherShard,
   type OutletFormatCode,
   type PublisherEntryRaw,
@@ -37,6 +40,7 @@ const GDELT_URL =
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.resolve(here, '../apps/web/public/data/publishers');
 const META_TS = path.resolve(here, '../packages/shared/src/data/publishers-meta.ts');
+const RATINGS_TS = path.resolve(here, '../apps/api/src/data/rated-publishers.ts');
 
 /* ------------------------------------------------------------------ GDELT's list */
 
@@ -144,6 +148,7 @@ const PLATFORMS = new Set([
   'web.archive.org',
   'wikipedia.org',
   'proquest.umi.com',
+  'lib.uts.edu.au',
 ]);
 
 export function hostOf(url: string): string | null {
@@ -220,6 +225,7 @@ async function wikidataOutlets(
     ?i wdt:P31 ?cls ; p:P1387 ?st . ?st ps:P1387 ?a .
     FILTER EXISTS { ?i wdt:P856 [] }
     FILTER NOT EXISTS { ?st pq:P582 [] }
+    FILTER NOT EXISTS { ?st wikibase:rank wikibase:DeprecatedRank }
     OPTIONAL { ?st prov:wasDerivedFrom ?ref }
     SERVICE wikibase:label { bd:serviceParam wikibase:language "en" . ?a rdfs:label ?aLabel . }
   } GROUP BY ?i ?a ?aLabel`);
@@ -353,7 +359,37 @@ const fromJson = (j: ReturnType<typeof toJson>): Outlet => ({
   ratings: new Map(j.ratings),
 });
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+/** Keep just the rated profiles in the API so a static-file outage cannot hide ratings. */
+async function bundleRatings() {
+  const entries: string[] = [];
+  for (let i = 0; i < PUBLISHER_SHARDS; i++) {
+    const file = path.join(OUT, `${String(i).padStart(2, '0')}.json`);
+    const shard = JSON.parse(await readFile(file, 'utf8')) as Record<string, PublisherEntryRaw>;
+    for (const [host, row] of Object.entries(shard)) {
+      if (!Array.isArray(row) || !row[4] || PLATFORMS.has(host)) continue;
+      const [domain] = publisherDomains(host);
+      if (domain && (row[5] || newspaperPosition(row[4]))) {
+        entries.push(`  ${JSON.stringify(domain)}: ${JSON.stringify(row)},`);
+      }
+    }
+  }
+  await writeFile(
+    RATINGS_TS,
+    [
+      '/** Wikidata (CC0). Generated from local shards by `pnpm data:publishers --ratings-only`. */',
+      "import type { PublisherEntryRaw } from '@worldlens/shared';",
+      '',
+      '// prettier-ignore',
+      'export const RATED_PUBLISHERS: Readonly<Record<string, PublisherEntryRaw>> = {',
+      ...entries.sort(),
+      '};',
+      '',
+    ].join('\n'),
+  );
+  console.log(`${entries.length} domains in the API rating fallback`);
+}
+
+async function buildDirectory() {
   const args = process.argv.slice(2);
   const cache = args.find((a) => a.startsWith('--cache='))?.slice('--cache='.length);
   const { map: gdelt, vanity } = await gdeltList(args.find((a) => !a.startsWith('--')));
@@ -433,4 +469,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   console.log(
     `${domains.size} domains (${byDomain.size} known to Wikidata, ${rated} with a left–right rating; ${conflicting} outlets with disagreeing statements left unrated) in ${PUBLISHER_SHARDS} files`,
   );
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  if (!process.argv.includes('--ratings-only')) await buildDirectory();
+  await bundleRatings();
 }

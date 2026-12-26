@@ -11,7 +11,7 @@ The maintainer named in the [MIT license](LICENSE) also uses the credit “World
 - Publisher images (`og:image`/GDELT `socialimage`) are **hotlinked, never cached** (`cachingPermitted: false`), credited to the publisher, and link back to the article. Remove them if a publisher objects.
 - GDELT is used as a discovery index under its open-data terms; it is not treated as ground truth.
 - Where outlets are based (for outlets outside WorldLens's own publisher list) comes from Wikidata where it knows the outlet's website, else from GDELT's open list of news outlets by country (May 2018), credited on the event card where it is used. GDELT's list is a 2018 snapshot and can be out of date or wrong for an outlet; it says nothing about an outlet's politics.
-- Outlet names, kinds, owners and left–right ratings for outlets outside the registry come from Wikidata (CC0; `pnpm data:publishers`). Ratings are Wikidata's community-edited "political alignment" statements, shown with their own words, a link to the item and low (or, with a cited source, medium) confidence. Commercial rating services were not used: AllSides' ratings are licensed for non-commercial use only (CC BY-NC 4.0), and Media Bias/Fact Check and Ad Fontes Media are proprietary.
+- Wikidata (CC0) supplies outlet names, types, owners and political alignment statements. See [Political-orientation ratings](#political-orientation-ratings) for the sources and selection rules.
 - RSS: WorldLens fetches a fixed list of publisher feeds and stores only the headline, a ≤300-character snippet, the canonical URL, the publisher and the publication time. Links point to the publisher; nothing is republished, no images are copied from RSS, and no feed content is rendered as HTML. Each feed remains the publisher's content under its own terms; those terms were **not** reviewed individually for this build, and a feed can be removed on request.
 
 ## DEMO dataset
@@ -96,7 +96,20 @@ A marked city's boundary, and the name and position of a city the globe's own na
 
 ## Political-orientation ratings
 
-No third-party rating dataset is bundled. Real publishers are `UNRATED`. If you import ratings (e.g. from a media-bias organisation), store their methodology, source URL, confidence and review date in `source_profiles` and comply with that provider's licence.
+For politically relevant coverage, the event card and assistant show the publisher's position with its source, method, confidence and check date. A current publisher profile can differ from a past editorial position. These labels say nothing about whether a claim is true.
+
+1. A documented, non-illustrative profile in `source_profiles` has priority. Only import data that can be redistributed under its terms.
+2. Wikidata (CC0) provides political alignment statements. Only agreeing positions on the spectrum count. Confidence is low, or medium when a statement cites a source. Run `pnpm data:publishers --ratings-only` to rebuild the local fallback from the checked-in directory.
+3. For publishers without a position above, `apps/api/src/data/newspaper-positions.ts` maps cited newspaper infobox positions to the app's categories by Wikidata ID. That table is adapted from English Wikipedia contributors under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and is distributed under the same licence. Each entry links to its permanent revision and contributor history in the publisher row. Confidence is low.
+4. [Crosswire (crosswire.online)](https://crosswire.online/data), news outlet directory, [2 December 2026 edition](https://crosswire.online/data/archive/outlets-2026-12-02.json), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Run `node scripts/import-crosswire.mjs` to extract domain, outlet ID and approximate Left or Right comparison for exact homepage hosts. WorldLens gives this fallback low confidence. [Crosswire's methodology](https://crosswire.online/methodology) compares outlets within each country and includes unknowns under Center, so WorldLens omits that category from this import.
+
+Without evidence the publisher stays `UNRATED`. Fictional demo outlets have illustrative ratings.
+
+### Story framing
+
+For automatic political framing estimates, only eligible stories are sent to the configured provider. WorldLens can send it one headline per publisher from up to four publishers, with up to 280 characters of each available snippet. Archived news uses titles explicitly cited by Wikipedia. If no usable headline is available, the sample is the Wikipedia event summary or the live story title. The card identifies the source of the quoted wording.
+
+An estimate describes only the sampled language. A short quote can miss context, and Center can mean the direction is unclear. The local rule recognises a small set of English advocacy phrases in text labelled as opinion, editorial or commentary. It defaults to Center with low confidence.
 
 ## Humanitarian organisations
 

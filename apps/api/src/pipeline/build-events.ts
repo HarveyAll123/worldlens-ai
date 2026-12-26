@@ -1,5 +1,6 @@
 /** Step 7: turn clusters into WorldLens events with attached source coverage. */
 import {
+  isPoliticallyRelevant,
   toIso,
   type Article,
   type NewsSource,
@@ -119,7 +120,11 @@ export function buildEventFromCluster(c: Cluster, nowMs: number): BuiltEvent | n
     isDemo: false,
     title: rep.article.headline,
     category: c.category,
-    tags: [],
+    // Keep a direct policy angle from a secondary headline or a feed excerpt
+    // available to search and the card even if the cluster has no summary.
+    tags: articles.some((a) => isPoliticallyRelevant({ title: a.headline, summary: a.snippet }))
+      ? ['politics']
+      : [],
     time: {
       start: toIso(c.firstMs),
       ...(c.lastMs - c.firstMs > 3_600_000 ? { end: toIso(c.lastMs) } : {}),

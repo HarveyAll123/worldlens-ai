@@ -1,20 +1,21 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { WikipediaNewsProvider } from '../providers/wikipedia-news';
+import { copy, ingestWindow, NOW } from '../testing/stories';
 import { MemoryRepository } from './memory-repository';
 import { WithPastNews } from './past-news';
-import type { ListEventsQuery } from './repository';
+import { getNewsSamples, type ListEventsQuery } from './repository';
 
 const PAGE = `'''Disasters and accidents'''
 *Six people are killed when their helicopter crashes near [[Joshimath]], [[Uttarakhand]], [[India]]. [https://www.reuters.com/a (Reuters)]`;
 
-function repo() {
+function repo(content = PAGE) {
   const fetchImpl = (async (url: string | Request) => {
     const titles = new URL(typeof url === 'string' ? url : url.url).searchParams
       .get('titles')!
       .split('|');
     const pages = titles.map((title) =>
       title === 'Portal:Current events/2026 October 30'
-        ? { title, revisions: [{ slots: { main: { content: PAGE } } }] }
+        ? { title, revisions: [{ slots: { main: { content } } }] }
         : { title, missing: true },
     );
     return new Response(JSON.stringify({ query: { pages } }), { status: 200 });
@@ -39,19 +40,65 @@ const q = (o: Partial<ListEventsQuery>): ListEventsQuery => ({
 });
 
 describe('news of the past on the timeline', () => {
+  it('delegates one live batch and loads each archived story once, isolating failed lookups', async () => {
+    const [live] = await ingestWindow([copy('theguardian.com', 10)]);
+    const inner = Object.assign(new MemoryRepository(), {
+      getNewsSamples: vi.fn(async () => new Map([[live!.event.id, live!]])),
+    });
+    const archive = repo();
+    const item = (await archive.listEvents(q({}))).events.find((e) => e.id.startsWith('wnews-'))!;
+    const event = (await archive.getEvent(item.id, NOW))!;
+    const articles = await archive.getArticles(item.id, NOW);
+    const past = new WikipediaNewsProvider('test', fetch, () => NOW);
+    const find = vi.spyOn(past, 'find').mockImplementation(async (id) => {
+      if (id !== item.id) throw new Error('Unavailable');
+      return { event, articles, sources: [] };
+    });
+    const r = new WithPastNews(inner, past);
+    const samples = await getNewsSamples(r, [live!.event.id, item.id, item.id, 'wnews-bad'], NOW);
+    expect(inner.getNewsSamples).toHaveBeenCalledExactlyOnceWith([live!.event.id], NOW);
+    expect(find).toHaveBeenCalledTimes(2);
+    expect(samples.size).toBe(2);
+    expect(samples.get(item.id)).toEqual({ event, articles });
+    expect(samples.get(live!.event.id)?.articles).toEqual(live!.articles);
+  });
+
   it('a day since 2000 lists its news; opened by id, with its outlets; no Take Action', async () => {
     const r = repo();
     const day = await r.listEvents(q({}));
     const news = day.events.filter((e) => e.id.startsWith('wnews-'));
     expect(news).toHaveLength(1);
     expect(news[0]).toMatchObject({ kind: 'news', category: 'disaster' });
+    expect(news[0]?.politicalRelevance).toBe(false);
+    expect(news[0]?.publisherSpectrum).toBeUndefined();
     const full = await r.getEvent(news[0]!.id, Date.now());
     expect(full?.title).toMatch(/helicopter crashes/);
     const articles = await r.getArticles(news[0]!.id, Date.now());
     expect(articles.map((a) => a.url)).toEqual(['https://www.reuters.com/a']);
+    const page = { sourceId: articles[0]!.sourceId, offset: 0, limit: 21 };
+    expect(await r.getArticles(news[0]!.id, Date.now(), page)).toEqual(articles);
+    expect(await r.getArticles(news[0]!.id, Date.now(), { ...page, sourceId: 'other' })).toEqual(
+      [],
+    );
     const sources = await r.getSources(articles.map((a) => a.sourceId));
     expect(sources.map((s) => s.domain)).toEqual(['reuters.com']);
     expect(r.actionOptions(full!)).toEqual([]);
+  });
+
+  it('counts archived publishers even when their HTTP-only article cannot be linked', async () => {
+    const r = repo(
+      PAGE.replace(
+        'Six people are killed when their helicopter crashes',
+        'Parliament approves new rescue funding after a helicopter crash',
+      ).replace(
+        'https://www.reuters.com/a (Reuters)',
+        'http://www.theguardian.com/a (The Guardian)',
+      ),
+    );
+    const story = (await r.listEvents(q({}))).events.find((e) => e.kind === 'news')!;
+    expect(story.publisherSpectrum).toEqual({ 'CENTER-LEFT': 1 });
+    expect(await r.getArticles(story.id, Date.now())).toHaveLength(0);
+    expect((await r.getSources([], story.id)).map((s) => s.domain)).toEqual(['theguardian.com']);
   });
 
   it('only for the past and for news: not LIVE, not history-only views, not elsewhere on the map', async () => {
@@ -127,6 +174,8 @@ describe("news of the past in the assistant's searches", () => {
     });
     const past = results.filter((x) => x.id.startsWith('wnews-'));
     expect(past).toHaveLength(1);
+    expect(past[0]?.politicalRelevance).toBe(false);
+    expect(past[0]?.publisherSpectrum).toBeUndefined();
     expect(past[0]).toMatchObject({ type: 'NEWS', subtitle: expect.stringMatching(/Ōkuma|Japan/) });
     expect(past[0]!.title).toMatch(/hydrogen explosion/);
     // Wikipedia's search, with no operators of the user's own; then the matched day (not the
@@ -147,6 +196,7 @@ describe("news of the past in the assistant's searches", () => {
       includePast: true,
     });
     expect(concorde.some((x) => /Air France Flight 4590/.test(x.title))).toBe(true);
+    expect(concorde.find((x) => x.id.startsWith('wnews-'))?.publisherSpectrum).toBeUndefined();
     expect(calls).toEqual(['pages:2000']);
     calls.length = 0;
     await r.search('Fukushima', { limit: 10, nowMs: now, includeDemo: false });

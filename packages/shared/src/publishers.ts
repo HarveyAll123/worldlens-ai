@@ -5,6 +5,38 @@
  * and the API agree on the hash and on which parts of a host name to look up.
  */
 
+import { UNRATED, type Article, type NewsSource, type PoliticalRatingValue } from './schemas';
+
+/** A publisher can have many headlines, no headline in the latest page, or no profile yet. */
+export function coveragePublishers(data: {
+  sources: NewsSource[];
+  articles: Article[];
+  isDemo: boolean;
+}): NewsSource[] {
+  const byId = new Map(data.sources.map((s) => [s.id, s]));
+  for (const { sourceId } of data.articles) {
+    if (byId.has(sourceId)) continue;
+    byId.set(sourceId, {
+      id: sourceId,
+      name: sourceId,
+      domain: '',
+      country: null,
+      sourceType: 'unknown',
+      ownership: null,
+      nationalPerspective: null,
+      rating: UNRATED,
+      isDemo: data.isDemo,
+    });
+  }
+  return [...byId.values()];
+}
+
+export function countRatings(sources: NewsSource[]): Partial<Record<PoliticalRatingValue, number>> {
+  const counts: Partial<Record<PoliticalRatingValue, number>> = {};
+  for (const { rating } of sources) counts[rating.value] = (counts[rating.value] ?? 0) + 1;
+  return counts;
+}
+
 export const PUBLISHER_SHARDS = 64;
 
 /** FNV-1a (32-bit) of a domain → the file it is in. */

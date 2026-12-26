@@ -65,6 +65,9 @@ export interface CountrySelection {
   ways: number[];
 }
 
+/** Present outlines use ISO codes. A historical outline uses the dated map's own ways. */
+export type CountryMark = string | CountrySelection;
+
 /** A question for the assistant from outside the chat, and the event it was asked from. */
 export interface PendingQuestion {
   text: string;
@@ -127,6 +130,8 @@ interface AppState {
   kindFilter: 'all' | 'news' | 'historical';
   categoryFilter: EventCategory[] | null;
   highlightIso3: string | null;
+  highlightPolity: CountrySelection | null;
+  participantPreview: CountryMark | null;
   /** Cities, rivers, seas, mountains or deserts marked on the globe (highlight_place), oldest first. */
   placeMarks: PlaceMark[];
   takeAction: TakeActionState | null;
@@ -181,7 +186,8 @@ interface AppState {
   setCardOpen: (v: boolean) => void;
   setLayer: (l: LayerId, on: boolean) => void;
   setKindFilter: (k: 'all' | 'news' | 'historical', categories?: EventCategory[] | null) => void;
-  setHighlight: (iso3: string | null) => void;
+  setHighlight: (mark: CountryMark | null) => void;
+  previewParticipant: (mark: CountryMark | null) => void;
   /** Add a mark (the same place again moves it last); at most MAX_PLACE_MARKS stay. */
   addPlaceMark: (mark: PlaceMark) => void;
   /** Remove one mark by id, or all (null). */
@@ -323,6 +329,8 @@ export const useAppStore = create<AppState>()(
     kindFilter: 'all',
     categoryFilter: null,
     highlightIso3: null,
+    highlightPolity: null,
+    participantPreview: null,
     placeMarks: [],
     takeAction: null,
     tour: null,
@@ -350,6 +358,8 @@ export const useAppStore = create<AppState>()(
           timeMs: clamped,
           resolution: resolution ?? s.resolution,
           mode,
+          highlightPolity: null,
+          participantPreview: null,
           layers: layersFor(s, mode),
         };
       }),
@@ -358,6 +368,8 @@ export const useAppStore = create<AppState>()(
       set((s) => ({
         mode: 'live',
         timeMs: Date.now(),
+        highlightPolity: null,
+        participantPreview: null,
         resolution: 'day',
         tour: null,
         layers: layersFor(s, 'live'),
@@ -423,7 +435,13 @@ export const useAppStore = create<AppState>()(
       })),
     setKindFilter: (kindFilter, categories) =>
       set({ kindFilter, categoryFilter: categories ?? null }),
-    setHighlight: (highlightIso3) => set({ highlightIso3 }),
+    setHighlight: (mark) =>
+      set({
+        highlightIso3: typeof mark === 'string' ? mark : null,
+        highlightPolity: typeof mark === 'string' ? null : mark,
+        participantPreview: null,
+      }),
+    previewParticipant: (participantPreview) => set({ participantPreview }),
     addPlaceMark: (mark) =>
       set((s) => ({
         placeMarks: [...s.placeMarks.filter((m) => m.id !== mark.id), mark].slice(-MAX_PLACE_MARKS),

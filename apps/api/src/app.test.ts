@@ -4,9 +4,15 @@ import { describe, expect, it } from 'vitest';
 import type Anthropic from '@anthropic-ai/sdk';
 import {
   CityLookupSchema,
+  EventSummarySchema,
   MAX_EVENTS_PER_REQUEST,
+  NEWS_BATCH_SIZE,
+  SearchResultSchema,
   utcMs,
+  type Article,
   type ClientAction,
+  type EventSummary,
+  type SearchResult,
 } from '@worldlens/shared';
 import { BATTLE_EVENTS, HISTORICAL_EVENTS } from '@worldlens/shared/data';
 import { CityRouteQuery, createApp } from './app';
@@ -19,6 +25,7 @@ import {
   type AiTurnResponse,
 } from './ai/provider';
 import { FakePayPal } from './testing/fake-paypal';
+import { copy, ingestWindow } from './testing/stories';
 import { MemoryPaymentStore, type PaymentStore } from './payments/store';
 import { redactSecrets } from './lib/redact';
 import { classifyDatabaseUrl } from './data/sql';
@@ -123,6 +130,89 @@ describe('events', () => {
     );
     expect(body.events.length).toBeGreaterThan(3);
     for (const e of body.events) if (e.isDemo) expect(e.title.startsWith('DEMO:')).toBe(true);
+  });
+  it('returns publisher spectra only for news with a political connection, including search and related news', async () => {
+    const { json } = setup();
+    const id = 'demo-news-taiwan-strait-drills';
+    const { events } = (await json<{ events: EventSummary[] }>('/api/events?mode=live')).body;
+    expect(
+      events
+        .filter((e) => e.politicalRelevance)
+        .map((e) => e.id)
+        .sort(),
+    ).toEqual([id, 'demo-news-geneva-shipping-talks', 'demo-news-scs-shoal-standoff'].sort());
+    for (const e of events) {
+      const { publisherSpectrum: spectrum, politicalRelevance } = EventSummarySchema.parse(e);
+      if (!politicalRelevance) {
+        expect(spectrum).toBeUndefined();
+        continue;
+      }
+      expect(spectrum).toBeDefined();
+      expect(Object.values(spectrum!).reduce((a, b) => a + b, 0)).toBe(e.sourceCount);
+    }
+    const counts = events.find((e) => e.id === id)!.publisherSpectrum;
+    const research = (
+      await json<{ results: SearchResult[] }>('/api/search?q=Arctic')
+    ).body.results.find((r) => r.type === 'NEWS');
+    expect(research?.politicalRelevance).toBe(false);
+    expect(research?.publisherSpectrum).toBeUndefined();
+    const { results } = (await json<{ results: SearchResult[] }>('/api/search?q=Taiwan%20Strait'))
+      .body;
+    expect(SearchResultSchema.parse(results.find((s) => s.id === id))).toMatchObject({
+      politicalRelevance: true,
+      publisherSpectrum: counts,
+    });
+    const { related } = (
+      await json<{ related: { event: EventSummary }[] }>(
+        '/api/events/hist-first-taiwan-strait-crisis/context',
+      )
+    ).body;
+    expect(related.find((r) => r.event.id === id)?.event.publisherSpectrum).toEqual(counts);
+    expect(related.find((r) => r.event.kind === 'historical')?.event).not.toHaveProperty(
+      'publisherSpectrum',
+    );
+  });
+  it('pages a single publisher’s coverage beyond the event preview, even through a merged ID', async () => {
+    const { json, deps } = setup();
+    const [story] = await ingestWindow([copy('a.example', 10), copy('b.example', 12)]);
+    const [other, selected] = story!.articles;
+    const copies = (article: Article, n: number, start: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        ...article,
+        id: 'article-' + (i + start),
+        publishedAt: new Date(NOW - (i + start) * 60_000).toISOString(),
+      }));
+    const later = copies(other!, 200, 0);
+    const older = copies(selected!, 21, 200);
+    await deps.repo.replaceLiveNews(
+      [{ ...story!, articles: [...later, ...older.slice().reverse()] }],
+      NOW,
+    );
+    // As when an older ID resolves through the database to the current event.
+    deps.repo.getEvent = async () => story!.event;
+    const path = '/api/events/news-merged/articles?sourceId=' + selected!.sourceId;
+    const first = await json(path);
+    expect(first.status).toBe(200);
+    expect(first.body).toEqual({ articles: older.slice(0, 20), hasMore: true });
+    expect((await json(path + '&offset=20')).body).toEqual({
+      articles: older.slice(20),
+      hasMore: false,
+    });
+    expect((await json(path + '&offset=21')).body).toEqual({ articles: [], hasMore: false });
+  });
+  it('validates publisher requests and rejects missing events', async () => {
+    const { req } = setup();
+    const path = '/api/events/demo-news-taiwan-strait-drills/articles';
+    for (const query of [
+      '',
+      '?sourceId=bad%20id',
+      '?sourceId=x&offset=-1',
+      '?sourceId=x&offset=0.1',
+      '?sourceId=x&offset=',
+    ]) {
+      expect((await req(path + query)).status).toBe(400);
+    }
+    expect((await req('/api/events/news-no-such-event/articles?sourceId=x')).status).toBe(404);
   });
   it('historical mode finds Waterloo on 18 June 1815 at day resolution', async () => {
     const { json } = setup();
@@ -405,7 +495,7 @@ describe('search bar: news since 2000', () => {
 *[[Fukushima Daiichi nuclear disaster]]
 **A hydrogen explosion damages a reactor building at the nuclear plant in [[Ōkuma, Fukushima|Ōkuma]], [[Japan]]. [https://www.bbc.co.uk/news/x (BBC)]`;
   /** Wikipedia: its search finds 14 March 2011; that day's page has the news. */
-  const wikipedia = () => {
+  const wikipedia = (content = DAY) => {
     const urls: string[] = [];
     const fetchImpl = (async (input: string | Request) => {
       const u = new URL(typeof input === 'string' ? input : input.url);
@@ -419,7 +509,7 @@ describe('search bar: news since 2000', () => {
         .split('|')
         .map((title) =>
           title === 'Portal:Current events/2011 March 14'
-            ? { title, revisions: [{ slots: { main: { content: DAY } } }] }
+            ? { title, revisions: [{ slots: { main: { content } } }] }
             : { title, missing: true },
         );
       return Response.json({ query: { pages } });
@@ -442,6 +532,52 @@ describe('search bar: news since 2000', () => {
     expect(r.headers.get('Cache-Control')).toBe('private, max-age=600');
     const config = await json<{ news: { past: boolean } }>('/api/config');
     expect(config.body.news.past).toBe(true);
+  });
+
+  it('ignores a plain archived disaster even if the spectrum endpoint is called directly', async () => {
+    const ai = new ScriptedAi([]);
+    const { json, post } = setup({ ai, fetchImpl: wikipedia().fetchImpl });
+    const { results } = (await json<{ results: SearchResult[] }>('/api/search/past?q=Fukushima'))
+      .body;
+    expect(results[0]?.politicalRelevance).toBe(false);
+    expect(results[0]?.publisherSpectrum).toBeUndefined();
+    const response = await post('/api/news/spectrum', { ids: [results[0]!.id] });
+    expect(response.body).toEqual({ readings: {} });
+    expect(ai.requests).toHaveLength(0);
+  });
+
+  it.each(['archive', 'citation'])('grounds past news spectrum in the %s text', async (basis) => {
+    const policy = DAY.replace(
+      'A hydrogen explosion damages a reactor building',
+      'Parliament debates new safety legislation',
+    );
+    const cited = 'Parliament discusses nuclear safety law in Japan';
+    const quote = basis === 'archive' ? 'new safety legislation' : cited;
+    const w = wikipedia(
+      basis === 'archive'
+        ? policy
+        : policy.replace(
+            '[https://www.bbc.co.uk/news/x (BBC)]',
+            `<ref>{{Cite news |url=https://www.bbc.co.uk/news/x |title=${cited} |work=BBC}}</ref>`,
+          ),
+    );
+    const ai = new ScriptedAi([spectrumReply({ ...reading(quote), position: 'CENTER' })]);
+    const { json, post } = setup({ ai, fetchImpl: w.fetchImpl });
+    const { results } = (await json<{ results: SearchResult[] }>('/api/search/past?q=Fukushima'))
+      .body;
+    const id = results[0]!.id;
+    expect(results[0]?.politicalRelevance).toBe(true);
+    expect(results[0]?.publisherSpectrum).toBeDefined();
+    const response = await post('/api/news/spectrum', { ids: [id] });
+    expect(response.body).toMatchObject({
+      readings: {
+        [id]: { method: 'ai', position: 'CENTER', confidence: 'low', quote, basis, textCount: 1 },
+      },
+    });
+    const prompt = ai.requests[0]?.messages[0]?.content;
+    expect(prompt).toContain(quote);
+    expect(prompt).not.toContain('Source cited by Wikipedia');
+    expect(prompt).not.toContain('bbc.co.uk');
   });
 
   it('the instant search never asks Wikipedia; too short a query is refused', async () => {
@@ -613,7 +749,7 @@ class ScriptedAi implements AiProvider {
   readonly name = 'scripted';
   readonly available = true;
   requests: AiTurnRequest[] = [];
-  constructor(private script: Array<Anthropic.Beta.BetaContentBlock[] | Error>) {}
+  constructor(private script: Array<Anthropic.Beta.BetaContentBlock[] | Error | 'refusal'>) {}
   modelFor(): string {
     return 'claude-opus-5-5';
   }
@@ -622,11 +758,12 @@ class ScriptedAi implements AiProvider {
     const next = this.script.shift();
     if (!next) throw new Error('script exhausted');
     if (next instanceof Error) throw next;
-    const toolUse = next.some((b) => b.type === 'tool_use');
+    const content = next === 'refusal' ? [] : next;
+    const toolUse = content.some((b) => b.type === 'tool_use');
     return {
       model: 'claude-opus-5-5',
-      content: next,
-      stopReason: toolUse ? 'tool_use' : 'end_turn',
+      content,
+      stopReason: next === 'refusal' ? 'refusal' : toolUse ? 'tool_use' : 'end_turn',
       usage: { input_tokens: 1000, output_tokens: 200 },
     };
   }
@@ -642,7 +779,296 @@ const toolUse = (id: string, name: string, input: unknown) =>
 const textBlock = (text: string) =>
   ({ type: 'text', text, citations: null }) as unknown as Anthropic.Beta.BetaContentBlock;
 
+const reading = (quote: string, story = 0, passage = 0) => ({
+  story,
+  passage,
+  quote,
+  position: 'CENTER-LEFT',
+  confidence: 'medium',
+  reason: 'The text emphasizes the policy as a benefit.',
+});
+const spectrumReply = (...readings: ReturnType<typeof reading>[]) => [
+  textBlock(JSON.stringify({ readings })),
+];
+
+describe('POST /api/news/spectrum', () => {
+  const url = '/api/news/spectrum';
+  const first = 'Opinion: We should strengthen unions';
+  const second = 'Opinion: We must cut taxes';
+  async function stories() {
+    const [a] = await ingestWindow([copy('a.example', 5, first)]);
+    const [b] = await ingestWindow([copy('b.example', 4, second)]);
+    return [a!, b!].sort((a, b) => a.event.id.localeCompare(b.event.id));
+  }
+
+  it('checks exact passages and refreshes the cache when the same article changes', async () => {
+    const before = 'The proposal would strengthen worker protections.';
+    const after = 'The proposal now excludes temporary contracts.';
+    const ai = new ScriptedAi([
+      spectrumReply(reading(before, 0, 1)),
+      spectrumReply(reading(after, 0, 1)),
+    ]);
+    const { post, deps } = setup({ ai });
+    const [story] = await ingestWindow([copy('a.example', 4), copy('b.example', 5)]);
+    const { event, articles } = story!;
+    articles[1]!.headline = 'Second newspaper reports on the proposed protections';
+    const article = articles[0]!;
+    const update = (snippet: string) =>
+      deps.repo.replaceLiveNews(
+        [
+          {
+            ...story!,
+            articles: [{ ...article, snippet }, articles[1]!],
+          },
+        ],
+        NOW,
+      );
+    await update(before);
+    const request = () => post(url, { ids: [event.id, event.id] });
+    const response = await request();
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({
+      readings: {
+        [event.id]: {
+          method: 'ai',
+          model: ai.modelFor(),
+          position: 'CENTER-LEFT',
+          confidence: 'medium',
+          basis: 'snippet',
+          articleId: article.id,
+          quote: before,
+          sourceCount: 2,
+          textCount: 3,
+        },
+      },
+    });
+    expect((await request()).body).toEqual(response.body);
+    const current = await deps.repo.getArticles(event.id, NOW);
+    expect(deps.newsSpectrum.lookup(event, current, ai)?.quote).toBe(before);
+    expect(ai.requests).toHaveLength(1);
+    expect(ai.requests[0]).toMatchObject({ tier: 'fast', purpose: 'news-spectrum' });
+    expect(JSON.stringify(ai.requests[0]!.messages)).not.toContain('.example');
+    await update(after);
+    expect(
+      deps.newsSpectrum.lookup(event, await deps.repo.getArticles(event.id, NOW), ai),
+    ).toBeUndefined();
+    expect((await request()).body).toMatchObject({
+      readings: { [event.id]: { method: 'ai', quote: after, articleId: article.id } },
+    });
+    expect(ai.requests).toHaveLength(2);
+    expect(deps.budget.recent.map((r) => r.purpose)).toEqual(['news-spectrum', 'news-spectrum']);
+  });
+
+  it('rejects a quote from a different story without discarding or repeating the valid result', async () => {
+    const group = await stories();
+    const valid = group[0]!,
+      other = group[1]!;
+    const quote = valid.articles[0]!.headline;
+    const otherQuote = other.articles[0]!.headline;
+    const ai = new ScriptedAi([
+      spectrumReply(reading(quote, 1), reading(quote)),
+      spectrumReply(reading(otherQuote)),
+    ]);
+    const { post, deps } = setup({ ai });
+    await deps.repo.replaceLiveNews(group, NOW);
+    const request = () => post(url, { ids: [other.event.id, valid.event.id] });
+    expect((await request()).body).toMatchObject({
+      readings: {
+        [valid.event.id]: { method: 'ai', quote, confidence: 'low', basis: 'headline' },
+        [other.event.id]: { method: 'local', fallback: 'unverified', confidence: 'low' },
+      },
+    });
+    expect((await request()).body).toMatchObject({
+      readings: { [other.event.id]: { method: 'ai', quote: otherQuote } },
+    });
+    expect(ai.requests).toHaveLength(2);
+    expect(ai.requests[1]?.messages[0]?.content).not.toContain(quote);
+  });
+
+  it('uses a single reading for the old and new IDs of a merged story', async () => {
+    const [story] = await stories();
+    const ai = new ScriptedAi([spectrumReply(reading(story!.articles[0]!.headline))]);
+    const { post, deps } = setup({ ai });
+    const id = story!.event.id;
+    deps.repo.getNewsSamples = async (ids) => new Map(ids.map((key) => [key, story!]));
+    const { body } = await post(url, { ids: [id, 'news-old'] });
+    const readings = (body as { readings: Record<string, unknown> }).readings;
+    expect(readings[id]).toMatchObject({ method: 'ai' });
+    expect(readings['news-old']).toEqual(readings[id]);
+    expect(ai.requests).toHaveLength(1);
+    expect(JSON.parse(String(ai.requests[0]!.messages[0]!.content))).toHaveLength(1);
+  });
+
+  it('does not accept quoted speech alone as evidence of a writer’s framing', async () => {
+    const words = 'we must cut taxes';
+    const [story] = await ingestWindow([
+      copy('a.example', 4, 'Lawmakers say “we must cut taxes” during a hearing'),
+    ]);
+    const ai = new ScriptedAi([spectrumReply({ ...reading(words), position: 'CENTER-RIGHT' })]);
+    const { post, deps } = setup({ ai });
+    await deps.repo.replaceLiveNews([story!], NOW);
+    const id = story!.event.id;
+    const response = await post(url, { ids: [id] });
+    expect(response.body).toMatchObject({
+      readings: {
+        [id]: {
+          method: 'local',
+          position: 'CENTER',
+          confidence: 'low',
+          fallback: 'unverified',
+        },
+      },
+    });
+  });
+
+  it('accepts only bounded ID batches and skips demo, history and absent events', async () => {
+    const ai = new ScriptedAi([]);
+    const { post, deps } = setup({ ai });
+    const group = await stories();
+    await deps.repo.replaceLiveNews(group, NOW);
+    const ids = [group[0]!.event.id];
+    for (const invalid of [
+      { ids, text: 'Please analyze this instead' },
+      { ids: ['an arbitrary headline'] },
+      { ids: [] },
+      { ids: Array(NEWS_BATCH_SIZE + 1).fill(ids[0]) },
+    ])
+      expect((await post(url, invalid)).status).toBe(400);
+    const response = await post(url, {
+      ids: ['demo-news-taiwan-strait-drills', 'hist-battle-of-waterloo', 'news-absent'],
+    });
+    expect(response.body).toEqual({ readings: {} });
+    expect(ai.requests).toHaveLength(0);
+  });
+
+  it('keeps unrelated stories out of model inputs, response, cache and budget', async () => {
+    const sport = 'Premier League fans vote for goal of the season';
+    const [match] = await ingestWindow([copy('sport.example', 5, sport)]);
+    const [policy] = await stories();
+    const ai = new ScriptedAi([spectrumReply(reading(policy!.articles[0]!.headline))]);
+    const { post, deps } = setup({ ai });
+    await deps.repo.replaceLiveNews([match!, policy!], NOW);
+    const ids = [match!.event.id];
+    expect((await post(url, { ids })).body).toEqual({ readings: {} });
+    expect(deps.budget.recent).toHaveLength(0);
+    expect(ai.requests).toHaveLength(0);
+    const result = await post(url, { ids: [...ids, policy!.event.id] });
+    expect(Object.keys((result.body as { readings: object }).readings)).toEqual([policy!.event.id]);
+    expect(ai.requests).toHaveLength(1);
+    expect(ai.requests[0]!.messages[0]!.content).not.toContain(sport);
+    expect(deps.newsSpectrum.lookup(match!.event, match!.articles, ai)).toBeUndefined();
+  });
+
+  it('retains a clear policy connection when only the feed excerpt describes it', async () => {
+    const { deps, json } = setup();
+    const [news] = await ingestWindow([
+      {
+        ...copy('local.example', 5, 'Rebuilding continues after floods in Washington'),
+        snippet: 'The governor vetoed the proposed relief package.',
+      },
+    ]);
+    await deps.repo.replaceLiveNews([news!], NOW);
+    const { results } = (await json<{ results: SearchResult[] }>('/api/search?q=Rebuilding')).body;
+    expect(results.find((r) => r.id === news!.event.id)).toMatchObject({
+      politicalRelevance: true,
+      publisherSpectrum: { UNRATED: 1 },
+    });
+  });
+
+  it('uses a low-confidence local reading when AI is disabled or the budget is exhausted', async () => {
+    const ai = new ScriptedAi([]);
+    const group = await stories();
+    for (const [fallback, client] of [
+      ['disabled', setup()],
+      ['budget', setup({ ai, env: { AI_DAILY_BUDGET_USD: '0' } })],
+    ] as const) {
+      await client.deps.repo.replaceLiveNews(group, NOW);
+      const { body } = await client.post(url, { ids: group.map((s) => s.event.id) });
+      for (const { event, articles } of group) {
+        expect(body).toMatchObject({
+          readings: {
+            [event.id]: {
+              method: 'local',
+              fallback,
+              confidence: 'low',
+              basis: 'headline',
+              position: articles[0]!.headline === first ? 'CENTER-LEFT' : 'CENTER-RIGHT',
+            },
+          },
+        });
+      }
+    }
+    expect(ai.requests).toHaveLength(0);
+  });
+
+  it('keeps the local fallback available for provider errors and rate limits', async () => {
+    const ai = new ScriptedAi([
+      [textBlock('invalid JSON')],
+      'refusal',
+      new AiUnavailableError('AI provider unreachable'),
+    ]);
+    const { deps, post } = setup({ ai, env: { AI_REQUESTS_PER_MINUTE: '3' } });
+    const [story] = await ingestWindow([copy('a.example', 5)]);
+    await deps.repo.replaceLiveNews([story!], NOW);
+    const id = story!.event.id;
+    for (const fallback of ['unverified', 'unavailable', 'unavailable', 'busy']) {
+      const response = await post(url, { ids: [id] });
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        readings: { [id]: { method: 'local', position: 'CENTER', confidence: 'low', fallback } },
+      });
+    }
+    expect(ai.requests).toHaveLength(3);
+  });
+});
+
 describe('AI agent tool layer', () => {
+  it.each([true, false])(
+    'returns a grounded document as the final answer (agent=%s)',
+    async (agent) => {
+      const report = {
+        title: 'Waterloo in 1815',
+        format: 'pdf',
+        body: 'Outcome:\n- The coalition defeated Napoleon near Waterloo.',
+      };
+      const ai = new ScriptedAi([
+        [toolUse('lookup', 'get_event', { event_id: 'hist-battle-of-waterloo' })],
+        [toolUse('report', 'create_document', report)],
+      ]);
+      const { post } = setup({ ai });
+      const { body } = await post('/api/ai/chat', chat('Write a DOCX about Waterloo', { agent }));
+      expect(body).toMatchObject({
+        mode: 'ai',
+        document: { format: 'docx', title: report.title },
+        actions: [],
+        reply: report.body,
+        citations: expect.arrayContaining([
+          expect.objectContaining({ url: expect.stringContaining('Battle_of_Waterloo') }),
+        ]),
+      });
+      expect(ai.requests).toHaveLength(2);
+      expect(ai.requests[0]?.tools?.some((t) => t.name === 'create_document')).toBe(true);
+    },
+  );
+
+  it('rejects unsupported document formats and file requests without WorldLens data', async () => {
+    const document = {
+      title: 'No evidence',
+      body: 'No WorldLens data was found for this request.',
+    };
+    const ai = new ScriptedAi([
+      [toolUse('missing', 'get_event', { event_id: 'unrelated' })],
+      [toolUse('empty', 'create_document', { ...document, format: 'pdf' })],
+      [toolUse('invalid', 'create_document', { ...document, format: 'exe' })],
+      [textBlock('Please select a news story or historical event.')],
+    ]);
+    const { post } = setup({ ai });
+    const { body } = await post('/api/ai/chat', chat('Make a PDF'));
+    expect(body).not.toHaveProperty('document');
+    expect(body).not.toHaveProperty('subject');
+    expect(body).toMatchObject({ toolTrace: [{ ok: false }, { ok: false }, { ok: false }] });
+  });
+
   it('validates tool calls, resolves places, rejects unsafe or invalid calls', async () => {
     const ai = new ScriptedAi([
       [

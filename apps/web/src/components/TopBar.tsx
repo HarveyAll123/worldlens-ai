@@ -21,6 +21,7 @@ import { sheetTabOpen, useAppStore, noteSearch } from '../state/store';
 import { HelpSheet } from './HelpSheet';
 import { LayerMenu } from './LayerMenu';
 import { Badge, Icon } from './ui';
+import { NewsSpectrumRow } from './NewsFraming';
 
 /** LIVE + real UTC clock, or HISTORICAL MODE + the selected (non-ticking) timestamp. */
 export function LiveStatus({
@@ -433,6 +434,7 @@ export function SearchBox({
                         <span className="block truncate text-[11px] text-white/45">
                           {[when, r.subtitle].filter(Boolean).join(' · ')}
                         </span>
+                        <NewsSpectrumRow item={{ ...r, id: r.eventId ?? r.id }} />
                       </span>
                     </li>
                   </Fragment>
@@ -449,6 +451,9 @@ export function SearchBox({
                     <span className="block truncate text-white/90">{r.title}</span>
                     {r.subtitle && (
                       <span className="block truncate text-[11px] text-white/45">{r.subtitle}</span>
+                    )}
+                    {r.type === 'NEWS' && (
+                      <NewsSpectrumRow item={{ ...r, id: r.eventId ?? r.id }} />
                     )}
                   </span>
                   {r.isDemo && <Badge tone="demo">DEMO</Badge>}

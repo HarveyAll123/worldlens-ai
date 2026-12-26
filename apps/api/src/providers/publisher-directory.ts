@@ -58,12 +58,18 @@ export class PublisherDirectory {
     const out = new Map<string, PublisherEntry>();
     await Promise.all(
       [...new Set(hosts)].map(async (host) => {
+        // A GDELT location for a subdomain can hide the publisher's full record.
+        // Keep that location as fallback. A specific outlet always wins over its parent.
         for (const d of publisherDomains(host)) {
+          if (d === 'lib.uts.edu.au') break; // Library catalogue, not a publisher.
           const raw = (await this.shard(publisherShard(d)))?.[d];
-          if (raw) {
-            out.set(host, decodePublisherEntry(raw));
-            return;
+          if (!raw) continue;
+          if (typeof raw === 'string') {
+            if (!out.has(host)) out.set(host, decodePublisherEntry(raw));
+            continue;
           }
+          out.set(host, decodePublisherEntry(raw));
+          return;
         }
       }),
     );

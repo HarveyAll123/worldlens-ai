@@ -10,6 +10,7 @@
  */
 import {
   extractYears,
+  sanitizeText,
   toIso,
   utcMs,
   type Article,
@@ -18,7 +19,7 @@ import {
   type NewsSource,
   type WorldEvent,
 } from '@worldlens/shared';
-import { NEWS_SOURCES } from '@worldlens/shared/data';
+import { sourceForDomain } from '@worldlens/shared/data';
 import { fnv1a64 } from '../lib/cache';
 import { fetchWithTimeout, type FetchLike } from '../lib/http';
 import { categorize } from '../pipeline/categorize';
@@ -68,7 +69,7 @@ export interface PastItem {
   topics: string[];
   /** The portal's section ("Disasters and accidents"). */
   heading: string | null;
-  sources: { url: string; name: string }[];
+  sources: { url: string; name: string; headline?: string }[];
   /** Linked articles, first the most specific. */
   links: string[];
   origin: 'portal' | 'year';
@@ -96,34 +97,56 @@ function stripTemplates(s: string): string {
 export function plainText(wikitext: string): {
   text: string;
   links: string[];
-  sources: { url: string; name: string }[];
+  sources: PastItem['sources'];
 } {
   const links: string[] = [];
-  const sources: { url: string; name: string }[] = [];
+  const sources: PastItem['sources'] = [];
+  // Bracketed links appear in both portal items and <ref> text. Their labels can be
+  // agency credits, publisher names or editorial descriptions, never verified headlines.
+  const externalLinks = (text: string) =>
+    text.replace(/\[(https?:\/\/[^\s\]]+)\s*([^\]]*)\]/gi, (_all, url: string, label: string) => {
+      sources.push({
+        url,
+        name: label
+          .replace(/^\(|\)$/g, '')
+          .replace(/''/g, '')
+          .trim(),
+      });
+      return '';
+    });
   let s = wikitext.replace(/<!--[\s\S]*?-->/g, '');
   // References: their cited URLs are sources too (year articles).
   s = s
-    .replace(/<ref[^>/]*\/>/g, '')
-    .replace(/<ref[^>]*>([\s\S]*?)<\/ref>/g, (_all, inner: string) => {
-      const url = /\burl\s*=\s*(https?:\/\/[^\s|}]+)/.exec(inner)?.[1];
-      const name =
-        /\b(?:work|website|publisher|newspaper|agency)\s*=\s*([^|}]+)/.exec(inner)?.[1]?.trim() ??
-        '';
-      if (url) sources.push({ url, name: stripTemplates(name).replace(/\[\[|\]\]|'''?/g, '') });
+    .replace(/<ref\b[^>]*\/\s*>/gi, '')
+    .replace(/<ref\b[^>]*>([\s\S]*?)<\/ref>/gi, (_all, inner: string) => {
+      // Resolve [[target|label]] before reading fields separated by pipes. Keep each
+      // citation's title with its own URL, even if a reference contains several.
+      const ref = inner.replace(
+        /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g,
+        (_link, target: string, label?: string) => label ?? target,
+      );
+      const rest = ref.replace(
+        /\{\{([^{}|]+)\|((?:[^{}]|\{\{[^{}]*\}\})*)\}\}/g,
+        (_template, kind: string, fields: string) => {
+          const body = stripTemplates(fields).replace(/'''?/g, '');
+          // A separate archive-url can precede the original url.
+          const url = /(?:^|\|)\s*url\s*=\s*(https?:\/\/[^\s|}]+)/i.exec(body)?.[1];
+          if (!url) return '';
+          const name = sanitizeText(
+            /(?:^|\|)\s*(?:work|website|publisher|newspaper|agency)\s*=\s*([^|]+)/i.exec(body)?.[1],
+          );
+          const headline = /^cite[ _]*(?:news|web)$/i.test(kind.trim())
+            ? sanitizeText(/(?:^|\|)\s*title\s*=\s*([^|]+)/i.exec(body)?.[1], 400)
+            : '';
+          sources.push({ url, name, ...(headline && { headline }) });
+          return '';
+        },
+      );
+      const bare = /^\s*(?:url\s*=\s*)?(https?:\/\/[^\s<>|]+)/i.exec(externalLinks(rest))?.[1];
+      if (bare) sources.push({ url: bare, name: '' });
       return '';
     });
-  s = stripTemplates(s);
-  // [https://… (Reuters)] → a source, not text.
-  s = s.replace(/\[(https?:\/\/[^\s\]]+)\s*([^\]]*)\]/g, (_all, url: string, label: string) => {
-    sources.push({
-      url,
-      name: label
-        .replace(/^\(|\)$/g, '')
-        .replace(/''/g, '')
-        .trim(),
-    });
-    return '';
-  });
+  s = externalLinks(stripTemplates(s));
   // [[target|label]] → label, [[target]] → target; links kept in reading order.
   s = s.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_all, target: string, label?: string) => {
     if (/^(File|Image|Category):/i.test(target.trim())) return '';
@@ -273,8 +296,25 @@ function firstSentence(text: string): string {
 }
 
 const sourceByDomain = (host: string): NewsSource =>
-  NEWS_SOURCES.find((s) => host === s.domain || host.endsWith(`.${s.domain}`)) ??
-  unknownSource(host, null);
+  sourceForDomain(host) ?? unknownSource(host, null);
+
+/** Cite-web title fields sometimes repeat the site or link instead of an article title. */
+function citedHeadline(citation: PastItem['sources'][number], source: NewsSource): string | null {
+  const headline = citation.headline;
+  if (
+    !headline ||
+    !/\p{L}/u.test(headline) ||
+    /https?:\/\/|^www\.|^archived copy$|^(?:[\w-]+\.)+[a-z]{2,}(?:[/?#]\S*)?$/i.test(headline)
+  )
+    return null;
+  const key = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const title = key(headline);
+  return [citation.name, source.name, source.domain, source.domain.split('.')[0]!].some(
+    (name) => key(name) === title,
+  )
+    ? null
+    : headline;
+}
 
 const wikiUrl = (title: string) =>
   `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_')).replace(/%2F/g, '/').replace(/%3A/g, ':')}`;
@@ -325,7 +365,7 @@ export function buildPastEvent(item: PastItem, nowMs: number): PastEvent | null 
   const category = byHeading ?? categorize(item.text).category;
   const id = `wnews-${item.date}-${fnv1a64(`${item.origin}|${item.text}`).slice(0, 12)}`;
   const sources = new Map<string, NewsSource>();
-  const articles: Article[] = [];
+  const byUrl = new Map<string, Article>();
   for (const s of item.sources) {
     let url: URL;
     try {
@@ -333,20 +373,27 @@ export function buildPastEvent(item: PastItem, nowMs: number): PastEvent | null 
     } catch {
       continue;
     }
-    if (url.protocol !== 'https:') continue;
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) continue;
     const source = sourceByDomain(url.hostname.replace(/^www\./, ''));
     sources.set(source.id, source);
-    articles.push({
+    // Legacy HTTP citations still identify the publisher. Only expose usable HTTPS links.
+    if (url.protocol !== 'https:' || url.href.length > 2048) continue;
+    const headline = citedHeadline(s, source);
+    if (byUrl.has(url.href) && !headline) continue;
+    byUrl.set(url.href, {
       id: `art-${fnv1a64(url.toString())}`,
       sourceId: source.id,
-      headline: title,
+      // The Wikipedia event text is written by its editors. Never attribute it to an outlet.
+      headline: headline ?? 'Source cited by Wikipedia',
+      ...(headline && { origin: 'wikipedia-citation' as const }),
       url: url.toString(),
       publishedAt: `${item.date}T12:00:00Z`,
-      language: 'English',
+      language: null,
       sourceCountry: null,
       isDemo: false,
     });
   }
+  const articles = [...byUrl.values()];
   const page =
     item.origin === 'portal'
       ? portalTitle(item.date)
@@ -359,7 +406,11 @@ export function buildPastEvent(item: PastItem, nowMs: number): PastEvent | null 
     title,
     summary: item.text.length > 600 ? `${item.text.slice(0, 597)}…` : item.text,
     category,
-    tags: item.topics.slice(0, 4),
+    // Distinguish an explicit politics section from a category guessed from one word.
+    tags: [
+      ...item.topics.slice(0, 4),
+      ...(byHeading === 'politics' || byHeading === 'diplomacy' ? [byHeading] : []),
+    ],
     time: { start: `${item.date}T00:00:00Z`, precision: 'day', approximate: false },
     location,
     extraLocations: [],

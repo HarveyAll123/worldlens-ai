@@ -71,10 +71,68 @@ describe('past news from Wikipedia', () => {
     expect(items[0]!.sources[0]).toEqual({
       url: 'https://www.theguardian.com/world/2001/jan/01/greece',
       name: 'The Guardian',
+      headline: 'Greece joins euro',
+    });
+    expect(buildPastEvent(items[0]!, 0)!.articles[0]).toMatchObject({
+      headline: 'Greece joins euro',
+      origin: 'wikipedia-citation',
     });
   });
 
-  it('builds news events placed where the sentence is about, with https sources only', () => {
+  it('attributes citations to their original publisher regardless of archive field order', () => {
+    const archive = 'archive-url=https://web.archive.org/web/123/https://example.org/story';
+    const original = 'https://timesofindia.indiatimes.com/world/story';
+    const refs =
+      `<ref>{{Cite news | ${archive} | url = ${original} |website=The Times of India}}</ref>` +
+      `<ref>{{Cite web|url=https://www.reuters.com/news|${archive}}}</ref>` +
+      `<ref>{{Cite web|${archive}}}</ref>`;
+    const [item] = parseYearEvents(YEAR_PAGE.replace(/<ref>.*?<\/ref>/, refs), 2001);
+    const result = buildPastEvent(item!, 0)!;
+    expect(result.articles.map((a) => a.url)).toEqual([original, 'https://www.reuters.com/news']);
+    expect(result.sources.map((s) => s.id)).toEqual(['src-timesofindia', 'src-reuters']);
+  });
+
+  it('preserves legacy outlets without exposing HTTP links or counting duplicate URLs', () => {
+    const refs = [
+      '<ref>[http://www.theguardian.com/a Release details]</ref>',
+      '<ref>http://apnews.com/a</ref>',
+      '<ref>[https://www.reuters.com/a (Reuters)]</ref>',
+      '<ref>{{cite news |url=https://www.reuters.com/a | title=The [[Greece|Greek]] economy &amp; the euro | work=Reuters}}</ref>',
+    ].join('');
+    const [item] = parseYearEvents(YEAR_PAGE.replace(/<ref>.*?<\/ref>/, refs), 2001);
+    const result = buildPastEvent(item!, 0)!;
+    expect(result.sources.map((s) => s.domain)).toEqual([
+      'theguardian.com',
+      'apnews.com',
+      'reuters.com',
+    ]);
+    expect(result.event).toMatchObject({ sourceCount: 3, articleCount: 1 });
+    expect(result.articles[0]).toMatchObject({
+      headline: 'The Greek economy & the euro',
+      origin: 'wikipedia-citation',
+      url: 'https://www.reuters.com/a',
+    });
+  });
+
+  it('does not present outlet names, URLs or Wikipedia summaries as quoted headlines', () => {
+    const refs = [
+      '<ref>{{cite news|title=Reuters|url=https://www.reuters.com/a}}</ref>',
+      '<ref>{{cite web|website=Example Outlet|title=Example Outlet|url=https://example.com/b}}</ref>',
+      '<ref>{{cite web|url=https://example.com/c|title=https://example.com/c}}</ref>',
+      '<ref>{{cite web|url=https://example.com/path|title=example.com/path}}</ref>',
+      '<ref>{{cite book|url=https://example.com/d|title=A book title}}</ref>',
+      '<ref>[https://example.com/e A link label]</ref>',
+    ].join('');
+    const [item] = parseYearEvents(YEAR_PAGE.replace(/<ref>.*?<\/ref>/, refs), 2001);
+    const result = buildPastEvent(item!, 0)!;
+    expect(result.articles).toHaveLength(6);
+    for (const a of result.articles) {
+      expect(a.origin).toBeUndefined();
+      expect(a.headline).toBe('Source cited by Wikipedia');
+    }
+  });
+
+  it('builds news events placed where the sentence is about, with https links only', () => {
     const [oleshky, crash] = parseCurrentEventsDay(DAY_PAGE, '2026-10-30').map((i) =>
       buildPastEvent(i, Date.parse('2026-11-10T00:00:00Z')),
     );
@@ -88,6 +146,7 @@ describe('past news from Wikipedia', () => {
     expect(oleshky!.event.id).toMatch(/^wnews-2026-10-30-[0-9a-f]{12}$/);
     expect(crash!.event.category).toBe('disaster');
     expect(crash!.articles.map((a) => a.url)).toEqual(['https://www.daily-sun.com/a']);
+    expect(crash!.sources.map((s) => s.domain)).toContain('insecure.example.com');
     const [nine] = parseYearEvents(YEAR_PAGE, 2001)
       .slice(1)
       .map((i) => buildPastEvent(i, 0));

@@ -8,7 +8,9 @@
  * database is unreachable, reads fall back to memory and the provider is reported as degraded.
  */
 import {
+  PoliticalRatingSchema,
   TEMPORAL_CONFIG,
+  UNRATED,
   parseIso,
   toIso,
   type ActionOption,
@@ -18,10 +20,13 @@ import {
   type NewsSource,
   type PaymentRecord,
   type PaymentState,
+  type PublisherSpectrum,
   type Resolution,
   type SearchResult,
   type WorldEvent,
 } from '@worldlens/shared';
+import { TtlCache } from '../lib/cache';
+import { publisherSpectrum } from './publishers';
 import type { BuiltEvent } from '../pipeline/build-events';
 import { importanceFor } from '../pipeline/build-events';
 import {
@@ -43,11 +48,14 @@ import {
   type WebhookClaim,
 } from '../payments/store';
 import { toSummary, type MemoryRepository } from './memory-repository';
-import type {
-  EventRepository,
-  ListEventsQuery,
-  ListEventsResult,
-  RelatedEvent,
+import {
+  getNewsSamples,
+  type EventRepository,
+  type ListEventsQuery,
+  type ListEventsResult,
+  type NewsSamples,
+  type PublisherPage,
+  type RelatedEvent,
 } from './repository';
 import type { TimeWindow } from './search';
 import { sqlState, type SqlClient } from './sql';
@@ -57,6 +65,7 @@ type Ts = Date | string;
 
 /** How often an instance reloads the stored live news for its search. */
 const HYDRATE_EVERY_MS = 5 * 60_000;
+const ARTICLE_LIMIT = 200;
 const tsToIso = (v: Ts): string => toIso(v instanceof Date ? v.getTime() : parseIso(v));
 
 export interface EventRow {
@@ -170,6 +179,85 @@ export function eventToRow(e: WorldEvent, nowMs: number) {
   };
 }
 
+interface ArticleRow {
+  id: string;
+  source_id: string;
+  headline: string;
+  url: string;
+  published_at: Ts;
+  language: string | null;
+  source_country: string | null;
+  snippet: string | null;
+  image_url: string | null;
+}
+
+function rowToArticle(a: ArticleRow): Article {
+  return {
+    id: a.id,
+    sourceId: a.source_id,
+    headline: a.headline,
+    url: a.url,
+    publishedAt: tsToIso(a.published_at),
+    language: a.language,
+    sourceCountry: a.source_country,
+    ...(a.snippet ? { snippet: a.snippet } : {}),
+    ...(a.image_url ? { imageUrl: a.image_url } : {}),
+    isDemo: false,
+  };
+}
+
+interface PublisherRow {
+  id: string;
+  name: string;
+  domain: string;
+  country: string | null;
+  source_type: NewsSource['sourceType'];
+  ownership: string | null;
+  national_perspective: string | null;
+  rating: string | null;
+  methodology: string | null;
+  rating_source: string | null;
+  rating_source_url: string | null;
+  confidence: string | null;
+  reviewed: string | null;
+}
+
+// Lists and individual cards read the same latest non-demo profile, even for cached outlets.
+const PUBLISHER_COLUMNS = `s.id, s.name, s.domain, s.country, s.source_type, s.ownership, s.national_perspective,
+  p.rating, p.methodology, p.rating_source, p.rating_source_url, p.confidence,
+  to_char(p.last_reviewed, 'YYYY-MM-DD') as reviewed`;
+const PUBLISHER_JOIN = `from wanted join news_sources s on s.id = wanted.id
+  left join lateral (
+    select * from source_profiles where source_id = s.id and not illustrative
+    order by created_at desc, id desc limit 1
+  ) p on true
+  where not s.is_demo
+  order by s.id`;
+
+function storedSource(r: PublisherRow, known?: NewsSource): NewsSource {
+  const source = known ?? {
+    id: r.id,
+    name: r.name,
+    domain: r.domain,
+    country: r.country ? r.country.trim() : null,
+    sourceType: r.source_type,
+    ownership: r.ownership,
+    nationalPerspective: r.national_perspective,
+    rating: UNRATED,
+    isDemo: false,
+  };
+  if (!r.rating) return source;
+  const rating = PoliticalRatingSchema.safeParse({
+    value: r.rating,
+    methodology: r.methodology?.trim(),
+    source: r.rating_source?.trim(),
+    sourceUrl: r.rating_source_url,
+    confidence: r.confidence,
+    lastReviewed: r.reviewed,
+  });
+  return rating.success ? { ...source, rating: rating.data } : source;
+}
+
 /** Deduplicated and sorted by key: every transaction then locks rows in the same order. */
 const uniqueSortedBy = <T>(items: T[], key: (t: T) => string): T[] =>
   [...new Map(items.map((i) => [key(i), i])).entries()]
@@ -201,6 +289,46 @@ const EVENT_COLUMNS = `id, kind, is_demo, title, summary, why_it_matters, catego
   time_end, date_precision, date_approximate, importance, confidence, article_count, source_count,
   location_name, location_precision, location_confidence, country_code, lat, lon, participants,
   image, provenance, updated_at`;
+
+/**
+ * Follow the same five-step merge limit as getEvent. For each resolved story consider
+ * getArticles' preview, newest first. Pick up to four distinct outlets with distinct
+ * wording, so syndicated copies don't displace a later, different headline. Only these
+ * four articles travel over the wire, even if the preview holds hundreds.
+ */
+const NEWS_SAMPLES = `
+with recursive copies(requested_id, id, target, depth) as (
+  select id, id, provenance->>'mergedInto', 1 from events
+  where id = any($1::text[]) and kind = 'news' and not is_demo
+  union all
+  select c.requested_id, e.id, e.provenance->>'mergedInto', c.depth + 1
+  from copies c join events e on e.id = c.target
+  where c.depth < 5 and e.kind = 'news' and not e.is_demo
+), resolved as (
+  select id, array_agg(requested_id) as requested_ids from copies where target is null group by id
+)
+select r.requested_ids, e.*, (
+  with recursive candidates as (
+    select a.id, a.source_id, a.headline, a.url, a.published_at::timestamptz(3), a.language,
+           a.source_country, a.snippet, a.image_url,
+           trim(regexp_replace(a.headline, '[[:space:]]+', ' ', 'g')) as title,
+           left(trim(regexp_replace(coalesce(a.snippet, ''), '[[:space:]]+', ' ', 'g')), 280) as lede
+    from event_articles ea join articles a on a.id = ea.article_id
+    where ea.event_id = r.id and not a.is_demo
+    order by a.published_at desc, a.id limit ${ARTICLE_LIMIT}
+  ), picks(sources, wording, article) as (
+    select array[]::text[], array[]::text[], null::jsonb
+    union all
+    select p.sources || a.source_id, p.wording || array[a.title, a.lede], to_jsonb(a) - 'title' - 'lede'
+    from picks p cross join lateral (
+      select * from candidates
+      where source_id <> all(p.sources) and title <> '' and title <> all(p.wording)
+      order by published_at desc, id limit 1
+    ) a where cardinality(p.sources) < 4
+  )
+  select jsonb_agg(article order by cardinality(sources)) from picks where article is not null
+) as articles
+from resolved r cross join lateral event_by_id(r.id) e`;
 
 const UPSERT_SOURCES = `
 insert into news_sources (id, name, domain, country, source_type, ownership, national_perspective, is_demo)
@@ -352,6 +480,7 @@ export class PostgresNewsRepository implements EventRepository {
   readonly name: string;
   private lastIngestedAt: string | null = null;
   private lastCount = 0;
+  private readonly spectra = new TtlCache<PublisherSpectrum>(2000);
 
   constructor(
     private readonly memory: MemoryRepository,
@@ -375,7 +504,7 @@ export class PostgresNewsRepository implements EventRepository {
   async listEvents(q: ListEventsQuery): Promise<ListEventsResult> {
     const base = await this.memory.listEvents(q);
     if (!q.kinds.includes('news')) return base;
-    return this.guard(
+    const list = await this.guard(
       async () => {
         const rows = await this.db.query<EventRow>(
           `select ${EVENT_COLUMNS}
@@ -398,7 +527,8 @@ export class PostgresNewsRepository implements EventRepository {
         const dbEvents: EventSummary[] = rows
           .filter((r) => !mergedInto(r))
           .map((r) => toSummary(rowToEvent(r)));
-        const fresh = dbEvents.filter((e) => !base.events.some((b) => b.id === e.id));
+        const existing = new Set(base.events.map((e) => e.id));
+        const fresh = dbEvents.filter((e) => !existing.has(e.id));
         const merged = [...base.events, ...fresh];
         merged.sort(
           (a, b) => b.importance - a.importance || parseIso(b.time.start) - parseIso(a.time.start),
@@ -413,6 +543,8 @@ export class PostgresNewsRepository implements EventRepository {
       },
       () => base,
     );
+    if (list !== base) await this.addStoredSpectra(list.events);
+    return list;
   }
 
   async getEvent(id: string, nowMs: number): Promise<WorldEvent | null> {
@@ -444,98 +576,147 @@ export class PostgresNewsRepository implements EventRepository {
     );
   }
 
-  async getArticles(requestedId: string, nowMs: number): Promise<Article[]> {
-    if (!requestedId.startsWith('news-')) return this.memory.getArticles(requestedId, nowMs);
+  async getArticles(requestedId: string, nowMs: number, page?: PublisherPage): Promise<Article[]> {
+    if (!requestedId.startsWith('news-')) return this.memory.getArticles(requestedId, nowMs, page);
     const eventId = this.memory.resolveLiveId(requestedId);
     return this.guard(
       async () => {
-        const rows = await this.db.query<{
-          id: string;
-          source_id: string;
-          headline: string;
-          url: string;
-          published_at: Ts;
-          language: string | null;
-          source_country: string | null;
-          snippet: string | null;
-          image_url: string | null;
-        }>(
+        const rows = await this.db.query<ArticleRow>(
           `select a.id, a.source_id, a.headline, a.url, a.published_at, a.language, a.source_country,
                   a.snippet, a.image_url
            from event_articles ea join articles a on a.id = ea.article_id
-           where ea.event_id = $1
+           where ea.event_id = $1 ${page ? 'and a.source_id = $2' : ''}
            order by a.published_at desc, a.id
-           limit 200`,
-          [eventId],
+           limit ${page ? '$3 offset $4' : ARTICLE_LIMIT}`,
+          page ? [eventId, page.sourceId, page.limit, page.offset] : [eventId],
           { idempotent: true },
         );
-        return rows.map((a): Article => ({
-          id: a.id,
-          sourceId: a.source_id,
-          headline: a.headline,
-          url: a.url,
-          publishedAt: tsToIso(a.published_at),
-          language: a.language,
-          sourceCountry: a.source_country,
-          ...(a.snippet ? { snippet: a.snippet } : {}),
-          ...(a.image_url ? { imageUrl: a.image_url } : {}),
-          isDemo: false,
-        }));
+        return rows.map(rowToArticle);
       },
-      () => this.memory.getArticles(eventId, nowMs),
+      () => this.memory.getArticles(eventId, nowMs, page),
     );
   }
 
-  async getSources(ids: string[]): Promise<NewsSource[]> {
-    const known = await this.memory.getSources(ids);
-    const missing = ids.filter((id) => !known.some((s) => s.id === id));
-    if (missing.length === 0) return known;
-    return this.guard(
+  async getNewsSamples(ids: string[], nowMs: number): Promise<NewsSamples> {
+    const samples: NewsSamples = new Map();
+    const requested = new Map<string, string[]>();
+    for (const id of new Set(ids)) {
+      if (!id.startsWith('news-')) continue;
+      const current = this.memory.resolveLiveId(id);
+      requested.set(current, [...(requested.get(current) ?? []), id]);
+    }
+    if (!requested.size) return samples;
+    const rows = await this.guard(
+      () =>
+        this.db.query<EventRow & { requested_ids: string[]; articles: ArticleRow[] | null }>(
+          NEWS_SAMPLES,
+          [[...requested.keys()]],
+          { idempotent: true },
+        ),
+      () => [],
+    );
+    for (const row of rows) {
+      try {
+        const sample = { event: rowToEvent(row), articles: (row.articles ?? []).map(rowToArticle) };
+        for (const current of row.requested_ids) {
+          for (const id of requested.get(current) ?? []) samples.set(id, sample);
+          requested.delete(current);
+        }
+      } catch {
+        // A malformed timestamp should only send this row to the memory fallback.
+        this.health.fail('database', new Error('Could not decode a stored news sample'));
+      }
+    }
+    // This isolate can have just-ingested events even if the database write failed.
+    const missing = await getNewsSamples(this.memory, [...requested.values()].flat(), nowMs);
+    for (const [id, sample] of missing) samples.set(id, sample);
+    return samples;
+  }
+
+  /** A single batch covers the whole viewport or search, including stories already in memory.
+   * Database articles include copies merged by other runs and aren't capped at ARTICLE_LIMIT.
+   * This lookup failing must never take the event list down with it. */
+  private async addStoredSpectra(items: (EventSummary | SearchResult)[]): Promise<void> {
+    const missing = new Map<string, EventSummary | SearchResult>();
+    for (const item of items) {
+      if (!item.politicalRelevance || item.isDemo || !item.id.startsWith('news-')) continue;
+      const cached = this.spectra.get(item.id);
+      if (cached) item.publisherSpectrum = cached;
+      else {
+        item.publisherSpectrum ??= {};
+        missing.set(item.id, item);
+      }
+    }
+    if (!missing.size) return;
+    await this.guard(
       async () => {
-        const rows = await this.db.query<{
-          id: string;
-          name: string;
-          domain: string;
-          country: string | null;
-          source_type: NewsSource['sourceType'];
-          ownership: string | null;
-          national_perspective: string | null;
-        }>(
-          `select id, name, domain, country, source_type, ownership, national_perspective
-           from news_sources where id = any($1::text[])`,
-          [missing],
+        const rows = await this.db.query<PublisherRow & { event_ids: string[] }>(
+          `with wanted as (
+           select a.source_id as id, array_agg(distinct ea.event_id) as event_ids
+           from event_articles ea join articles a on a.id = ea.article_id
+           where ea.event_id = any($1::text[]) and not a.is_demo
+           group by a.source_id
+         )
+         select wanted.event_ids, ${PUBLISHER_COLUMNS} ${PUBLISHER_JOIN}`,
+          [[...missing.keys()]],
           { idempotent: true },
         );
-        return [
-          ...known,
-          ...rows.map((r) => ({
-            id: r.id,
-            name: r.name,
-            domain: r.domain,
-            country: r.country ? r.country.trim() : null,
-            sourceType: r.source_type,
-            ownership: r.ownership,
-            nationalPerspective: r.national_perspective,
-            // Ratings need provenance; ingested sources are never rated automatically.
-            rating: {
-              value: 'UNRATED' as const,
-              methodology: null,
-              source: null,
-              sourceUrl: null,
-              confidence: null,
-              lastReviewed: null,
-              illustrative: false,
-            },
-            isDemo: false,
-          })),
-        ];
+        const known = await this.memory.getSources(rows.map((r) => r.id));
+        const byId = new Map(known.map((s) => [s.id, s]));
+        const grouped = new Map<string, NewsSource[]>();
+        for (const row of rows) {
+          const source = storedSource(row, byId.get(row.id));
+          for (const id of row.event_ids) {
+            const publishers = grouped.get(id) ?? [];
+            publishers.push(source);
+            grouped.set(id, publishers);
+          }
+        }
+        for (const [id, publishers] of grouped) {
+          const item = missing.get(id);
+          if (!item) continue;
+          const counts = publisherSpectrum(publishers);
+          item.publisherSpectrum = counts;
+          this.spectra.set(id, counts, 60_000);
+        }
+      },
+      () => undefined,
+    );
+  }
+
+  async getSources(ids: string[], eventId?: string): Promise<NewsSource[]> {
+    const known = await this.memory.getSources(ids);
+    const completeEvent =
+      ids.length >= ARTICLE_LIMIT && eventId?.startsWith('news-')
+        ? this.memory.resolveLiveId(eventId)
+        : null;
+    const byId = new Map(known.map((s) => [s.id, s]));
+    const real = [...new Set(ids)].filter((id) => !byId.get(id)?.isDemo);
+    if (!real.length && !completeEvent) return known;
+    return this.guard(
+      async () => {
+        const rows = await this.db.query<PublisherRow>(
+          `with wanted as (
+             select unnest($1::text[]) as id
+             union
+             select a.source_id from event_articles ea join articles a on a.id = ea.article_id
+             where ea.event_id = $2
+           )
+           select ${PUBLISHER_COLUMNS} ${PUBLISHER_JOIN}`,
+          [real, completeEvent],
+          { idempotent: true },
+        );
+        for (const r of rows) byId.set(r.id, storedSource(r, byId.get(r.id)));
+        return [...byId.values()];
       },
       () => known,
     );
   }
 
-  getRelated(eventId: string, nowMs: number): Promise<RelatedEvent[]> {
-    return this.memory.getRelated(eventId, nowMs);
+  async getRelated(eventId: string, nowMs: number): Promise<RelatedEvent[]> {
+    const related = await this.memory.getRelated(eventId, nowMs);
+    await this.addStoredSpectra(related.map((r) => r.event));
+    return related;
   }
   async search(
     query: string,
@@ -543,7 +724,9 @@ export class PostgresNewsRepository implements EventRepository {
   ): Promise<SearchResult[]> {
     // The live news another instance stored (on the Worker, the cron), for this one's search.
     await this.hydrateLive(opts.nowMs);
-    return this.memory.search(query, opts);
+    const results = await this.memory.search(query, opts);
+    await this.addStoredSpectra(results);
+    return results;
   }
 
   private hydratedAt = Number.NEGATIVE_INFINITY;
@@ -736,6 +919,7 @@ export class PostgresNewsRepository implements EventRepository {
           ],
         },
       ]);
+    for (const id of stories.keys()) this.spectra.delete(id);
     return { stories: stories.size, merged: into.size };
   }
 
@@ -750,6 +934,7 @@ export class PostgresNewsRepository implements EventRepository {
       : [];
     const run = continueStories(built, mergePriors(this.memory.livePriors(nowMs), stored));
     this.memory.applyLiveNews(run, nowMs);
+    for (const { event } of run.events) this.spectra.delete(event.id);
     const events = run.events;
     this.lastIngestedAt = new Date(nowMs).toISOString();
     this.lastCount = events.length;

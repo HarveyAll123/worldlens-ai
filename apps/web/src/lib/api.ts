@@ -1,6 +1,7 @@
 /** Typed client for the WorldLens API. Every call is counted for the diagnostics panel. */
 import type {
   ActionOption,
+  AnswerDocument,
   Article,
   ClientAction,
   CreatePaymentRequest,
@@ -9,6 +10,7 @@ import type {
   Framing,
   Frontline,
   Granularity,
+  NewsReading,
   NewsSource,
   PaymentRecord,
   RelationDirection,
@@ -179,6 +181,8 @@ export interface ChatMessage {
 
 export interface ChatResponse {
   mode: 'ai' | 'offline';
+  document?: AnswerDocument;
+  subject?: string;
   reply: string;
   actions: unknown[];
   citations: Array<{ title: string; url: string; publisher: string }>;
@@ -224,6 +228,16 @@ export const api = {
   event: (id: string) =>
     call<{ event: WorldEvent; actions: ActionOption[] }>(`/api/events/${encodeURIComponent(id)}`),
   sources: (id: string) => call<SourcesResponse>(`/api/events/${encodeURIComponent(id)}/sources`),
+  publisherArticles: (id: string, sourceId: string, offset: number, signal?: AbortSignal) =>
+    call<{ articles: Article[]; hasMore: boolean }>(
+      `/api/events/${encodeURIComponent(id)}/articles?${new URLSearchParams({ sourceId, offset: String(offset) })}`,
+      { signal },
+    ),
+  newsSpectrum: (ids: string[]) =>
+    call<{ readings: Record<string, NewsReading> }>('/api/news/spectrum', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
   context: (id: string) => call<RelatedResponse>(`/api/events/${encodeURIComponent(id)}/context`),
   framing: (id: string) =>
     call<{ framing: Framing | null; message?: string }>(
